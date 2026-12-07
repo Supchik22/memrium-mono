@@ -1,0 +1,15 @@
+[package]
+name = "memrium-calc"
+version = "0.1.0"
+edition = "2021"
+description = "A pocket calculator: simple, scientific and programmer modes, history, RPN."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-calc"
+
+[[bin]]
+name = "memrium_calc"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+memrium-de = { git = "https://github.com/Supchik22/memrium" }

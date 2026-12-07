@@ -1,0 +1,25 @@
+[package]
+name = "memrium-icons"
+version = "0.1.0"
+edition = "2021"
+description = "An icon composer: layers, groups, Liquid Glass, blend modes, icon theme export."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-icons"
+
+[[bin]]
+name = "memrium_icons"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+memrium-de = { git = "https://github.com/Supchik22/memrium" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# memrium's copies of the CPU rasteriser of its PDF thumbnails (only their `rust-version` differs: 1.91)
+[patch.crates-io]
+vello_api = { git = "https://github.com/Supchik22/memrium" }
+vello_common = { git = "https://github.com/Supchik22/memrium" }
+vello_cpu = { git = "https://github.com/Supchik22/memrium" }

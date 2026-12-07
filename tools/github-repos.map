@@ -3,9 +3,12 @@
 #   <repo>  <path here>  <path there>  [exclude ...]
 #
 # A folder is mirrored into the folder there: what was deleted here is deleted there. The repository's own files are
-# never touched: Cargo.toml, Cargo.lock, README.md, LICENSE, .gitignore, .gitmodules, .ref (each repository builds on
-# its own, so its manifest is kept by hand). An exclude is an rsync pattern, relative to the folder.
+# never mirrored from the folder: Cargo.toml, Cargo.lock, README.md, LICENSE, .gitignore, .gitmodules, .ref (each
+# repository builds on its own, so its manifest is its own). An exclude is an rsync pattern, relative to the folder.
 #   filter  <repo>  <path there>  <sed expression>     rewrites a file after the copy
+#
+# The repositories' own files are kept here in split/<repo>/ and laid over each one after the copy (nothing is deleted
+# by that): edit a split repository's Cargo.toml or README there.
 
 # the toolkit, its Qt style, the secret service, the phone launcher
 chebrium            chebrium/                     ./

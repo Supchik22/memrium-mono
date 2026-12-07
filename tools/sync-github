@@ -92,6 +92,11 @@ for repo in "${repos[@]}"; do
             cp "$export_dir/$src" "$dir/$dst"
         fi
     done
+    # its own files, kept in split/<repo>/
+    if [ -d "$export_dir/split/$repo" ]; then
+        rsync -a "$export_dir/split/$repo/" "$dir/"
+        paths+=("split/$repo")
+    fi
     for line in "${filters[@]}"; do
         read -r _ r file expr <<<"$line"
         [ "$r" = "$repo" ] && [ -f "$dir/$file" ] && sed -i -E "$expr" "$dir/$file"

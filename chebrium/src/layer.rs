@@ -10,6 +10,9 @@
 //! The integrated card is used: the picture is only sampled, and the dedicated one would be woken for nothing.
 //! `CHEBRIUM_NO_GPU=1` keeps the picture on the processor.
 
+/// The droplet glass in WGSL (`drop_optics`, `drop_light`, `DropP`), for programs that draw it in their own shaders.
+pub const DROP_WGSL: &str = include_str!("drop.wgsl");
+
 use crate::live::{Frame, LiveLayer, PixelFormat};
 use crate::record::GlassRect;
 use crate::picture::{PictureLayer, Pic};

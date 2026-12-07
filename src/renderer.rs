@@ -940,7 +940,7 @@ impl Renderer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("glass"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("glass.wgsl"), "\n", include_str!("../chebrium/src/drop.wgsl"), "\n", include_str!("icons.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{}\n{}\n{}", include_str!("glass.wgsl"), chebrium::layer::DROP_WGSL, include_str!("icons.wgsl")).into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&bgl], push_constant_ranges: &[] });
         let pipe_v = |entry: &str, fmt: wgpu::TextureFormat, blend: Option<wgpu::BlendState>, exotic: bool, slim: bool| {
@@ -1392,7 +1392,7 @@ impl Renderer {
         let code = format!(
             "{}\n{}\n{}\n{}\n{}\n@fragment\nfn fs_live(in: VOut) -> @location(0) vec4<f32> {{\n    let uv = in.px / g.res;\n    return vec4(live_wall(uv, bitcast<f32>(g.flags.y), g.res.x / g.res.y), 1.0);\n}}\n",
             include_str!("glass.wgsl"),
-            include_str!("../chebrium/src/drop.wgsl"),
+            chebrium::layer::DROP_WGSL,
             include_str!("icons.wgsl"),
             AUDIO_WGSL,
             src
@@ -2968,7 +2968,7 @@ mod tests {
         off.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let _ = off.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("glass"),
-            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("glass.wgsl"), "\n", include_str!("../chebrium/src/drop.wgsl"), "\n", include_str!("icons.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{}\n{}\n{}", include_str!("glass.wgsl"), chebrium::layer::DROP_WGSL, include_str!("icons.wgsl")).into()),
         });
         let err = pollster::block_on(off.device.pop_error_scope());
         assert!(err.is_none(), "{err:?}");

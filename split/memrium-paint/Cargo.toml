@@ -1,0 +1,16 @@
+[package]
+name = "memrium-paint"
+version = "0.1.0"
+edition = "2021"
+description = "A small bitmap editor in the style of Windows' Paint."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-paint"
+
+[[bin]]
+name = "memrium_paint"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+memrium-de = { git = "https://github.com/Supchik22/memrium" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
