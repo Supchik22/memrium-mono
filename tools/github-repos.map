@@ -42,3 +42,40 @@ memrium  assets/     assets/
 memrium  patches/    patches/
 memrium  protocols/  protocols/
 memrium  CONCEPT.md  CONCEPT.md
+
+# programs that came later, each in its own repository too
+memrium-blink       src/bin/memrium_blink/        src/
+memrium-blink       assets/blink/                 assets/blink/
+filter  memrium-blink  src/gesture.rs  s#\.\./\.\./\.\./assets/blink/#../assets/blink/#g
+filter  memrium-blink  src/segment.rs  s#\.\./\.\./\.\./assets/blink/#../assets/blink/#g
+memrium-chess       src/bin/memrium_chess/        src/        games_ui.rs
+memrium-chess       src/games_ui.rs               src/games_ui.rs
+filter  memrium-chess  src/main.rs  /^#\[path = "\.\.\/\.\.\/games_ui\.rs"\]$/d
+memrium-lightsout   src/bin/memrium_lightsout/    src/        games_ui.rs
+memrium-lightsout   src/games_ui.rs               src/games_ui.rs
+filter  memrium-lightsout  src/main.rs  /^#\[path = "\.\.\/\.\.\/games_ui\.rs"\]$/d
+memrium-tictactoe   src/bin/memrium_tictactoe/    src/        games_ui.rs
+memrium-tictactoe   src/games_ui.rs               src/games_ui.rs
+filter  memrium-tictactoe  src/main.rs  /^#\[path = "\.\.\/\.\.\/games_ui\.rs"\]$/d
+memrium-endorphin   src/bin/memrium_endorphin/    src/
+memrium-legramium   src/bin/memrium_legramium/    src/
+memrium-maps        src/bin/memrium_maps/         src/
+memrium-notes       src/bin/memrium_notes/        src/
+memrium-packages    src/bin/memrium_packages/     src/
+memrium-phone       src/bin/memrium_phone/        src/
+
+# the browser with its engine and the part it shares with the phone (core/); Link and Music with their docs; widgets
+memrium-web         web/                          ./          src/
+memrium-web         src/bin/memrium_web/          src/
+memrium-link        link/                         ./          LINK.md
+memrium-link        LINK.md                       LINK.md
+memrium-music       music/                        ./          MUSIC.md
+memrium-music       MUSIC.md                      MUSIC.md
+memrium-widgets     widgets/                      ./
+
+# where each shared crate lives: a path to it from another repository becomes a git dependency on that one
+crate  chebrium          chebrium
+crate  memrium-de        memrium
+crate  memrium-web-core  memrium-web
+crate  music-core        memrium-music
+crate  link-core         memrium-link

@@ -1,0 +1,23 @@
+[package]
+name = "memrium-web"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Web: a WPE WebKit browser for the Memrium desktop, with sync to the phone."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-web"
+
+[[bin]]
+name = "memrium_web"
+path = "src/main.rs"
+
+[dependencies]
+memrium-de = { git = "https://github.com/Supchik22/memrium" }
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+# Memrium Web's records, their merging and the exchange folder the Link daemon shares with the browser
+memrium-web-core = { path = "core" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"
+# Memrium Web's ad blocker: Brave's parser of filter lists, turned into WebKit's content rules
+adblock = { version = "0.13", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }

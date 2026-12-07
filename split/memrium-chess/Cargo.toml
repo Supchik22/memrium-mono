@@ -1,0 +1,15 @@
+[package]
+name = "memrium-chess"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Chess: chess against the computer, drawn with chebrium."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-chess"
+
+[[bin]]
+name = "memrium_chess"
+path = "src/main.rs"
+
+[dependencies]
+memrium-de = { git = "https://github.com/Supchik22/memrium" }
+chebrium = { git = "https://github.com/Supchik22/chebrium" }

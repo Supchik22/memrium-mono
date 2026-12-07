@@ -42,12 +42,17 @@ git archive HEAD | tar -x -C "$export_dir"
 
 # the map: mappings in order, and the repositories in the order they first appear
 declare -a lines=() repos=() filters=()
+declare -A home=()
 while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     read -ra f <<<"$line" || true
     [ ${#f[@]} -eq 0 ] && continue
     if [ "${f[0]}" = filter ]; then
         filters+=("$line")
+        continue
+    fi
+    if [ "${f[0]}" = crate ]; then
+        home[${f[1]}]=${f[2]}
         continue
     fi
     lines+=("$line")
@@ -63,14 +68,17 @@ fi
 mkdir -p "$CACHE" "$STATE"
 for repo in "${repos[@]}"; do
     dir=$CACHE/$repo
-    if [ -d "$dir/.git" ]; then
-        git -C "$dir" fetch -q origin main
+    [ -d "$dir/.git" ] || git clone -q "https://github.com/$OWNER/$repo.git" "$dir" 2>/dev/null
+    git -C "$dir" fetch -q origin 2>/dev/null || true
+    if git -C "$dir" rev-parse -q --verify origin/main >/dev/null; then
         git -C "$dir" checkout -q -B main origin/main
         git -C "$dir" reset -q --hard origin/main
-        git -C "$dir" clean -qfdx
     else
-        git clone -q "https://github.com/$OWNER/$repo.git" "$dir"
+        # a repository just made, still empty
+        git -C "$dir" checkout -q --orphan main 2>/dev/null || true
+        git -C "$dir" rm -rqf --cached . 2>/dev/null || true
     fi
+    git -C "$dir" clean -qfdx
     # copy every mapping of this repository
     paths=()
     for line in "${lines[@]}"; do
@@ -96,6 +104,13 @@ for repo in "${repos[@]}"; do
         rsync -a "$export_dir/split/$repo/" "$dir/"
         paths+=("split/$repo")
     fi
+    # a crate that lives in another repository is taken from there, not by a path into the next folder
+    while IFS= read -r -d '' toml; do
+        for c in "${!home[@]}"; do
+            [ "${home[$c]}" = "$repo" ] && continue
+            sed -i -E "s#^($c[[:space:]]*=[[:space:]]*\{[[:space:]]*)path[[:space:]]*=[[:space:]]*\"[^\"]*\"#\1git = \"https://github.com/$OWNER/${home[$c]}\"#" "$toml"
+        done
+    done < <(find "$dir" -name Cargo.toml -not -path '*/.git/*' -print0)
     for line in "${filters[@]}"; do
         read -r _ r file expr <<<"$line"
         [ "$r" = "$repo" ] && [ -f "$dir/$file" ] && sed -i -E "$expr" "$dir/$file"

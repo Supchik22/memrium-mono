@@ -1,0 +1,15 @@
+[package]
+name = "memrium-tictactoe"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Tic-tac-toe, drawn with chebrium."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-tictactoe"
+
+[[bin]]
+name = "memrium_tictactoe"
+path = "src/main.rs"
+
+[dependencies]
+memrium-de = { git = "https://github.com/Supchik22/memrium" }
+chebrium = { git = "https://github.com/Supchik22/chebrium" }

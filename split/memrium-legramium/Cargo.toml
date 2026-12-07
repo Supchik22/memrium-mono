@@ -1,0 +1,28 @@
+[package]
+name = "memrium-legramium"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Legramium: a Telegram client on grammers, drawn with chebrium."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-legramium"
+
+[[bin]]
+name = "memrium_legramium"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { git = "https://github.com/Supchik22/chebrium" }
+qrcodegen = "1.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"
+# Memrium Legramium (Telegram client): MTProto through grammers on a tokio runtime in its own thread
+grammers-client = "0.11"
+grammers-session = { version = "0.11", default-features = false, features = ["serde"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+# a copy of grammers-client that keeps how the login code was delivered and can resend it (memrium/vendor/grammers-client)
+[patch.crates-io]
+grammers-client = { git = "https://github.com/Supchik22/memrium" }
