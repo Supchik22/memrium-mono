@@ -61,7 +61,6 @@ if [ ${#only[@]} -gt 0 ]; then
 fi
 
 mkdir -p "$CACHE" "$STATE"
-pushed=()
 for repo in "${repos[@]}"; do
     dir=$CACHE/$repo
     if [ -d "$dir/.git" ]; then
@@ -130,11 +129,10 @@ EOF
     git -C "$dir" push -q origin main
     echo "   pushed $(git -C "$dir" rev-parse --short HEAD)"
     echo "$head" >"$STATE/$repo"
-    pushed+=("$repo")
 done
 
-# the desktop that assembles them all: its submodules move to the new commits
-if [ $push -eq 1 ] && [ ${#pushed[@]} -gt 0 ]; then
+# the desktop that assembles them all: each of its submodules that has a clone here moves to that repository's main
+if [ $push -eq 1 ]; then
     desk=$CACHE/memrium-desktop
     if [ -d "$desk/.git" ]; then
         git -C "$desk" fetch -q origin main && git -C "$desk" reset -q --hard origin/main
@@ -142,14 +140,18 @@ if [ $push -eq 1 ] && [ ${#pushed[@]} -gt 0 ]; then
         git clone -q "https://github.com/$OWNER/memrium-desktop.git" "$desk"
     fi
     moved=()
-    for repo in "${pushed[@]}"; do
-        if git -C "$desk" ls-files -s -- "$repo" | grep -q '^160000'; then
-            git -C "$desk" update-index --cacheinfo "160000,$(git -C "$CACHE/$repo" rev-parse HEAD),$repo"
-            moved+=("$repo")
+    while read -r _ sha _ sub; do
+        [ -d "$CACHE/$sub/.git" ] || continue
+        new=$(git -C "$CACHE/$sub" rev-parse origin/main)
+        if [ "$new" != "$sha" ]; then
+            git -C "$desk" update-index --cacheinfo "160000,$new,$sub"
+            moved+=("$sub")
         fi
-    done
-    if [ ${#moved[@]} -gt 0 ] && ! git -C "$desk" diff --cached --quiet; then
-        git -C "$desk" commit -q -m "Update ${moved[*]}" -m "From the desktop tree at $(git rev-parse --short "$head")."
+    done < <(git -C "$desk" ls-files -s | grep '^160000')
+    if [ ${#moved[@]} -gt 0 ]; then
+        printf 'Update %s\n\nFrom the desktop tree at %s.\n%s' "${moved[*]}" "$(git rev-parse --short "$head")" "${SYNC_TRAILER:+
+$SYNC_TRAILER
+}" | git -C "$desk" commit -q -F -
         git -C "$desk" push -q origin main
         echo "== memrium-desktop: submodules moved (${moved[*]}), pushed $(git -C "$desk" rev-parse --short HEAD)"
         echo "   its Cargo.lock is not refreshed here: build the workspace and commit it when the dependencies changed"
