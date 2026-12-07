@@ -1,0 +1,41 @@
+# Which part of this tree goes to which public repository (github.com/Supchik22/<repo>). Read by tools/sync-github.
+#
+#   <repo>  <path here>  <path there>  [exclude ...]
+#
+# A folder is mirrored into the folder there: what was deleted here is deleted there. The repository's own files are
+# never touched: Cargo.toml, Cargo.lock, README.md, LICENSE, .gitignore, .gitmodules, .ref (each repository builds on
+# its own, so its manifest is kept by hand). An exclude is an rsync pattern, relative to the folder.
+#   filter  <repo>  <path there>  <sed expression>     rewrites a file after the copy
+
+# the toolkit, its Qt style, the secret service, the phone launcher
+chebrium            chebrium/                     ./
+chebrium-qtstyle    qtstyle/                      ./
+memrium-secrets     secrets/                      ./          src/askpass/
+memrium-secrets     src/bin/memrium_askpass/      src/askpass/
+memrium-mobile      android/                      ./
+
+# one repository per program: its folder under src/bin becomes src/
+memrium-archive     src/bin/memrium_archive/      src/
+memrium-calc        src/bin/memrium_calc/         src/
+memrium-convert     src/bin/memrium_convert/      src/
+memrium-files       src/bin/memrium_files/        src/
+memrium-icons       src/bin/memrium_icons/        src/
+memrium-monitor     src/bin/memrium_monitor/      src/
+memrium-paint       src/bin/memrium_paint/        src/        fonts.rs
+memrium-paint       src/bin/memrium_term/fonts.rs src/fonts.rs
+memrium-snake       src/bin/memrium_snake/        src/
+memrium-term        src/bin/memrium_term/         src/
+memrium-view        src/bin/memrium_view/         src/
+filter  memrium-paint  src/main.rs  /^#\[path = "\.\.\/memrium_term\/fonts\.rs"\]$/d
+
+# the shell and the library every program shares: the rest of src/, without the programs that live elsewhere
+memrium  src/  src/  bin/memrium_archive/ bin/memrium_calc/ bin/memrium_convert/ bin/memrium_files/ bin/memrium_icons/ bin/memrium_monitor/ bin/memrium_paint/ bin/memrium_snake/ bin/memrium_term/ bin/memrium_view/ bin/memrium_askpass/ bin/memrium_blink/ bin/memrium_chess/ bin/memrium_endorphin/ bin/memrium_legramium/ bin/memrium_lightsout/ bin/memrium_maps/ bin/memrium_notes/ bin/memrium_packages/ bin/memrium_phone/ bin/memrium_tictactoe/ bin/memrium_web/
+memrium  examples/   examples/
+memrium  session/    session/
+memrium  tools/      tools/
+memrium  themes/     themes/
+memrium  vendor/     vendor/
+memrium  assets/     assets/
+memrium  patches/    patches/
+memrium  protocols/  protocols/
+memrium  CONCEPT.md  CONCEPT.md

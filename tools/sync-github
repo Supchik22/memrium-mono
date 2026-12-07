@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Carry what is committed here to the public repositories it is split into (github.com/Supchik22/*), as
+# tools/github-repos.map says. Each repository gets one commit listing what changed here since its last sync, and keeps
+# its own history and its own manifest (Cargo.toml and the like are never overwritten).
+#
+#   tools/sync-github                 show what would change in every repository (nothing is committed or pushed)
+#   tools/sync-github --push          commit and push the changes to main, then point memrium-desktop at the new commits
+#   tools/sync-github [--push] chebrium memrium-files ...      only these
+#
+# The clones are kept in ~/.cache/memrium-sync; the commit synced last per repository in .git/memrium-sync/.
+# SYNC_TRAILER, when set, is added at the end of every commit message (a Co-Authored-By line, say).
+set -euo pipefail
+
+ROOT=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
+MAP=$ROOT/tools/github-repos.map
+OWNER=Supchik22
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/memrium-sync
+STATE=$ROOT/.git/memrium-sync
+OWN_FILES=(.git Cargo.toml Cargo.lock README.md LICENSE .gitignore .gitmodules .ref)
+
+push=0
+only=()
+for a in "$@"; do
+    case $a in
+        --push) push=1 ;;
+        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+        -*) echo "unknown option $a" >&2; exit 2 ;;
+        *) only+=("$a") ;;
+    esac
+done
+
+cd "$ROOT"
+head=$(git rev-parse HEAD)
+if [ -n "$(git status --porcelain)" ]; then
+    echo "note: uncommitted changes here are not carried; only HEAD ($(git rev-parse --short HEAD)) is" >&2
+fi
+
+# HEAD as files, so that nothing uncommitted or ignored leaks out
+export_dir=$(mktemp -d)
+trap 'rm -rf "$export_dir"' EXIT
+git archive HEAD | tar -x -C "$export_dir"
+
+# the map: mappings in order, and the repositories in the order they first appear
+declare -a lines=() repos=() filters=()
+while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    read -ra f <<<"$line" || true
+    [ ${#f[@]} -eq 0 ] && continue
+    if [ "${f[0]}" = filter ]; then
+        filters+=("$line")
+        continue
+    fi
+    lines+=("$line")
+    [[ " ${repos[*]} " == *" ${f[0]} "* ]] || repos+=("${f[0]}")
+done <"$MAP"
+if [ ${#only[@]} -gt 0 ]; then
+    for r in "${only[@]}"; do
+        [[ " ${repos[*]} " == *" $r "* ]] || { echo "$r is not in $MAP" >&2; exit 2; }
+    done
+    repos=("${only[@]}")
+fi
+
+mkdir -p "$CACHE" "$STATE"
+pushed=()
+for repo in "${repos[@]}"; do
+    dir=$CACHE/$repo
+    if [ -d "$dir/.git" ]; then
+        git -C "$dir" fetch -q origin main
+        git -C "$dir" checkout -q -B main origin/main
+        git -C "$dir" reset -q --hard origin/main
+        git -C "$dir" clean -qfdx
+    else
+        git clone -q "https://github.com/$OWNER/$repo.git" "$dir"
+    fi
+    # copy every mapping of this repository
+    paths=()
+    for line in "${lines[@]}"; do
+        read -ra f <<<"$line"
+        [ "${f[0]}" = "$repo" ] || continue
+        src=${f[1]} dst=${f[2]}
+        paths+=("${src%/}")
+        if [[ $src == */ ]]; then
+            ex=()
+            for o in "${OWN_FILES[@]}"; do ex+=(--exclude="/$o"); done
+            for p in "${f[@]:3}"; do ex+=(--exclude="/$p"); done
+            mkdir -p "$dir/$dst"
+            if [ -d "$export_dir/$src" ]; then
+                rsync -a --delete "${ex[@]}" "$export_dir/$src" "$dir/$dst"
+            fi
+        else
+            mkdir -p "$(dirname "$dir/$dst")"
+            cp "$export_dir/$src" "$dir/$dst"
+        fi
+    done
+    for line in "${filters[@]}"; do
+        read -r _ r file expr <<<"$line"
+        [ "$r" = "$repo" ] && [ -f "$dir/$file" ] && sed -i -E "$expr" "$dir/$file"
+    done
+
+    git -C "$dir" add -A
+    if git -C "$dir" diff --cached --quiet; then
+        echo "== $repo: up to date"
+        echo "$head" >"$STATE/$repo"
+        continue
+    fi
+    echo "== $repo: $(git -C "$dir" diff --cached --shortstat)"
+    git -C "$dir" diff --cached --stat=120 | sed '$d' | head -40 | sed 's/^/   /'
+    [ $push -eq 1 ] || continue
+
+    # what changed here since the last sync of this repository, in these paths
+    last=$(cat "$STATE/$repo" 2>/dev/null || true)
+    range=$head
+    [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null && range="$last..$head"
+    log=$(git log --no-merges --format='- %s' "$range" -- "${paths[@]}" | head -40)
+    subject=$(git log -1 --format=%s "$range" -- "${paths[@]}" 2>/dev/null || true)
+    [ -n "$last" ] || subject="Sync with the desktop"
+    git -C "$dir" commit -q -F - <<EOF
+${subject:-Sync with the desktop}
+
+From the desktop tree at $(git rev-parse --short "$head"):
+$log
+${SYNC_TRAILER:+
+$SYNC_TRAILER}
+EOF
+    git -C "$dir" push -q origin main
+    echo "   pushed $(git -C "$dir" rev-parse --short HEAD)"
+    echo "$head" >"$STATE/$repo"
+    pushed+=("$repo")
+done
+
+# the desktop that assembles them all: its submodules move to the new commits
+if [ $push -eq 1 ] && [ ${#pushed[@]} -gt 0 ]; then
+    desk=$CACHE/memrium-desktop
+    if [ -d "$desk/.git" ]; then
+        git -C "$desk" fetch -q origin main && git -C "$desk" reset -q --hard origin/main
+    else
+        git clone -q "https://github.com/$OWNER/memrium-desktop.git" "$desk"
+    fi
+    moved=()
+    for repo in "${pushed[@]}"; do
+        if git -C "$desk" ls-files -s -- "$repo" | grep -q '^160000'; then
+            git -C "$desk" update-index --cacheinfo "160000,$(git -C "$CACHE/$repo" rev-parse HEAD),$repo"
+            moved+=("$repo")
+        fi
+    done
+    if [ ${#moved[@]} -gt 0 ] && ! git -C "$desk" diff --cached --quiet; then
+        git -C "$desk" commit -q -m "Update ${moved[*]}" -m "From the desktop tree at $(git rev-parse --short "$head")."
+        git -C "$desk" push -q origin main
+        echo "== memrium-desktop: submodules moved (${moved[*]}), pushed $(git -C "$desk" rev-parse --short HEAD)"
+        echo "   its Cargo.lock is not refreshed here: build the workspace and commit it when the dependencies changed"
+    fi
+fi
