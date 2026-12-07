@@ -64,6 +64,8 @@ in the control bar switch between the two, and the cover tile in the library's b
 `MusicActivity.java` (launcher entry "Endorphin", the phone's Endorphin) and `MusicService.java` in `android/`:
 - The songs are MediaStore's (all-files access or READ_MEDIA_AUDIO): Songs, Albums, Artists; an album or artist opens
   into its songs with a Shuffle button. Covers are `loadThumbnail` of a song of the album, kept in an LRU.
+  Not listed (`MusicActivity.song`): sounds under 15 s, ringtones, notifications, alarms, recordings, and from a
+  messenger's folder (Music/Telegram…) whatever has no artist tag or is under 20 s: voice messages and clips.
 - Sound is the system's MediaPlayer in a foreground service (mediaPlayback): Opus, MP3, FLAC, AAC play with no codec
   of ours. A media session serves the lock screen, headphone buttons and the notification; audio focus pauses for
   calls and ducks for short sounds; headphones pulled out pause.
