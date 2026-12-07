@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Memrium Music's icon: a pair of notes on a pink round plate -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#E0457B" android:pathData="M54,4 A50,50 0 1,1 53.9,4 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineJoin="round" android:pathData="M43,73 L43,33 L75,27 L75,67" />
+    <path android:fillColor="#FFFFFF" android:pathData="M43,73 m-9,0 a9,8 0 1,0 18,0 a9,8 0 1,0 -18,0 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M75,67 m-9,0 a9,8 0 1,0 18,0 a9,8 0 1,0 -18,0 Z" />
+</vector>

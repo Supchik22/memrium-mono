@@ -48,6 +48,14 @@ final class Recorder {
         return new File(folder(c), "on");
     }
 
+    /** What the phone's own player plays (its media session is not watched: this is how it is written down). */
+    static void own(Context c, boolean playing, String title, String artist, String album, long length, long position) {
+        if (!on(c).exists()) return;
+        long now = System.currentTimeMillis();
+        nativeMedia(folder(c).getAbsolutePath(), "ua.memrium.mobile.music", "Memrium Music", playing, title, artist, album,
+                length, position, SystemClock.elapsedRealtime(), TimeZone.getDefault().getOffset(now) / 60000);
+    }
+
     /** The notification listener came (or, with null, went). */
     static void attach(Context service) {
         stop();

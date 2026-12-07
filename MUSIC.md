@@ -60,9 +60,20 @@ in the control bar switch between the two, and the cover tile in the library's b
   (`device-player`, merged like another device); films are never written. The end of the last track closes its play.
 - Sound goes through mpv, so Opus plays on the computer with no `libopus` of our own. The phone still needs one.
 
+## The phone's player (2026-12-07)
+`MusicActivity.java` (launcher entry "Memrium Music") and `MusicService.java` in `android/`:
+- The songs are MediaStore's (all-files access or READ_MEDIA_AUDIO): Songs, Albums, Artists; an album or artist opens
+  into its songs with a Shuffle button. Covers are `loadThumbnail` of a song of the album, kept in an LRU.
+- Sound is the system's MediaPlayer in a foreground service (mediaPlayback): Opus, MP3, FLAC, AAC play with no codec
+  of ours. A media session serves the lock screen, headphone buttons and the notification; audio focus pauses for
+  calls and ducks for short sounds; headphones pulled out pause.
+- What it plays goes to the same history as the other players (`Recorder.own`, player `ua.memrium.mobile.music`) when
+  the history switch is on; Recorder never watches the app's own session, so nothing is counted twice.
+- Statistics: the same page as on the computer (month / year / all time, the year in review, figures, bars, top songs
+  and artists), from `music_core::stats::report` through `nativeReport` in `android/src/music.rs`.
+
 ## Next
 - Library sync over Link; likes and playlists (newest change wins); continue on the other device.
-- The player on the phone (libopus).
 - Import of a Spotify data export.
 
 Done 2026-12-07: covers (`covers.rs`), the Statistics page with the year in review (`stats.rs`, `S`), the play going on

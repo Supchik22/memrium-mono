@@ -1,0 +1,986 @@
+package ua.memrium.mobile;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.text.TextUtils;
+import android.util.LruCache;
+import android.util.Size;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.Window;
+import android.view.WindowInsetsController;
+import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import ua.memrium.mobile.MusicService.Song;
+
+/**
+ * Memrium Music on the phone: the music MediaStore knows (Opus and all) as songs, albums and artists, a small player under
+ * the list, the whole player over it, and the Statistics page: what the listening history (this phone's and, through
+ * Memrium Link, the computer's) says about a month, a year or all time. Playback is MusicService's.
+ */
+public class MusicActivity extends Activity {
+    static {
+        System.loadLibrary("memrium_mobile");
+    }
+
+    /** The statistics as lines of tab-separated fields (see `android/src/music.rs`). */
+    private static native String nativeReport(String dir, int kind, int year, int month);
+
+    private static final String[] TABS = {"Songs", "Albums", "Artists", "Statistics"};
+    private static final String[] MONTHS = {"January", "February", "March", "April", "May", "June", "July", "August",
+            "September", "October", "November", "December"};
+
+    private static MusicActivity shown;
+
+    /** The player's state changed. */
+    static void changed() {
+        MusicActivity a = shown;
+        if (a != null) a.handler.post(a::refreshPlayer);
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Look look;
+    private final List<Song> songs = new ArrayList<>();
+    private boolean loaded;
+    private int tab;
+    /** A list opened from Albums or Artists: its title and its songs; null for the tab itself. */
+    private String openTitle;
+    private List<Song> openSongs;
+
+    private LinearLayout tabs;
+    private LinearLayout back;
+    private TextView backTitle;
+    private ListView list;
+    private ScrollView stats;
+    private LinearLayout statsBox;
+    private final Rows rows = new Rows();
+
+    private LinearLayout bar;
+    private ImageView barCover, barPlay;
+    private TextView barTitle, barArtist;
+
+    private LinearLayout now;
+    private ImageView nowCover, nowPlay, nowShuffle, nowRepeat;
+    private TextView nowTitle, nowArtist, nowAt, nowLength;
+    private SeekBar nowSeek;
+    private boolean seeking;
+
+    /** The span of the Statistics page: 0 month, 1 year, 2 all time. */
+    private int spanKind = 1, spanYear, spanMonth;
+
+    private final LruCache<Long, Bitmap> covers = new LruCache<Long, Bitmap>(24 << 20) {
+        @Override
+        protected int sizeOf(Long key, Bitmap b) {
+            return b.getByteCount();
+        }
+    };
+    private final Set<Long> noCover = new HashSet<>();
+    private final Set<Long> asked = new HashSet<>();
+    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            refreshPlayer();
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        look = new Look(this);
+        Calendar c = Calendar.getInstance();
+        spanYear = c.get(Calendar.YEAR);
+        spanMonth = c.get(Calendar.MONTH) + 1;
+        Window w = getWindow();
+        w.setStatusBarColor(look.page);
+        w.setNavigationBarColor(look.page);
+        WindowInsetsController sys = w.getDecorView().getWindowInsetsController();
+        if (sys != null) {
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            sys.setSystemBarsAppearance(look.dark ? 0 : light, light);
+        }
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(look.page);
+        LinearLayout column = look.column();
+        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+
+        TextView title = look.bold("Music", 30);
+        title.setPadding(look.dp(20), look.dp(18), look.dp(20), look.dp(6));
+        column.addView(title);
+
+        tabs = look.row();
+        tabs.setPadding(look.dp(14), look.dp(4), look.dp(14), look.dp(8));
+        column.addView(tabs);
+        for (int i = 0; i < TABS.length; i++) {
+            final int t = i;
+            TextView chip = look.line(TABS[i], 14, look.ink);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(look.dp(4), look.dp(8), look.dp(4), look.dp(8));
+            chip.setOnClickListener(v -> showTab(t));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.setMargins(look.dp(3), 0, look.dp(3), 0);
+            tabs.addView(chip, lp);
+        }
+
+        back = look.row();
+        back.setPadding(look.dp(8), 0, look.dp(12), look.dp(4));
+        back.addView(look.button("back", "Back", v -> closeList()), new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+        backTitle = look.line("", 18, look.ink);
+        backTitle.setTypeface(look.bold("", 18).getTypeface());
+        back.addView(backTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        back.addView(look.button("shuffle", "Shuffle", v -> playShuffled()), new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+        back.setVisibility(View.GONE);
+        column.addView(back);
+
+        FrameLayout content = new FrameLayout(this);
+        column.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(android.R.color.transparent);
+        list.setAdapter(rows);
+        list.setOnItemClickListener((p, v, i, id) -> rows.tap(i));
+        content.addView(list, new FrameLayout.LayoutParams(-1, -1));
+        stats = new ScrollView(this);
+        statsBox = look.column();
+        statsBox.setPadding(look.dp(18), 0, look.dp(18), look.dp(24));
+        stats.addView(statsBox);
+        stats.setVisibility(View.GONE);
+        content.addView(stats, new FrameLayout.LayoutParams(-1, -1));
+
+        column.addView(buildBar());
+        root.addView(buildNow(), new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        showTab(0);
+        load();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        shown = this;
+        handler.post(tick);
+        if (tab == 3) buildStats();
+    }
+
+    @Override
+    protected void onPause() {
+        shown = null;
+        handler.removeCallbacks(tick);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        loader.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (now.getVisibility() == View.VISIBLE) {
+            now.setVisibility(View.GONE);
+        } else if (openSongs != null) {
+            closeList();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    // ---- the music of the phone ----
+
+    private boolean mayRead() {
+        if (Environment.isExternalStorageManager()) return true;
+        String p = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
+        if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return true;
+        requestPermissions(new String[]{p}, 1);
+        return false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] what, int[] granted) {
+        if (granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED) load();
+        else rows.empty("Memrium Music may not read your music. Allow it in Settings › Apps › Memrium › Permissions.");
+    }
+
+    private void load() {
+        if (!mayRead()) return;
+        ContentResolver resolver = getContentResolver();
+        loader.execute(() -> {
+            List<Song> found = new ArrayList<>();
+            String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.TRACK};
+            try (Cursor c = resolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols,
+                    MediaStore.Audio.Media.IS_MUSIC + " != 0", null, null)) {
+                while (c != null && c.moveToNext()) {
+                    String artist = c.getString(2);
+                    if (artist == null || artist.equals("<unknown>")) artist = "";
+                    String album = c.getString(3);
+                    found.add(new Song(c.getLong(0), nonNull(c.getString(1)), artist, nonNull(album), c.getLong(4),
+                            c.getLong(5), c.getInt(6) % 1000));
+                }
+            } catch (Exception e) {
+                // nothing to show then
+            }
+            found.sort(Comparator.comparing((Song s) -> s.title.toLowerCase(Locale.ROOT)));
+            handler.post(() -> {
+                songs.clear();
+                songs.addAll(found);
+                loaded = true;
+                showTab(tab);
+            });
+        });
+    }
+
+    private static String nonNull(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String artistOf(Song s) {
+        return s.artist.isEmpty() ? "Unknown artist" : s.artist;
+    }
+
+    // ---- the lists ----
+
+    private void showTab(int t) {
+        tab = t;
+        // the history is read again each time the page is opened
+        if (t == 3) buildStats();
+        openSongs = null;
+        openTitle = null;
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            TextView chip = (TextView) tabs.getChildAt(i);
+            boolean on = i == t;
+            chip.setBackground(on ? look.shape(look.accent, 18) : look.pressable(look.shape(look.bar, 18), 18));
+            chip.setTextColor(on ? (look.dark ? 0xFF101114 : 0xFFFFFFFF) : look.ink);
+        }
+        back.setVisibility(View.GONE);
+        list.setVisibility(t == 3 ? View.GONE : View.VISIBLE);
+        stats.setVisibility(t == 3 ? View.VISIBLE : View.GONE);
+        if (t != 3) rows.fill();
+    }
+
+    private void openList(String title, List<Song> of) {
+        openTitle = title;
+        openSongs = of;
+        backTitle.setText(title);
+        back.setVisibility(View.VISIBLE);
+        rows.fill();
+        list.setSelection(0);
+    }
+
+    private void closeList() {
+        openSongs = null;
+        openTitle = null;
+        back.setVisibility(View.GONE);
+        rows.fill();
+    }
+
+    private void playShuffled() {
+        if (openSongs == null || openSongs.isEmpty()) return;
+        MusicService.setShuffle(true);
+        List<Song> mixed = new ArrayList<>(openSongs);
+        Collections.shuffle(mixed);
+        MusicService.play(this, mixed, 0);
+    }
+
+    /** What the list shows: songs, or albums or artists that open into their songs. */
+    private final class Rows extends BaseAdapter {
+        private final List<Object> items = new ArrayList<>();
+        private final Map<Object, List<Song>> groups = new HashMap<>();
+        private String emptyText;
+
+        void empty(String why) {
+            items.clear();
+            emptyText = why;
+            notifyDataSetChanged();
+        }
+
+        void fill() {
+            items.clear();
+            groups.clear();
+            emptyText = null;
+            if (openSongs != null) {
+                items.addAll(openSongs);
+            } else if (tab == 0) {
+                items.addAll(songs);
+            } else if (tab == 1) {
+                Map<Long, List<Song>> albums = new LinkedHashMap<>();
+                for (Song s : songs) albums.computeIfAbsent(s.albumId, k -> new ArrayList<>()).add(s);
+                List<List<Song>> all = new ArrayList<>(albums.values());
+                for (List<Song> a : all) a.sort(Comparator.comparingInt((Song s) -> s.track).thenComparing(s -> s.title));
+                all.sort(Comparator.comparing((List<Song> a) -> artistOf(a.get(0)).toLowerCase(Locale.ROOT))
+                        .thenComparing(a -> a.get(0).album.toLowerCase(Locale.ROOT)));
+                for (List<Song> a : all) {
+                    items.add(a);
+                    groups.put(a, a);
+                }
+            } else if (tab == 2) {
+                Map<String, List<Song>> artists = new HashMap<>();
+                for (Song s : songs) artists.computeIfAbsent(artistOf(s), k -> new ArrayList<>()).add(s);
+                List<String> names = new ArrayList<>(artists.keySet());
+                names.sort(String.CASE_INSENSITIVE_ORDER);
+                for (String n : names) {
+                    List<Song> of = artists.get(n);
+                    of.sort(Comparator.comparing((Song s) -> s.album.toLowerCase(Locale.ROOT)).thenComparingInt(s -> s.track));
+                    items.add(n);
+                    groups.put(n, of);
+                }
+            }
+            if (items.isEmpty()) emptyText = loaded ? "No music on this phone yet.\nSongs in Music or Download appear here." : "Looking for music…";
+            notifyDataSetChanged();
+        }
+
+        void tap(int i) {
+            if (i >= items.size()) return;
+            Object o = items.get(i);
+            if (o instanceof Song) {
+                List<Song> shown = new ArrayList<>();
+                for (Object x : items) if (x instanceof Song) shown.add((Song) x);
+                MusicService.play(MusicActivity.this, shown, shown.indexOf(o));
+            } else if (o instanceof String) {
+                openList((String) o, groups.get(o));
+            } else {
+                @SuppressWarnings("unchecked") List<Song> a = (List<Song>) o;
+                openList(a.get(0).album.isEmpty() ? "Unknown album" : a.get(0).album, a);
+            }
+        }
+
+        @Override
+        public int getCount() {
+            return emptyText != null ? 1 : items.size();
+        }
+
+        @Override
+        public Object getItem(int i) {
+            return i < items.size() ? items.get(i) : null;
+        }
+
+        @Override
+        public long getItemId(int i) {
+            return i;
+        }
+
+        @Override
+        public boolean isEnabled(int i) {
+            return emptyText == null;
+        }
+
+        @Override
+        public View getView(int i, View old, ViewGroup parent) {
+            if (emptyText != null) {
+                TextView t = look.text(emptyText, 15, look.dim);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(look.dp(32), look.dp(80), look.dp(32), 0);
+                return t;
+            }
+            Row r = old instanceof Row ? (Row) old : new Row();
+            Object o = items.get(i);
+            Song playing = MusicService.current();
+            if (o instanceof Song) {
+                Song s = (Song) o;
+                boolean inAlbum = openSongs != null && tab == 1;
+                r.set(s, s.title, inAlbum ? artistOf(s) : artistOf(s) + (s.album.isEmpty() ? "" : " · " + s.album),
+                        time(s.duration), playing != null && playing.id == s.id);
+            } else {
+                List<Song> of = groups.get(o);
+                String n = of.size() + (of.size() == 1 ? " song" : " songs");
+                if (o instanceof String) r.set(of.get(0), (String) o, n, "", false);
+                else r.set(of.get(0), of.get(0).album.isEmpty() ? "Unknown album" : of.get(0).album, artistOf(of.get(0)) + " · " + n, "", false);
+            }
+            return r;
+        }
+    }
+
+    /** One line of the list: a cover, two lines of text and the length. */
+    private final class Row extends LinearLayout {
+        final ImageView cover = new ImageView(MusicActivity.this);
+        final TextView title = look.line("", 16, look.ink);
+        final TextView sub = look.line("", 13, look.dim);
+        final TextView right = look.text("", 13, look.dim);
+
+        Row() {
+            super(MusicActivity.this);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(look.dp(18), look.dp(7), look.dp(18), look.dp(7));
+            setBackground(look.pressable(null, 0));
+            rounded(cover, 8);
+            addView(cover, new LayoutParams(look.dp(48), look.dp(48)));
+            LinearLayout text = look.column();
+            text.setPadding(look.dp(14), 0, look.dp(10), 0);
+            text.addView(title);
+            text.addView(sub);
+            addView(text, new LayoutParams(0, -2, 1));
+            addView(right);
+        }
+
+        void set(Song art, String t, String s, String r, boolean on) {
+            title.setText(t);
+            title.setTextColor(on ? look.accent : look.ink);
+            sub.setText(s);
+            right.setText(r);
+            showCover(cover, art, 48);
+        }
+    }
+
+    private void rounded(View v, float radius) {
+        v.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline o) {
+                o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), look.dp(radius));
+            }
+        });
+        v.setClipToOutline(true);
+    }
+
+    /** The album's cover in `v`, or a note on a tinted plate while there is none (yet). */
+    private void showCover(ImageView v, Song s, int dp) {
+        v.setTag(s == null ? null : s.albumId);
+        Bitmap b = s == null ? null : covers.get(s.albumId);
+        if (b != null) {
+            v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            v.setBackground(null);
+            v.setImageBitmap(b);
+            return;
+        }
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setBackground(look.shape((look.accent & 0x00FFFFFF) | 0x33000000, 0));
+        v.setImageDrawable(new Look.Glyph("music", look.accent, look.dp(dp * 0.45f)));
+        if (s == null || noCover.contains(s.albumId) || !asked.add(s.albumId)) return;
+        ContentResolver resolver = getContentResolver();
+        final long album = s.albumId;
+        final android.net.Uri uri = s.uri();
+        loader.execute(() -> {
+            Bitmap got = null;
+            try {
+                got = resolver.loadThumbnail(uri, new Size(320, 320), null);
+            } catch (Exception e) {
+                // no picture in the file
+            }
+            final Bitmap done = got;
+            handler.post(() -> {
+                if (done == null) {
+                    noCover.add(album);
+                    return;
+                }
+                covers.put(album, done);
+                rows.notifyDataSetChanged();
+                refreshPlayer();
+                if (tab == 3) buildStats();
+            });
+        });
+    }
+
+    // ---- the player under the list ----
+
+    private View buildBar() {
+        bar = look.row();
+        bar.setPadding(look.dp(10), look.dp(8), look.dp(6), look.dp(8));
+        bar.setBackground(look.pressable(look.shape(look.bar, 18), 18));
+        barCover = new ImageView(this);
+        rounded(barCover, 8);
+        bar.addView(barCover, new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+        LinearLayout text = look.column();
+        text.setPadding(look.dp(12), 0, look.dp(6), 0);
+        barTitle = look.line("", 15, look.ink);
+        barArtist = look.line("", 13, look.dim);
+        text.addView(barTitle);
+        text.addView(barArtist);
+        bar.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        barPlay = look.button("play", "Play", v -> MusicService.toggle());
+        bar.addView(barPlay, new LinearLayout.LayoutParams(look.dp(48), look.dp(48)));
+        bar.addView(look.button("next", "Next", v -> MusicService.next()), new LinearLayout.LayoutParams(look.dp(48), look.dp(48)));
+        bar.setOnClickListener(v -> now.setVisibility(View.VISIBLE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(look.dp(10), look.dp(4), look.dp(10), look.dp(10));
+        bar.setLayoutParams(lp);
+        bar.setVisibility(View.GONE);
+        return bar;
+    }
+
+    private View buildNow() {
+        now = look.column();
+        now.setBackgroundColor(look.page);
+        now.setClickable(true);
+        now.setPadding(look.dp(24), look.dp(8), look.dp(24), look.dp(24));
+        LinearLayout top = look.row();
+        top.addView(look.button("down", "Close", v -> now.setVisibility(View.GONE)), new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+        now.addView(top);
+        nowCover = new ImageView(this);
+        rounded(nowCover, 18);
+        nowCover.setElevation(look.dp(8));
+        FrameLayout coverBox = new FrameLayout(this) {
+            @Override
+            protected void onMeasure(int w, int h) {
+                // a square as wide as the page allows, never taller than half the screen
+                int side = Math.min(MeasureSpec.getSize(w), getResources().getDisplayMetrics().heightPixels / 2);
+                int exact = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY);
+                super.onMeasure(exact, exact);
+            }
+        };
+        coverBox.addView(nowCover, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
+        cl.gravity = Gravity.CENTER_HORIZONTAL;
+        cl.topMargin = look.dp(16);
+        now.addView(coverBox, cl);
+        nowTitle = look.bold("", 22);
+        nowTitle.setSingleLine(true);
+        nowTitle.setEllipsize(TextUtils.TruncateAt.END);
+        nowTitle.setPadding(0, look.dp(28), 0, look.dp(2));
+        now.addView(nowTitle);
+        nowArtist = look.line("", 16, look.dim);
+        now.addView(nowArtist);
+        nowSeek = new SeekBar(this);
+        nowSeek.setProgressTintList(ColorStateList.valueOf(look.accent));
+        nowSeek.setThumbTintList(ColorStateList.valueOf(look.accent));
+        nowSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (user) nowAt.setText(time(v));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+                seeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                seeking = false;
+                MusicService.seekTo(s.getProgress());
+            }
+        });
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = look.dp(20);
+        now.addView(nowSeek, sl);
+        LinearLayout times = look.row();
+        times.setPadding(look.dp(16), 0, look.dp(16), 0);
+        nowAt = look.text("0:00", 12, look.dim);
+        nowLength = look.text("0:00", 12, look.dim);
+        times.addView(nowAt, new LinearLayout.LayoutParams(0, -2, 1));
+        times.addView(nowLength);
+        now.addView(times);
+        LinearLayout controls = look.row();
+        controls.setGravity(Gravity.CENTER);
+        nowShuffle = look.button("shuffle", "Shuffle", v -> {
+            MusicService.setShuffle(!MusicService.shuffled());
+            refreshPlayer();
+        });
+        nowRepeat = look.button("repeat", "Repeat", v -> {
+            MusicService.cycleRepeat();
+            refreshPlayer();
+        });
+        nowPlay = new ImageView(this);
+        nowPlay.setScaleType(ImageView.ScaleType.CENTER);
+        nowPlay.setBackground(look.pressable(look.shape(look.accent, 36), 36));
+        nowPlay.setContentDescription("Play");
+        nowPlay.setOnClickListener(v -> MusicService.toggle());
+        int small = look.dp(52);
+        controls.addView(nowShuffle, new LinearLayout.LayoutParams(small, small));
+        controls.addView(look.button("previous", "Previous", v -> MusicService.previous()), new LinearLayout.LayoutParams(small, small));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(look.dp(72), look.dp(72));
+        pl.setMargins(look.dp(14), 0, look.dp(14), 0);
+        controls.addView(nowPlay, pl);
+        controls.addView(look.button("next", "Next", v -> MusicService.next()), new LinearLayout.LayoutParams(small, small));
+        controls.addView(nowRepeat, new LinearLayout.LayoutParams(small, small));
+        LinearLayout.LayoutParams ctl = new LinearLayout.LayoutParams(-1, -2);
+        ctl.topMargin = look.dp(18);
+        now.addView(controls, ctl);
+        now.setVisibility(View.GONE);
+        return now;
+    }
+
+    private long shownSong = -1;
+    private boolean shownPlaying;
+
+    private void refreshPlayer() {
+        Song s = MusicService.current();
+        bar.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        if (s == null) {
+            now.setVisibility(View.GONE);
+            return;
+        }
+        boolean on = MusicService.playing();
+        if (s.id != shownSong || on != shownPlaying) {
+            shownSong = s.id;
+            shownPlaying = on;
+            barTitle.setText(s.title);
+            barArtist.setText(artistOf(s));
+            nowTitle.setText(s.title);
+            nowArtist.setText(artistOf(s) + (s.album.isEmpty() ? "" : " · " + s.album));
+            nowLength.setText(time(s.duration));
+            nowSeek.setMax((int) Math.max(1, s.duration));
+            barPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.ink, look.dp(22)));
+            barPlay.setContentDescription(on ? "Pause" : "Play");
+            nowPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.dark ? 0xFF101114 : 0xFFFFFFFF, look.dp(30)));
+            nowPlay.setContentDescription(on ? "Pause" : "Play");
+            rows.notifyDataSetChanged();
+        }
+        showCover(barCover, s, 44);
+        showCover(nowCover, s, 300);
+        int on1 = look.accent, off = look.dim;
+        nowShuffle.setImageDrawable(new Look.Glyph("shuffle", MusicService.shuffled() ? on1 : off, look.dp(22)));
+        int r = MusicService.repeating();
+        nowRepeat.setImageDrawable(new Look.Glyph(r == MusicService.REPEAT_ONE ? "repeat-one" : "repeat",
+                r == MusicService.REPEAT_OFF ? off : on1, look.dp(22)));
+        if (!seeking) {
+            long at = MusicService.position();
+            nowSeek.setProgress((int) at);
+            nowAt.setText(time(at));
+        }
+    }
+
+    static String time(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return s >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                : String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
+    // ---- Statistics ----
+
+    static String duration(long ms) {
+        long min = ms / 60000;
+        if (min == 0) return ms > 0 ? "under a minute" : "0 min";
+        return min < 60 ? min + " min" : min / 60 + " h " + min % 60 + " min";
+    }
+
+    private static String grouped(long n) {
+        return String.format(Locale.ROOT, "%,d", n).replace(',', ' ');
+    }
+
+    private String spanTitle() {
+        if (spanKind == 0) return MONTHS[spanMonth - 1] + " " + spanYear;
+        if (spanKind == 1) return Integer.toString(spanYear);
+        return "All time";
+    }
+
+    private void step(int by) {
+        if (spanKind == 0) {
+            int i = spanYear * 12 + spanMonth - 1 + by;
+            spanYear = Math.floorDiv(i, 12);
+            spanMonth = Math.floorMod(i, 12) + 1;
+        } else if (spanKind == 1) {
+            spanYear += by;
+        }
+        buildStats();
+    }
+
+    private boolean future(int by) {
+        Calendar c = Calendar.getInstance();
+        int y = c.get(Calendar.YEAR), m = c.get(Calendar.MONTH) + 1;
+        if (spanKind == 0) return spanYear * 12 + spanMonth + by > y * 12 + m;
+        return spanKind == 1 && spanYear + by > y;
+    }
+
+    private Song songNamed(String title, String artist) {
+        for (Song s : songs) {
+            if (s.title.equalsIgnoreCase(title) && s.artist.equalsIgnoreCase(artist)) return s;
+        }
+        return null;
+    }
+
+    private void buildStats() {
+        statsBox.removeAllViews();
+        // the span: month, year or all time
+        LinearLayout kinds = look.row();
+        String[] names = {"Month", "Year", "All time"};
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            TextView chip = look.text(names[i], 14, i == spanKind ? look.ink : look.dim);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, look.dp(7), 0, look.dp(7));
+            chip.setBackground(i == spanKind ? look.shape(look.field, 14) : null);
+            chip.setOnClickListener(v -> {
+                Calendar c = Calendar.getInstance();
+                if (k == 0 && spanKind != 0) spanMonth = spanYear == c.get(Calendar.YEAR) ? c.get(Calendar.MONTH) + 1 : 12;
+                spanKind = k;
+                buildStats();
+            });
+            kinds.addView(chip, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        kinds.setPadding(look.dp(3), look.dp(3), look.dp(3), look.dp(3));
+        kinds.setBackground(look.shape(look.bar, 17));
+        statsBox.addView(kinds);
+
+        LinearLayout head = look.row();
+        head.setPadding(0, look.dp(16), 0, look.dp(8));
+        head.addView(look.bold(spanTitle(), 24), new LinearLayout.LayoutParams(0, -2, 1));
+        if (spanKind != 2) {
+            head.addView(look.button("back", "Before", v -> step(-1)), new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+            ImageView after = look.button("forward", "After", v -> step(1));
+            after.setEnabled(!future(1));
+            after.setAlpha(future(1) ? 0.3f : 1f);
+            head.addView(after, new LinearLayout.LayoutParams(look.dp(44), look.dp(44)));
+        }
+        statsBox.addView(head);
+
+        String report;
+        try {
+            report = nativeReport(Recorder.folder(this).getAbsolutePath(), spanKind, spanYear, spanMonth);
+        } catch (Throwable e) {
+            report = null;
+        }
+        long played = 0, listens = 0, days = 0, artistCount = 0;
+        int firstYear = spanYear;
+        long[] bars = new long[0];
+        List<String[]> tracks = new ArrayList<>(), artists = new ArrayList<>();
+        for (String line : report == null ? new String[0] : report.split("\n")) {
+            String[] f = line.split("\t", -1);
+            switch (f[0]) {
+                case "all":
+                    played = Long.parseLong(f[1]);
+                    listens = Long.parseLong(f[2]);
+                    days = Long.parseLong(f[3]);
+                    artistCount = Long.parseLong(f[4]);
+                    firstYear = Integer.parseInt(f[5]);
+                    break;
+                case "bars":
+                    bars = new long[f.length - 1];
+                    for (int i = 1; i < f.length; i++) bars[i - 1] = Long.parseLong(f[i]);
+                    break;
+                case "track":
+                    tracks.add(f);
+                    break;
+                case "artist":
+                    artists.add(f);
+                    break;
+            }
+        }
+
+        if (played == 0) {
+            TextView none = look.text(Recorder.on(this).exists()
+                    ? "Nothing was played in " + (spanKind == 2 ? "the history" : spanTitle()) + " yet."
+                    : "The listening history is off. Turn it on in Memrium Link: what you play here and in other players is then written down, on this phone only.", 15, look.dim);
+            none.setPadding(0, look.dp(40), 0, 0);
+            none.setGravity(Gravity.CENTER);
+            statsBox.addView(none);
+            return;
+        }
+
+        // the year in review, in one line
+        if (spanKind == 1) {
+            int busiest = 0;
+            for (int i = 0; i < bars.length; i++) if (bars[i] > bars[busiest]) busiest = i;
+            String line = "Your " + spanYear + " in music: " + duration(played)
+                    + (artists.isEmpty() ? "" : ", most of all " + artists.get(0)[2])
+                    + (bars.length == 12 ? ", busiest in " + MONTHS[busiest] : "");
+            TextView review = look.text(line, 15, look.ink);
+            review.setPadding(look.dp(16), look.dp(14), look.dp(16), look.dp(14));
+            review.setBackground(look.shape((look.accent & 0x00FFFFFF) | 0x2A000000, 16));
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+            rl.bottomMargin = look.dp(12);
+            statsBox.addView(review, rl);
+        }
+
+        // four figures, two by two
+        String[][] figures = {
+                {grouped(played / 60000), "minutes"},
+                {grouped(listens), "listens"},
+                {grouped(days), days == 1 ? "day with music" : "days with music"},
+                {grouped(artistCount), artistCount == 1 ? "artist" : "artists"}};
+        for (int r = 0; r < 2; r++) {
+            LinearLayout line = look.row();
+            for (int c = 0; c < 2; c++) {
+                LinearLayout card = look.column();
+                card.setPadding(look.dp(16), look.dp(12), look.dp(16), look.dp(12));
+                card.setBackground(look.shape(look.bar, 16));
+                card.addView(look.bold(figures[r * 2 + c][0], 24));
+                card.addView(look.text(figures[r * 2 + c][1], 12, look.dim));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+                lp.setMargins(c == 0 ? 0 : look.dp(5), 0, c == 0 ? look.dp(5) : 0, look.dp(10));
+                line.addView(card, lp);
+            }
+            statsBox.addView(line);
+        }
+
+        // time per day / month / year
+        String[] labels = new String[bars.length];
+        String[] tips = new String[bars.length];
+        for (int i = 0; i < bars.length; i++) {
+            if (spanKind == 0) {
+                labels[i] = i == 0 || (i + 1) % 5 == 0 ? Integer.toString(i + 1) : "";
+                tips[i] = (i + 1) + " " + MONTHS[spanMonth - 1];
+            } else if (spanKind == 1) {
+                labels[i] = MONTHS[i].substring(0, 1);
+                tips[i] = MONTHS[i];
+            } else {
+                labels[i] = Integer.toString(firstYear + i);
+                tips[i] = labels[i];
+            }
+        }
+        Bars chart = new Bars(bars, labels, tips, spanKind == 0 ? "Per day" : spanKind == 1 ? "Per month" : "Per year");
+        chart.setBackground(look.shape(look.bar, 16));
+        LinearLayout.LayoutParams chl = new LinearLayout.LayoutParams(-1, look.dp(190));
+        chl.bottomMargin = look.dp(18);
+        statsBox.addView(chart, chl);
+
+        // top songs and artists
+        statsBox.addView(look.bold("Top songs", 18));
+        for (int i = 0; i < Math.min(10, tracks.size()); i++) {
+            String[] t = tracks.get(i);
+            LinearLayout row = look.row();
+            row.setPadding(0, look.dp(6), 0, look.dp(6));
+            TextView rank = look.text(Integer.toString(i + 1), 13, look.dim);
+            rank.setGravity(Gravity.CENTER);
+            row.addView(rank, new LinearLayout.LayoutParams(look.dp(22), -2));
+            ImageView art = new ImageView(this);
+            rounded(art, 7);
+            showCover(art, songNamed(t[3], t[4]), 42);
+            row.addView(art, new LinearLayout.LayoutParams(look.dp(42), look.dp(42)));
+            LinearLayout text = look.column();
+            text.setPadding(look.dp(12), 0, look.dp(8), 0);
+            TextView name = look.line(t[3], 15, look.ink);
+            text.addView(name);
+            text.addView(look.line(t[4].isEmpty() ? "Unknown artist" : t[4], 13, look.dim));
+            row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            long n = Long.parseLong(t[1]);
+            row.addView(look.text(n + (n == 1 ? " play" : " plays") + "\n" + duration(Long.parseLong(t[2])), 12, look.dim));
+            statsBox.addView(row);
+        }
+        TextView ta = look.bold("Top artists", 18);
+        ta.setPadding(0, look.dp(18), 0, look.dp(4));
+        statsBox.addView(ta);
+        long best = artists.isEmpty() ? 1 : Math.max(1, Long.parseLong(artists.get(0)[1]));
+        for (int i = 0; i < Math.min(10, artists.size()); i++) {
+            String[] a = artists.get(i);
+            long ms = Long.parseLong(a[1]);
+            LinearLayout line = look.row();
+            line.setPadding(0, look.dp(8), 0, look.dp(2));
+            line.addView(look.line(a[2], 15, look.ink), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(look.text(duration(ms), 13, look.dim));
+            statsBox.addView(line);
+            statsBox.addView(new Meter((float) ms / best), new LinearLayout.LayoutParams(-1, look.dp(6)));
+        }
+    }
+
+    /** A bar of how much, against the most. */
+    private final class Meter extends View {
+        private final float part;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Meter(float part) {
+            super(MusicActivity.this);
+            this.part = part;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float h = getHeight(), r = h / 2;
+            paint.setColor(look.line);
+            c.drawRoundRect(0, 0, getWidth(), h, r, r, paint);
+            paint.setColor(look.accent);
+            c.drawRoundRect(0, 0, Math.max(h, getWidth() * part), h, r, r, paint);
+        }
+    }
+
+    /** Time played per day, month or year; a touched bar says its figure. */
+    private final class Bars extends View {
+        private final long[] values;
+        private final String[] labels, tips;
+        private final String caption;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int touched = -1;
+
+        Bars(long[] values, String[] labels, String[] tips, String caption) {
+            super(MusicActivity.this);
+            this.values = values;
+            this.labels = labels;
+            this.tips = tips;
+            this.caption = caption;
+            paint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        private float slot() {
+            return (getWidth() - look.dp(24)) / (float) Math.max(1, values.length);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                touched = -1;
+            } else {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                int i = (int) ((e.getX() - look.dp(12)) / slot());
+                touched = i >= 0 && i < values.length ? i : -1;
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            long most = 1;
+            for (long v : values) most = Math.max(most, v);
+            float slot = slot();
+            float bw = Math.max(look.dp(2), Math.min(slot * 0.62f, look.dp(22)));
+            float top = look.dp(34), base = getHeight() - look.dp(26);
+            paint.setTextSize(look.dp(10));
+            for (int i = 0; i < values.length; i++) {
+                float cx = look.dp(12) + slot * (i + 0.5f);
+                float h = (base - top) * values[i] / most;
+                paint.setColor(values[i] > 0 ? look.accent : look.line);
+                paint.setAlpha(values[i] > 0 && touched >= 0 && touched != i ? 150 : 255);
+                if (values[i] > 0) {
+                    float r = Math.min(bw / 2, look.dp(5));
+                    c.drawRoundRect(new RectF(cx - bw / 2, base - Math.max(h, look.dp(3)), cx + bw / 2, base), r, r, paint);
+                } else {
+                    c.drawRect(cx - bw / 2, base - look.dp(2), cx + bw / 2, base, paint);
+                }
+                paint.setColor(i == touched ? look.ink : look.dim);
+                c.drawText(labels[i], cx, getHeight() - look.dp(9), paint);
+            }
+            paint.setTextSize(look.dp(12));
+            if (touched >= 0) {
+                paint.setColor(look.ink);
+                paint.setTextAlign(Paint.Align.CENTER);
+                float cx = Math.max(look.dp(80), Math.min(getWidth() - look.dp(80), look.dp(12) + slot * (touched + 0.5f)));
+                c.drawText(tips[touched] + ": " + duration(values[touched]), cx, look.dp(22), paint);
+            } else {
+                paint.setColor(look.dim);
+                paint.setTextAlign(Paint.Align.LEFT);
+                c.drawText(caption, look.dp(14), look.dp(22), paint);
+                paint.setTextAlign(Paint.Align.CENTER);
+            }
+        }
+    }
+}

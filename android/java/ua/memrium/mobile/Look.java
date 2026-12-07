@@ -128,6 +128,12 @@ final class Look {
             return size;
         }
 
+        private static Path closed(float... v) {
+            Path p = lines(v);
+            p.close();
+            return p;
+        }
+
         private static Path lines(float... v) {
             Path p = new Path();
             p.moveTo(v[0], v[1]);
@@ -214,6 +220,53 @@ final class Look {
                     c.drawCircle(12, 12, 8.5f, paint);
                     c.drawOval(8, 3.5f, 16, 20.5f, paint);
                     c.drawLine(3.5f, 12, 20.5f, 12, paint);
+                    break;
+                // the music player's
+                case "play": {
+                    paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawPath(closed(8, 5, 19, 12, 8, 19), paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case "pause":
+                    paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawRoundRect(6.5f, 5, 9.5f, 19, 1, 1, paint);
+                    c.drawRoundRect(14.5f, 5, 17.5f, 19, 1, 1, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                case "next":
+                case "previous": {
+                    if (name.equals("previous")) c.scale(-1, 1, 12, 12);
+                    paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                    c.drawPath(closed(5, 6, 14, 12, 5, 18), paint);
+                    c.drawRoundRect(16.5f, 6, 18.5f, 18, 1, 1, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case "shuffle":
+                    c.drawPath(lines(3, 7, 7, 7, 15, 17, 20, 17), paint);
+                    c.drawPath(lines(3, 17, 7, 17, 15, 7, 20, 7), paint);
+                    c.drawPath(lines(17, 4, 20, 7, 17, 10), paint);
+                    c.drawPath(lines(17, 14, 20, 17, 17, 20), paint);
+                    break;
+                case "repeat":
+                case "repeat-one":
+                    c.drawPath(lines(17, 3, 20, 6, 17, 9), paint);
+                    c.drawPath(lines(4, 11, 4, 9, 6, 6, 20, 6), paint);
+                    c.drawPath(lines(7, 21, 4, 18, 7, 15), paint);
+                    c.drawPath(lines(20, 13, 20, 15, 18, 18, 4, 18), paint);
+                    if (name.equals("repeat-one")) c.drawLine(12, 10, 12, 14, paint);
+                    break;
+                case "music":
+                    c.drawPath(lines(9, 18, 9, 5, 20, 3, 20, 16), paint);
+                    c.drawCircle(6.5f, 18, 2.5f, paint);
+                    c.drawCircle(17.5f, 16, 2.5f, paint);
+                    break;
+                case "chart":
+                    c.drawLine(5, 20, 5, 12, paint);
+                    c.drawLine(10, 20, 10, 6, paint);
+                    c.drawLine(15, 20, 15, 10, paint);
+                    c.drawLine(20, 20, 20, 4, paint);
                     break;
                 default:
                     break;

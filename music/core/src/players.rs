@@ -22,6 +22,8 @@ const MUSIC: &[&str] = &[
     "lollypop",
     "tidal-hifi",
     "memrium_music",
+    // the phone's own player (`MusicService.java`)
+    "ua.memrium.mobile.music",
 ];
 
 #[derive(Clone, Debug, PartialEq)]

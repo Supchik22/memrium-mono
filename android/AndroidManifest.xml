@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Memrium Music: the songs MediaStore knows, played in a foreground service that keeps the phone awake for them -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Android 11+ shows an app only the packages it declares: a launcher needs every launchable activity -->
     <queries>
         <intent>
@@ -119,6 +124,26 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- Memrium Music: the phone's player (see ../MUSIC.md) -->
+        <activity
+            android:name="ua.memrium.mobile.MusicActivity"
+            android:label="Memrium Music"
+            android:icon="@drawable/music"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ua.memrium.mobile.music"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|uiMode|density"
+            android:theme="@style/MemriumWeb">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.APP_MUSIC" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name="ua.memrium.mobile.MusicService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <service
             android:name="ua.memrium.mobile.LinkService"
             android:exported="false"

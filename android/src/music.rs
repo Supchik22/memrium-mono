@@ -2,8 +2,9 @@
 //! decides what was played. Everything is kept in the app's private folder `music` (see `../MUSIC.md`).
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint, jlong};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
+use music_core::stats::{self, Span};
 use music_core::{players, Journal, Play, Snapshot, Tracker};
 use std::collections::HashMap;
 use std::io::Read;
@@ -80,4 +81,49 @@ pub extern "system" fn Java_ua_memrium_mobile_Recorder_nativeMedia(
     if let Some(play) = play {
         h.write(&dir, play);
     }
+}
+
+fn field(s: &str) -> String {
+    s.replace(['\t', '\n', '\r'], " ")
+}
+
+/// What `MusicActivity` shows on its Statistics page, for a month (`kind` 0), a year (1) or all time (2), as lines of
+/// tab-separated fields:
+///
+///     all     <played ms> <listens> <days with music> <artists> <first year>
+///     bars    <ms> <ms> ...           (per day of the month, month of the year, or year from the first one)
+///     track   <listens> <played ms> <title> <artist>     (most listened first, at most 20)
+///     artist  <played ms> <name>                         (by time, at most 20)
+#[no_mangle]
+pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeReport<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    dir: JString<'a>,
+    kind: jint,
+    year: jint,
+    month: jint,
+) -> jstring {
+    let dir = PathBuf::from(text(&mut env, &dir));
+    let span = match kind {
+        0 => Span::Month(year, month.clamp(1, 12) as u32),
+        1 => Span::Year(year),
+        _ => Span::All,
+    };
+    let plays = music_core::read_all(&dir);
+    let r = stats::report(&plays, span);
+    let mut out = format!("all\t{}\t{}\t{}\t{}\t{}\n", r.all.played_ms, r.all.listens, r.days, r.artists.len(), r.first_year);
+    out.push_str("bars");
+    for b in &r.bars {
+        out.push_str(&format!("\t{b}"));
+    }
+    out.push('\n');
+    for ((title, artist), t) in r.tracks.iter().take(20) {
+        out.push_str(&format!("track\t{}\t{}\t{}\t{}\n", t.listens, t.played_ms, field(title), field(artist)));
+    }
+    let mut artists: Vec<_> = r.artists.iter().collect();
+    artists.sort_by(|a, b| b.1.played_ms.cmp(&a.1.played_ms).then_with(|| a.0.cmp(&b.0)));
+    for (name, t) in artists.into_iter().take(20) {
+        out.push_str(&format!("artist\t{}\t{}\n", t.played_ms, field(name)));
+    }
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
