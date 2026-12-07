@@ -6,7 +6,7 @@
 //!   memrium_music ignore <player>   do not
 //!   memrium_music stats [year]      what was listened to
 //!
-//! While recording, the journal of a phone connected by Memrium Link is taken over too.
+//! The journal of a phone connected by Memrium Link is exchanged by the Link daemon (`link/daemon/src/music.rs`).
 
 use std::{
     collections::HashMap,
@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use music_core::{players, pull, read_all, stats, Journal, Play, Snapshot, Tracker};
+use music_core::{players, read_all, stats, Journal, Play, Snapshot, Tracker};
 use zbus::{
     blocking::{fdo::DBusProxy, Connection, Proxy},
     zvariant::{OwnedValue, Value},
@@ -34,7 +34,6 @@ const PREFIX: &str = "org.mpris.MediaPlayer2.";
 /// How often the players are asked: while something is there, and while nothing is.
 const BUSY: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(5);
-const PULL_EVERY: Duration = Duration::from_secs(60);
 
 fn data_dir() -> Result<PathBuf> {
     let data = match std::env::var_os("XDG_DATA_HOME") {
@@ -104,17 +103,6 @@ fn ask(conn: &Connection, name: &str) -> zbus::Result<(String, Snapshot)> {
     Ok((text(identity.ok().as_ref()), snapshot))
 }
 
-/// The phone's journal, wherever Memrium Link has it mounted.
-fn pull_phones(dir: &Path, own: &str) {
-    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
-    for phone in fs::read_dir(Path::new(&runtime).join("memrium-link")).into_iter().flatten().flatten() {
-        match pull(dir, &phone.path().join("Listening"), own) {
-            Ok(0) | Err(_) => {}
-            Ok(_) => eprintln!("took over the history of {}", phone.file_name().to_string_lossy()),
-        }
-    }
-}
-
 fn write(journal: &mut Journal, play: Option<Play>) {
     if let Some(play) = play {
         match journal.add(play) {
@@ -150,7 +138,6 @@ fn record(dir: &Path) -> Result<()> {
     // by bus name: two windows of one browser play two things
     let mut tracked: HashMap<String, Tracker> = HashMap::new();
     let began = Instant::now();
-    let mut pulled: Option<Instant> = None;
     eprintln!("recording into {}", dir.display());
     while !stop.load(Ordering::SeqCst) {
         let names: Vec<String> = bus.list_names()?.iter().map(|n| n.to_string()).filter(|n| n.starts_with(PREFIX)).collect();
@@ -170,10 +157,6 @@ fn record(dir: &Path) -> Result<()> {
             }
             there
         });
-        if pulled.is_none_or(|at| at.elapsed() >= PULL_EVERY) {
-            pull_phones(dir, journal.device());
-            pulled = Some(Instant::now());
-        }
         thread::park_timeout(if names.is_empty() { IDLE } else { BUSY });
     }
     for (name, t) in &mut tracked {

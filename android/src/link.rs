@@ -74,8 +74,9 @@ const DECODERS: usize = 3;
 static DECODING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// This phone's files, with previews. The second field is the file whose presence lets the computer change them
-/// (made and removed by the switch in `LinkActivity`), looked at on every change so that turning it off counts at once.
-struct Phone(LocalFs, PathBuf);
+/// (made and removed by the switch in `LinkActivity`), looked at on every change so that turning it off counts at once;
+/// the third is the music folder, whose history takes the computer's journals whatever the switch says.
+struct Phone(LocalFs, PathBuf, PathBuf);
 
 /// Calls a static method of `LinkService` that returns a byte array; `None` for null or an exception.
 fn java_bytes(call: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<jni::sys::jobject>) -> Option<Vec<u8>> {
@@ -234,11 +235,35 @@ impl FsProvider for Phone {
         Ok((st.f_blocks as u64 * st.f_frsize as u64, st.f_bavail as u64 * st.f_frsize as u64))
     }
     fn change(&self, change: FsChange) -> Result<(), FsError> {
-        // the history is the phone's to write, whatever the switch says
-        if !self.1.exists() || change.paths().iter().any(|p| p.split('/').find(|s| !s.is_empty() && *s != ".") == Some(HISTORY)) {
+        let in_history = change.paths().iter().any(|p| p.split('/').find(|s| !s.is_empty() && *s != ".") == Some(HISTORY));
+        if in_history {
+            // the computer's journals grow here, whatever the switch says; the phone's own is the phone's to write
+            return if history_append(&self.2, &change) { self.0.change(change) } else { Err(FsError::ReadOnly) };
+        }
+        if !self.1.exists() {
             return Err(FsError::ReadOnly);
         }
         self.0.change(change)
+    }
+}
+
+/// Whether `change` only adds to another device's journal in the history: a new `<hex>.jsonl`, or bytes at the end of
+/// one. `music` is the phone's music folder (its own journal is named in `music/device`).
+fn history_append(music: &Path, change: &FsChange) -> bool {
+    let file = |path: &str| -> Option<PathBuf> {
+        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+        let [HISTORY, name] = parts[..] else { return None };
+        let device = name.strip_suffix(".jsonl")?;
+        if device.is_empty() || !device.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let own = std::fs::read_to_string(music.join("device")).unwrap_or_default();
+        (own.trim() != device).then(|| music.join("journal").join(name))
+    };
+    match change {
+        FsChange::Create { path, exclusive: true } => file(path).is_some_and(|f| !f.exists()),
+        FsChange::Write { path, offset, .. } => file(path).is_some_and(|f| std::fs::metadata(f).is_ok_and(|m| m.len() == *offset)),
+        _ => false,
     }
 }
 
@@ -342,7 +367,7 @@ fn run(dir: PathBuf, name: String, generation: u64) {
             let browser = Browser::new(crate::web::phone(&dir.with_file_name("web")), &who, tab_arrived);
             serve_all(
                     &session,
-                    Services { fs: Some(Arc::new(Phone(files(&dir.with_file_name("music").join("journal")), dir.join("writable")))), apps: Some(Arc::new(Programs)), notices: Some(Arc::new(Notices)), web: Some(Arc::new(browser)) },
+                    Services { fs: Some(Arc::new(Phone(files(&dir.with_file_name("music").join("journal")), dir.join("writable"), dir.with_file_name("music")))), apps: Some(Arc::new(Programs)), notices: Some(Arc::new(Notices)), web: Some(Arc::new(browser)) },
                 );
             wait = Duration::from_secs(2);
         }

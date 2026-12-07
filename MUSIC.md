@@ -35,8 +35,18 @@ players and messengers start off.
 ## Where it lives
 - `music/core` (`music-core`): journal, play detection, statistics. No UI, no OS calls.
 - `music/recorder` (`memrium_music`): the computer's recorder and command line.
-- Android: inside Memrium Link (`Recorder.java` + `android/src/music.rs`). The paired computer reads the phone's
-  journal as the read-only folder `Listening` of the Link mount.
+- Android: inside Memrium Link (`Recorder.java` + `android/src/music.rs`). The phone's journal folder is the folder
+  `Listening` of the Link mount.
+
+## Sync (2026-12-07)
+The Link daemon (`link/daemon/src/music.rs`) exchanges the journals with a connected phone at once and every minute
+after. Every file has one writer, and a file only grows, so only its new end moves, in whole lines:
+- a file the phone has more of comes to the computer's `journal/` (never one the computer writes);
+- a file the computer writes (named in its `device*` files) goes to the phone when the phone has less of it.
+
+The phone takes only that: a new `<hex>.jsonl` that is not its own, or bytes at the very end of one
+(`history_append` in `android/src/link.rs`), whatever its switch for changes says. Nothing moves unless both sides keep
+a history (the phone's folder exists, the computer has a `journal/`). The recorder no longer pulls on its own.
 
 ## The player (2026-12-06)
 There is one program, `memrium_endorphin` (formerly Memrium Player): the media player (libmpv, video and the record view) with the music library as
@@ -52,6 +62,8 @@ in the control bar switch between the two, and the cover tile in the library's b
 
 ## Next
 - Library sync over Link; likes and playlists (newest change wins); continue on the other device.
-- Cover art in the list and the bar; the player on the phone (libopus).
-- Year in review screen; import of a Spotify data export.
-- A play is written when it ends: a killed player (SIGTERM at logout) loses the track that was going on.
+- The player on the phone (libopus).
+- Import of a Spotify data export.
+
+Done 2026-12-07: covers (`covers.rs`), the Statistics page with the year in review (`stats.rs`, `S`), the play going on
+kept on disk every 5 s and written at the next start if the player was killed, the journal sync above.
