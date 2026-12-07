@@ -1,0 +1,111 @@
+//! The colours and the few shapes of a Chromium-like window: a coloured frame with the tabs, and the toolbar that the
+//! front tab runs into.
+
+use chebrium::picture::Pic;
+use chebrium::ui::Ui;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Colors {
+    /// behind the tabs
+    pub frame: [f32; 3],
+    pub frame_alpha: f32,
+    /// the toolbar, the bookmarks and the front tab
+    pub bar: [f32; 3],
+    /// the address pill
+    pub field: [f32; 3],
+    /// liquid glass: how much of what lies behind the window shows through the header (`None`: off)
+    pub glass: Option<f32>,
+}
+
+impl Colors {
+    /// A part of the header's own ground, painted `color` (`alpha` when there is no glass).
+    pub fn ground(&self, ui: &mut Ui<'_>, r: [f32; 4], color: [f32; 3], alpha: f32) {
+        ui.fill(r, 0.0, color, self.glass.map_or(alpha, |clear| (1.0 - clear).clamp(0.08, 0.9)));
+    }
+
+    /// With glass, a capsule of it under controls; nothing without.
+    pub fn capsule(&self, ui: &mut Ui<'_>, r: [f32; 4], strength: f32) {
+        if self.glass.is_some() {
+            ui.glass(r, r[3] / 2.0, strength);
+        }
+    }
+}
+
+fn rgb(c: u32) -> [f32; 3] {
+    [16, 8, 0].map(|s| ((c >> s) & 255) as f32 / 255.0)
+}
+
+pub fn colors(dark: bool) -> Colors {
+    if dark {
+        Colors { frame: rgb(0x1f2020), frame_alpha: 0.92, bar: rgb(0x3c3c3c), field: rgb(0x282828), glass: None }
+    } else {
+        Colors { frame: rgb(0xd3e3fd), frame_alpha: 0.92, bar: rgb(0xffffff), field: rgb(0xe9eef6), glass: None }
+    }
+}
+
+fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+pub fn light(c: [f32; 3]) -> bool {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.6
+}
+
+/// The colours of a header painted `base`, and the colour of what is written on it.
+pub fn tinted(base: [f32; 3]) -> (Colors, [f32; 3]) {
+    let bright = light(base);
+    let ink = if bright { [0.09, 0.09, 0.11] } else { [0.96, 0.96, 0.97] };
+    let field = mix(base, if bright { [0.0; 3] } else { [1.0; 3] }, if bright { 0.07 } else { 0.12 });
+    (Colors { frame: mix(base, [0.0; 3], if bright { 0.1 } else { 0.28 }), frame_alpha: 0.96, bar: base, field, glass: None }, ink)
+}
+
+/// `#rrggbb` (the `#` may be left out).
+pub fn parse_color(text: &str) -> Option<[f32; 3]> {
+    let t = text.trim().trim_start_matches('#');
+    (t.len() == 6 && t.is_ascii()).then(|| u32::from_str_radix(t, 16).ok()).flatten().map(rgb)
+}
+
+/// The two curves that join the front tab to the toolbar: squares with a quarter circle cut out.
+#[derive(Default)]
+pub struct Flares {
+    made: Option<([f32; 3], u32, [Arc<Pic>; 2])>,
+}
+
+fn flare(n: u32, color: [f32; 3], right: bool) -> Arc<Pic> {
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            // the circle's centre is the top corner away from the tab
+            let cx = if right { n as f32 } else { 0.0 };
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5);
+            let a = ((dx * dx + dy * dy).sqrt() - n as f32 + 0.5).clamp(0.0, 1.0);
+            out.extend(color.map(|c| (c * 255.0).round() as u8));
+            out.push((a * 255.0).round() as u8);
+        }
+    }
+    Arc::new(Pic::from_rgba(n, n, &out))
+}
+
+impl Flares {
+    /// Beside the tab `tab` (x, width), standing on `bottom`.
+    pub fn draw(&mut self, ui: &mut Ui<'_>, tab: [f32; 2], bottom: f32, radius: f32, scale: f32, color: [f32; 3]) {
+        let n = (radius * scale).round().max(1.0) as u32;
+        if !matches!(&self.made, Some((c, m, _)) if *c == color && *m == n) {
+            self.made = Some((color, n, [flare(n, color, false), flare(n, color, true)]));
+        }
+        let Some((.., pics)) = &self.made else { return };
+        let src = [0.0, 0.0, n as f32, n as f32];
+        ui.picture([tab[0] - radius, bottom - radius, radius, radius], &pics[0], src, 1.0);
+        ui.picture([tab[0] + tab[1], bottom - radius, radius, radius], &pics[1], src, 1.0);
+    }
+}
+
+/// A turning ring of dots, `turn` in revolutions.
+pub fn spinner(ui: &mut Ui<'_>, at: [f32; 2], turn: f32, color: [f32; 3]) {
+    for i in 0..8 {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        let age = (turn - i as f32 / 8.0).rem_euclid(1.0);
+        ui.fill([at[0] + a.cos() * 5.5 - 1.4, at[1] + a.sin() * 5.5 - 1.4, 2.8, 2.8], 1.4, color, 1.0 - age * 0.85);
+    }
+}

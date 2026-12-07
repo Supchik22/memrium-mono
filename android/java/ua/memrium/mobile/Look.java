@@ -1,0 +1,239 @@
+package ua.memrium.mobile;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** The browser's colours and small parts: flat "mono" surfaces, pills, the system's accent, line icons drawn here. */
+final class Look {
+    final Context context;
+    final boolean dark;
+    final int page, bar, field, ink, dim, line, accent;
+    private final float density;
+
+    Look(Context c) {
+        context = c;
+        density = c.getResources().getDisplayMetrics().density;
+        dark = (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        page = dark ? 0xFF15161A : 0xFFFFFFFF;
+        bar = dark ? 0xFF1F2126 : 0xFFF3F4F6;
+        field = dark ? 0xFF2D3037 : 0xFFFFFFFF;
+        ink = dark ? 0xFFF1F2F4 : 0xFF17181B;
+        dim = dark ? 0x99F1F2F4 : 0x9917181B;
+        line = dark ? 0x22FFFFFF : 0x1A000000;
+        accent = Build.VERSION.SDK_INT >= 31
+                ? c.getColor(dark ? android.R.color.system_accent1_300 : android.R.color.system_accent1_600)
+                : (dark ? 0xFF8AB4F8 : 0xFF2563C9);
+    }
+
+    int dp(float v) {
+        return Math.round(v * density);
+    }
+
+    GradientDrawable shape(int color, float radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius * density);
+        return d;
+    }
+
+    /** A background that shows presses, over `under` (or nothing). */
+    Drawable pressable(Drawable under, float radius) {
+        return new RippleDrawable(ColorStateList.valueOf(dark ? 0x33FFFFFF : 0x22000000), under, shape(0xFFFFFFFF, radius));
+    }
+
+    TextView text(String s, float size, int color) {
+        TextView t = new TextView(context);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
+    }
+
+    TextView line(String s, float size, int color) {
+        TextView t = text(s, size, color);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    TextView bold(String s, float size) {
+        TextView t = text(s, size, ink);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+
+    ImageView button(String glyph, String says, View.OnClickListener on) {
+        ImageView v = new ImageView(context);
+        v.setImageDrawable(new Glyph(glyph, ink, dp(22)));
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setContentDescription(says);
+        v.setBackground(pressable(null, 22));
+        v.setOnClickListener(on);
+        return v;
+    }
+
+    LinearLayout row() {
+        LinearLayout r = new LinearLayout(context);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        return r;
+    }
+
+    LinearLayout column() {
+        LinearLayout r = new LinearLayout(context);
+        r.setOrientation(LinearLayout.VERTICAL);
+        return r;
+    }
+
+    /** A line icon on a 24 by 24 grid. */
+    static final class Glyph extends Drawable {
+        private final String name;
+        private final int size;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Glyph(String name, int color, int size) {
+            this.name = name;
+            this.size = size;
+            paint.setColor(color);
+            paint.setStrokeWidth(2f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStyle(Paint.Style.STROKE);
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return size;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return size;
+        }
+
+        private static Path lines(float... v) {
+            Path p = new Path();
+            p.moveTo(v[0], v[1]);
+            for (int i = 2; i + 1 < v.length; i += 2) p.lineTo(v[i], v[i + 1]);
+            return p;
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            c.save();
+            c.translate(getBounds().left, getBounds().top);
+            c.scale(getBounds().width() / 24f, getBounds().height() / 24f);
+            switch (name) {
+                case "back":
+                    c.drawPath(lines(15, 5, 8, 12, 15, 19), paint);
+                    break;
+                case "forward":
+                    c.drawPath(lines(9, 5, 16, 12, 9, 19), paint);
+                    break;
+                case "up":
+                    c.drawPath(lines(5, 15, 12, 8, 19, 15), paint);
+                    break;
+                case "down":
+                    c.drawPath(lines(5, 9, 12, 16, 19, 9), paint);
+                    break;
+                case "reload":
+                    c.drawArc(5, 5, 19, 19, -20, 300, false, paint);
+                    c.drawPath(lines(19, 4, 18.5f, 9.5f, 13, 9), paint);
+                    break;
+                case "close":
+                    c.drawLine(6, 6, 18, 18, paint);
+                    c.drawLine(18, 6, 6, 18, paint);
+                    break;
+                case "plus":
+                    c.drawLine(12, 5, 12, 19, paint);
+                    c.drawLine(5, 12, 19, 12, paint);
+                    break;
+                case "tabs":
+                    c.drawRoundRect(4, 4, 20, 20, 4.5f, 4.5f, paint);
+                    break;
+                case "menu":
+                    paint.setStyle(Paint.Style.FILL);
+                    for (int x = 5; x <= 19; x += 7) c.drawCircle(x, 12, 1.8f, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                case "search":
+                    c.drawCircle(10.5f, 10.5f, 6, paint);
+                    c.drawLine(15, 15, 20, 20, paint);
+                    break;
+                case "star":
+                case "star-full": {
+                    Path p = new Path();
+                    for (int i = 0; i < 10; i++) {
+                        double a = -Math.PI / 2 + i * Math.PI / 5;
+                        float r = i % 2 == 0 ? 9f : 4.2f;
+                        float x = 12 + (float) Math.cos(a) * r, y = 12.5f + (float) Math.sin(a) * r;
+                        if (i == 0) p.moveTo(x, y);
+                        else p.lineTo(x, y);
+                    }
+                    p.close();
+                    if (name.equals("star-full")) {
+                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                    }
+                    c.drawPath(p, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case "shield":
+                case "shield-off": {
+                    Path p = new Path();
+                    p.moveTo(12, 3);
+                    p.lineTo(19, 6);
+                    p.lineTo(19, 11);
+                    p.cubicTo(19, 16, 16, 19.5f, 12, 21);
+                    p.cubicTo(8, 19.5f, 5, 16, 5, 11);
+                    p.lineTo(5, 6);
+                    p.close();
+                    c.drawPath(p, paint);
+                    if (name.equals("shield")) c.drawPath(lines(9, 12, 11.2f, 14.2f, 15.2f, 9.8f), paint);
+                    else c.drawLine(4, 4, 20, 20, paint);
+                    break;
+                }
+                case "globe":
+                    c.drawCircle(12, 12, 8.5f, paint);
+                    c.drawOval(8, 3.5f, 16, 20.5f, paint);
+                    c.drawLine(3.5f, 12, 20.5f, 12, paint);
+                    break;
+                default:
+                    break;
+            }
+            c.restore();
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+            paint.setColorFilter(filter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+}

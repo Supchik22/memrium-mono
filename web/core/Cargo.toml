@@ -1,0 +1,14 @@
+[package]
+name = "memrium-web-core"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Web's shared part: what the desktop browser, the Link daemon and the phone browser keep and merge. No UI."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# the phone's blocker (the desktop turns the lists into WebKit's rules itself); not "single-thread": WebView asks from its own threads
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"], optional = true }
+
+[features]
+shield = ["dep:adblock"]

@@ -1,0 +1,19 @@
+# build output
+target/
+/target-*/
+android/build/
+qtstyle/build/
+result
+result-*
+
+# throwaway output of test runs and scratch files in the root
+/a.out
+/*.png
+/говно.md
+# files with garbled names left by broken shell redirects
+/qtstyle/[!a-zA-Z.]*
+
+# local keys and settings
+android/debug.keystore
+.claude/settings.local.json
+*.swp

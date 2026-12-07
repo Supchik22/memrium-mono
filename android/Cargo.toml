@@ -1,0 +1,35 @@
+[package]
+name = "memrium-mobile"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium on the phone: a chebrium program in a NativeActivity (the first step of the launcher)."
+
+# its own workspace: the Android build has its own lock file and target folder and never touches the desktop's
+[workspace]
+
+[lib]
+name = "memrium_mobile"
+crate-type = ["cdylib"]
+
+[dependencies]
+chebrium = { path = "../chebrium", default-features = false, features = ["android"] }
+libc = "0.2"
+jni = "0.21"
+log = "0.4"
+# Memrium Link: this phone's files for the paired computer (see ../LINK.md)
+link-core = { path = "../link/core" }
+# Memrium Web on the phone: its store, the sync with the computer and the blocker (see ../web/WEB.md)
+memrium-web-core = { path = "../web/core", features = ["shield"] }
+# the listening history (see ../MUSIC.md)
+music-core = { path = "../music/core" }
+android_logger = "0.14"
+# the Memrium theme's icons packed into the APK
+png = "0.17"
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true
+lto = "thin"
+codegen-units = 4
+panic = "abort"

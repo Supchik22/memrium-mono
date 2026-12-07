@@ -1,0 +1,1236 @@
+//! Memrium Web (prototype): pages of WPE WebKit in a chebrium window. See `web/WEB.md`.
+
+mod dialogs;
+mod downloads;
+mod engine;
+mod icons;
+mod look;
+mod newtab;
+mod page;
+mod settings;
+mod shared;
+mod shield;
+mod store;
+mod sync;
+mod tabs;
+mod toolbar;
+mod zoom;
+
+use chebrium::input::Key;
+use chebrium::app::{self, App, Config, Decorations, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind, Waker};
+use chebrium::appmenu::{Item, Menu};
+use chebrium::chrome;
+use chebrium::dmabuf::Foreign;
+use chebrium::draw::Align;
+use chebrium::picture::Pic;
+use chebrium::popmenu::{self, Outcome, PopMenu};
+use chebrium::ui::{Cursor, Ui};
+use chebrium::widgets::fit;
+use engine::{Engine, Said};
+use store::{Saved, Session, Store};
+use std::sync::Arc;
+
+/// The address of the tab with the settings (drawn by the browser itself).
+const SETTINGS_PAGE: &str = "memrium://settings";
+/// Rows of pages offered under the address field, and entries of the menus.
+const OFFERED: usize = 6;
+const ROW: f32 = 34.0;
+const LISTED: usize = 20;
+
+mod cmd {
+    pub const BACK: u32 = 1;
+    pub const FORWARD: u32 = 2;
+    pub const RELOAD: u32 = 3;
+    pub const ADDRESS: u32 = 4;
+    pub const QUIT: u32 = 5;
+    pub const NEW_TAB: u32 = 6;
+    pub const CLOSE_TAB: u32 = 7;
+    pub const NEXT_TAB: u32 = 8;
+    pub const PREVIOUS_TAB: u32 = 9;
+    pub const BOOKMARK: u32 = 10;
+    pub const REOPEN: u32 = 11;
+    pub const CLEAR_HISTORY: u32 = 12;
+    pub const MARKS_BAR: u32 = 13;
+    pub const FIND: u32 = 14;
+    pub const ZOOM_IN: u32 = 15;
+    pub const ZOOM_OUT: u32 = 16;
+    pub const ZOOM_USUAL: u32 = 17;
+    pub const HARD_RELOAD: u32 = 18;
+    pub const FULLSCREEN: u32 = 19;
+    pub const SEARCH: u32 = 20;
+    pub const HOME: u32 = 21;
+    pub const OPEN_LINK: u32 = 22;
+    pub const COPY_LINK: u32 = 23;
+    pub const OPEN_IMAGE: u32 = 24;
+    pub const COPY_IMAGE: u32 = 25;
+    pub const COPY_ADDRESS: u32 = 26;
+    pub const UNDO: u32 = 27;
+    pub const CUT: u32 = 28;
+    pub const COPY: u32 = 29;
+    pub const PASTE: u32 = 30;
+    pub const SELECT_ALL: u32 = 31;
+    pub const SETTINGS: u32 = 32;
+    pub const DOWNLOADS: u32 = 33;
+    pub const PHONE_SETTINGS: u32 = 40;
+    /// "send to the phone", plus one and the phone's place when there are several
+    pub const SEND_TO_PHONE: u32 = 200_000;
+    /// plus the place in the list of the phones' tabs
+    pub const PHONE_TABS: u32 = 201_000;
+    /// plus the place in the store's list
+    pub const BOOKMARKS: u32 = 1000;
+    pub const VISITED: u32 = 100_000;
+}
+
+/// A file or folder of this computer as an address.
+pub fn file_address(path: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// What was typed into the address field, as an address: a page, or a search for it.
+pub fn address(typed: &str, search: &str) -> Option<String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if settings::Section::of(t).is_some() || newtab::is(t) {
+        return Some(t.to_string());
+    }
+    // a path of this computer
+    if t.starts_with('/') {
+        return Some(file_address(std::path::Path::new(t)));
+    }
+    if let (Some(rest), Some(home)) = (t.strip_prefix("~/"), std::env::var_os("HOME")) {
+        return Some(file_address(&std::path::Path::new(&home).join(rest)));
+    }
+    if ["http://", "https://", "file://", "about:", "data:"].iter().any(|s| t.starts_with(s)) {
+        return Some(t.to_string());
+    }
+    let host = t.split(['/', '?', '#']).next().unwrap_or(t);
+    if !t.contains(' ') && (host.starts_with("localhost") || host.contains('.') && !host.ends_with('.') && !host.starts_with('.')) {
+        let scheme = if host.starts_with("localhost") || host.starts_with("127.") { "http" } else { "https" };
+        return Some(format!("{scheme}://{t}"));
+    }
+    let mut q = String::new();
+    for b in t.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => q.push(b as char),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(format!("{search}{q}"))
+}
+
+enum Pasting {
+    /// by a key: its code, symbol and modifiers
+    Key(u32, u32, u8),
+    /// from the menu
+    Menu,
+}
+
+fn mods(m: &Modifiers) -> u8 {
+    u8::from(m.ctrl) | u8::from(m.shift) << 1 | u8::from(m.alt) << 2 | u8::from(m.logo) << 3
+}
+
+struct Web {
+    engine: Option<Engine>,
+    failed: Option<String>,
+    open: String,
+    tabs: tabs::Tabs,
+    /// the page's place in the window, and the size and scale the engine was told
+    page: [f32; 4],
+    told: (u32, u32, f32),
+    /// the address field has the keyboard; it should take it on the next frame
+    typing: bool,
+    want_address: bool,
+    field: String,
+    /// buttons whose press went to the page
+    held: u8,
+    new_title: bool,
+    store: Store,
+    /// pages offered under the address field (address, title, bookmarked), the one chosen with the arrows, and where the
+    /// list is
+    offered: Vec<(String, String, bool)>,
+    chosen: Option<usize>,
+    list: [f32; 4],
+    /// an offered page taken with Enter
+    take_chosen: bool,
+    closed: Vec<String>,
+    /// the menu of the button with three dots, while open
+    menu: Option<PopMenu>,
+    show_marks: bool,
+    icons: icons::Icons,
+    /// text a page put on the clipboard, to be handed to the system
+    copied: Option<String>,
+    /// a paste on the page that waits for the system's clipboard
+    pasting: Option<Pasting>,
+    /// the key whose release is already told
+    pasted: Option<u32>,
+    /// the accent the engine was told, for selected text
+    accent: Option<[u8; 3]>,
+    zooms: zoom::Zooms,
+    /// wheel turned with Ctrl, not yet a step of zoom
+    wheel: f32,
+    /// the context menu: what it is over, that it should open, and where the right button was pressed
+    target: page::Target,
+    menu_wanted: bool,
+    right_at: [f32; 2],
+    find: Option<page::Find>,
+    /// the page (a video) has the whole window, or F11 gave it
+    page_full: bool,
+    window_full: bool,
+    full_changed: bool,
+    /// Alt+Enter in the address field: open what is typed in a new tab
+    in_new_tab: bool,
+    buffers: shared::Buffers,
+    prefs: settings::Prefs,
+    /// where they are kept (nowhere in tests)
+    prefs_file: Option<std::path::PathBuf>,
+    settings: settings::Page,
+    /// how the engine was told to mark selected text
+    marks_told: Option<(bool, bool)>,
+    /// the header's colour as it is now, on its way to the one wanted
+    tint: Option<[f32; 3]>,
+    /// what scripts of the pages wait to be told
+    asked: dialogs::Asked,
+    downloads: downloads::Downloads,
+    shield: shield::Shield,
+    phones: sync::Phones,
+}
+
+impl Default for Web {
+    fn default() -> Web {
+        Web { phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+    }
+}
+
+impl Web {
+    fn tell(&mut self, line: std::fmt::Arguments<'_>) {
+        if let Some(e) = &mut self.engine {
+            e.tell(line);
+        }
+    }
+
+    fn release(&mut self, buffer: u32) {
+        self.tell(format_args!("release {buffer}"));
+    }
+
+    /// The tab's shared picture is its picture no more.
+    fn drop_shared(&mut self, tab: u32) {
+        if let Some((buffer, _)) = self.tabs.get(tab).and_then(|t| t.shared.take()) {
+            if self.buffers.retire(buffer) {
+                self.release(buffer);
+            }
+        }
+    }
+
+    /// Asks the engine for its buffers once the window can show them.
+    fn ask_for_buffers(&mut self, host: &Host) {
+        if host.dmabuf && !self.buffers.asked && !self.buffers.refused && self.engine.is_some() {
+            self.buffers.asked = true;
+            let formats = shared::formats(&host.dmabuf_formats);
+            if !formats.is_empty() {
+                self.tell(format_args!("share 1{formats}"));
+            }
+        }
+    }
+
+    /// Makes the current tab the one the engine draws and listens to.
+    fn shown_changed(&mut self) {
+        self.leave_page();
+        // (the settings are no page of the engine's: it goes on showing the one it had, unseen)
+        if self.in_own_page() {
+            (self.typing, self.held, self.new_title) = (false, 0, true);
+            return;
+        }
+        let t = self.tabs.current();
+        let (id, wake) = (t.id, std::mem::take(&mut t.asleep).then(|| t.uri.clone()));
+        match wake {
+            Some(url) => {
+                self.tell(format_args!("open {id}"));
+                self.tell(format_args!("load {url}"));
+            }
+            None => self.tell(format_args!("show {id}")),
+        }
+        self.typing = false;
+        self.held = 0;
+        self.new_title = true;
+    }
+
+    /// Before another page is shown: what was open over this one ends.
+    fn leave_page(&mut self) {
+        self.close_find();
+        self.menu_wanted = false;
+        if std::mem::take(&mut self.page_full) {
+            self.tell(format_args!("unfullscreen"));
+            self.full_changed = true;
+        }
+    }
+
+    fn new_tab(&mut self, url: &str) {
+        if let Some(section) = settings::Section::of(url) {
+            return self.open_settings(section);
+        }
+        self.leave_page();
+        let id = self.tabs.add();
+        if newtab::is(url) {
+            let t = self.tabs.current();
+            (t.own, t.title) = (Some(tabs::Own::NewTab), "New Tab".into());
+            (self.typing, self.new_title) = (false, true);
+            return;
+        }
+        self.tell(format_args!("open {id}"));
+        self.tell(format_args!("load {url}"));
+        self.typing = false;
+        self.new_title = true;
+    }
+
+    /// True when that was the last tab.
+    fn close_tab(&mut self, id: u32) -> bool {
+        if self.tabs.list.len() == 1 {
+            return true;
+        }
+        // (the engine answers "no" for a page it closes)
+        self.asked.forget(id);
+        if let Some(t) = self.tabs.get(id).filter(|t| !t.uri.is_empty() && t.own.is_none()) {
+            let url = t.uri.clone();
+            self.closed.push(url);
+        }
+        self.drop_shared(id);
+        self.tell(format_args!("close {id}"));
+        self.tabs.remove(id);
+        self.shown_changed();
+        false
+    }
+
+    /// What is open now, as it will be brought back.
+    fn session(&self) -> Session {
+        let mut out = Session::default();
+        for (i, t) in self.tabs.list.iter().enumerate() {
+            if t.id != 0 && t.own.is_none() && !t.uri.is_empty() && t.uri != "about:blank" {
+                if i <= self.tabs.at {
+                    out.current = out.tabs.len();
+                }
+                out.tabs.push(Saved { url: t.uri.clone(), title: t.title.clone() });
+            }
+        }
+        out
+    }
+
+    fn save(&mut self) {
+        // (before the engine started there is nothing to say, and saying it would forget last time's tabs)
+        if self.tabs.list.iter().any(|t| t.id != 0) {
+            let now = self.session();
+            self.store.keep_session(now);
+        }
+        self.store.flush(true);
+    }
+
+    /// The tabs of last time, and the page asked for (in a tab of its own after them).
+    fn first_tabs(&mut self) {
+        let last = self.store.session.clone();
+        let last = if self.prefs.restore { last } else { Session::default() };
+        for t in &last.tabs {
+            self.tabs.restore(&t.url, &t.title);
+        }
+        match (std::mem::take(&mut self.open), last.tabs.is_empty()) {
+            (url, _) if !url.is_empty() => self.new_tab(&url),
+            (_, true) => self.new_tab(newtab::ADDRESS),
+            (_, false) => {
+                self.tabs.at = last.current.min(self.tabs.list.len() - 1);
+                self.shown_changed();
+            }
+        }
+    }
+
+    fn go(&mut self, url: &str) {
+        if let Some(section) = settings::Section::of(url) {
+            return self.open_settings(section);
+        }
+        if newtab::is(url) {
+            return self.new_tab(url);
+        }
+        // an address typed over a page of the browser's own: the tab becomes a page
+        if self.in_own_page() {
+            let t = self.tabs.current();
+            (t.own, t.title) = (None, String::new());
+            let id = t.id;
+            self.tell(format_args!("open {id}"));
+            self.new_title = true;
+        }
+        // going elsewhere is "no" to whatever the page was asking
+        let asking = self.tabs.current().id;
+        for n in self.asked.forget(asking) {
+            self.tell(format_args!("answer {n} 0 "));
+        }
+        self.tell(format_args!("load {url}"));
+        self.tabs.current().uri = url.to_string();
+    }
+
+    /// What was pressed in the tabs.
+    fn pressed_tab(&mut self, ui: &mut Ui<'_>, drawn: tabs::Drawn, host: &mut Host) {
+        host.redraw |= drawn.moving;
+        match drawn.clicked {
+            Some(tabs::Click::Show(i)) => {
+                self.tabs.at = i;
+                // what was being typed belongs to the tab left behind
+                ui.end_edit();
+                self.shown_changed();
+                host.redraw = true;
+            }
+            Some(tabs::Click::Close(id)) => {
+                ui.end_edit();
+                host.quit |= self.close_tab(id);
+                host.redraw = true;
+            }
+            Some(tabs::Click::New) => {
+                ui.end_edit();
+                // (spent: seen again by the address field it would take the keyboard away from it)
+                ui.click = false;
+                self.command(cmd::NEW_TAB, host);
+            }
+            None => {}
+        }
+    }
+
+    /// The header's colours in this frame, `ui` set to write on them; true while the colour is still changing.
+    fn header_colors(&mut self, ui: &mut Ui<'_>, usual: look::Colors) -> (look::Colors, bool) {
+        let wanted = match self.prefs.header.as_str() {
+            "accent" => Some(ui.accent),
+            "page" => self.tabs.peek().and_then(|t| t.theme).map(|c| c.map(|v| v as f32 / 255.0)),
+            own => look::parse_color(own),
+        };
+        if wanted.is_none() && self.tint.is_none() {
+            return (usual, false);
+        }
+        // it flows from one colour to the next, and back to the usual one
+        let goal = wanted.unwrap_or(usual.bar);
+        let from = self.tint.unwrap_or(usual.bar);
+        let part = 1.0 - (-14.0 * ui.dt().min(1.0 / 30.0)).exp();
+        let mut now = [0, 1, 2].map(|i| from[i] + (goal[i] - from[i]) * part);
+        let moving = (0..3).any(|i| (goal[i] - now[i]).abs() > 0.004);
+        if !moving {
+            now = goal;
+        }
+        self.tint = (wanted.is_some() || moving).then_some(now);
+        if self.tint.is_none() {
+            return (usual, false);
+        }
+        let (colors, ink) = look::tinted(now);
+        (ui.ink, ui.dark) = (ink, !look::light(now));
+        (colors, moving)
+    }
+
+    /// True when the engine said anything.
+    fn take(&mut self) -> bool {
+        let Some(e) = &mut self.engine else { return false };
+        let mut heard = false;
+        let (mut ended, mut show, mut closed) = (false, false, Vec::new());
+        // buffers to give back to the engine, once it is not borrowed
+        let mut free = Vec::new();
+        while let Ok(s) = e.said.try_recv() {
+            heard = true;
+            match s {
+                Said::Frame { tab, slot, w, h } => {
+                    // (taken even for a tab since closed: the engine waits for it)
+                    let data = e.take_frame(slot, w, h);
+                    if let (Some(data), Some(t)) = (data, self.tabs.get(tab)) {
+                        t.frame = Some(Arc::new(Pic::from_bgra(w, h, data, true, false)));
+                        if let Some((old, _)) = t.shared.take() {
+                            free.extend(self.buffers.retire(old).then_some(old));
+                        }
+                    }
+                }
+                Said::NewBuffer { .. } => {}
+                Said::Buffer(n, buffer) => self.buffers.add(n, buffer),
+                Said::Gone(n) => self.buffers.gone(n),
+                Said::Dmabuf { tab, buffer } => match self.tabs.get(tab) {
+                    Some(t) if !self.buffers.refused => {
+                        t.frame = None;
+                        if let Some((old, _)) = t.shared.replace((buffer, self.buffers.picture())).filter(|o| o.0 != buffer) {
+                            free.extend(self.buffers.retire(old).then_some(old));
+                        }
+                    }
+                    _ => free.push(buffer),
+                },
+                Said::Title(id, v) => {
+                    if let Some(t) = self.tabs.get(id) {
+                        // (an empty title comes first, while the page of before is still named)
+                        self.store.titled(&t.uri, &v);
+                        t.title = v;
+                        self.new_title = true;
+                    }
+                }
+                Said::Uri(id, v) => {
+                    if let Some(t) = self.tabs.get(id) {
+                        if !v.is_empty() && v != t.visited {
+                            self.store.visit(&v);
+                            t.visited = v.clone();
+                        }
+                        t.uri = v;
+                    }
+                }
+                Said::Progress(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.progress = v),
+                Said::Loading(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.loading = v),
+                Said::History { tab, back, forward } => self.tabs.get(tab).into_iter().for_each(|t| (t.back, t.forward) = (back, forward)),
+                Said::Pointer(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.over = v.clone()),
+                Said::Status(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.status = v.clone()),
+                Said::Opened(id, behind) => {
+                    self.tabs.insert(id, behind);
+                    show |= !behind;
+                }
+                Said::Closed(id) => closed.push(id),
+                Said::Icon { tab, w, h, data } => {
+                    if let Some(t) = self.tabs.get(tab) {
+                        self.icons.put(&t.uri, w, h, data);
+                    }
+                }
+                Said::Copy(text) => self.copied = Some(text),
+                Said::Theme(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.theme = v),
+                Said::Link(_, v) => self.target.link = v,
+                Said::Image(_, v) => self.target.image = v,
+                Said::Menu { tab, editable, selection } => {
+                    if self.tabs.peek().is_some_and(|t| t.id == tab) {
+                        (self.target.editable, self.target.selection) = (editable, selection);
+                        self.menu_wanted = true;
+                    }
+                }
+                Said::Found(tab, n) => {
+                    if self.tabs.peek().is_some_and(|t| t.id == tab) {
+                        self.find.iter_mut().for_each(|f| f.count = Some(n));
+                    }
+                }
+                Said::Fullscreen(tab, on) => {
+                    if self.tabs.peek().is_some_and(|t| t.id == tab) && self.page_full != on {
+                        self.page_full = on;
+                        self.full_changed = true;
+                    }
+                }
+                Said::DialogDefault(n, text) => self.asked.starts_with(n, text),
+                Said::Dialog { tab, number, kind, text } => self.asked.put(tab, number, &kind, text),
+                Said::Choose { tab, multiple, types } => self.asked.files(tab, multiple, types),
+                Said::Download(n, path) => self.downloads.begun(n, path.into()),
+                Said::Downloading(n, part, bytes) => self.downloads.advanced(n, part, bytes),
+                Said::Downloaded(n) => self.downloads.ended(n, None),
+                Said::DownloadFailed(n, why) => self.downloads.ended(n, Some(why)),
+                Said::Rules(list, why) => self.shield.taken(&list, why.as_deref()),
+                Said::Ended => ended = true,
+            }
+        }
+        for n in free {
+            self.release(n);
+        }
+        self.asked.open_chooser();
+        if show {
+            self.shown_changed();
+        }
+        for id in closed {
+            // (a page that closes itself does not close the browser)
+            if self.tabs.get(id).is_some() && self.close_tab(id) {
+                self.tell(format_args!("load about:blank"));
+            }
+        }
+        if ended {
+            self.engine = None;
+            self.failed = Some("The engine stopped".into());
+        }
+        heard
+    }
+
+    fn command(&mut self, id: u32, host: &mut Host) {
+        // what is about the page in front is not about the settings (the engine still holds another)
+        use cmd::*;
+        if self.in_own_page() && matches!(id, BACK | FORWARD | RELOAD | HARD_RELOAD | FIND | ZOOM_IN | ZOOM_OUT | ZOOM_USUAL | UNDO | CUT | COPY | PASTE | SELECT_ALL | BOOKMARK) {
+            return;
+        }
+        if self.phone_command(id, host) {
+            return;
+        }
+        match id {
+            cmd::NEW_TAB => {
+                self.new_tab(newtab::ADDRESS);
+                self.want_address = true;
+            }
+            cmd::CLOSE_TAB => {
+                let id = self.tabs.current().id;
+                host.quit |= self.close_tab(id);
+            }
+            cmd::NEXT_TAB | cmd::PREVIOUS_TAB => {
+                self.tabs.step(id == cmd::NEXT_TAB);
+                self.shown_changed();
+            }
+            cmd::BACK => self.tell(format_args!("back")),
+            cmd::FORWARD => self.tell(format_args!("forward")),
+            cmd::RELOAD => {
+                let what = if self.tabs.current().loading { "stop" } else { "reload" };
+                self.tell(format_args!("{what}"));
+            }
+            cmd::ADDRESS => self.want_address = true,
+            cmd::QUIT => host.quit = true,
+            cmd::HARD_RELOAD => self.tell(format_args!("hardreload")),
+            cmd::SEARCH => {
+                self.tabs.current().uri.clear();
+                self.want_address = true;
+            }
+            cmd::HOME => self.go(&self.prefs.home()),
+            cmd::SETTINGS => self.open_settings(None),
+            cmd::DOWNLOADS => self.downloads.open = !self.downloads.open,
+            cmd::FIND => {
+                let find = self.find.get_or_insert_with(Default::default);
+                find.focus = true;
+            }
+            cmd::ZOOM_IN | cmd::ZOOM_OUT | cmd::ZOOM_USUAL => {
+                let url = self.tabs.current().uri.clone();
+                self.zooms.change(&url, (id != cmd::ZOOM_USUAL).then_some(id == cmd::ZOOM_IN));
+            }
+            cmd::FULLSCREEN => {
+                self.window_full = !self.window_full;
+                self.full_changed = true;
+            }
+            cmd::OPEN_LINK | cmd::OPEN_IMAGE => {
+                let url = if id == cmd::OPEN_LINK { self.target.link.clone() } else { self.target.image.clone() };
+                self.new_tab(&url);
+            }
+            cmd::COPY_LINK => self.copied = Some(self.target.link.clone()),
+            cmd::COPY_IMAGE => self.copied = Some(self.target.image.clone()),
+            cmd::COPY_ADDRESS => self.copied = Some(self.tabs.current().uri.clone()),
+            cmd::UNDO => self.tell(format_args!("edit Undo")),
+            cmd::CUT => self.tell(format_args!("edit Cut")),
+            cmd::COPY => self.tell(format_args!("edit Copy")),
+            cmd::SELECT_ALL => self.tell(format_args!("edit SelectAll")),
+            cmd::PASTE => {
+                self.pasting = Some(Pasting::Menu);
+                host.paste = true;
+            }
+            cmd::BOOKMARK => {
+                let t = self.tabs.current();
+                let (url, title) = (t.uri.clone(), t.title.clone());
+                self.store.toggle_bookmark(&url, &title);
+            }
+            cmd::REOPEN => {
+                if let Some(url) = self.closed.pop() {
+                    self.new_tab(&url);
+                }
+            }
+            cmd::CLEAR_HISTORY => {
+                self.store.clear_history();
+                self.phones.cleared();
+                self.zooms.clear();
+                // (the icons would tell where one has been)
+                let marked = self.store.bookmarks.iter().filter(|b| !b.removed).map(|b| b.url.as_str());
+                self.icons.forget_all_but(marked.chain(self.tabs.list.iter().map(|t| t.uri.as_str())));
+            }
+            cmd::MARKS_BAR => {
+                *self.prefs.marks_bar_mut() = !self.show_marks;
+                self.apply_prefs();
+            }
+            id if id >= cmd::VISITED => {
+                if let Some(url) = self.store.history.get((id - cmd::VISITED) as usize).map(|v| v.url.clone()) {
+                    self.go(&url);
+                }
+            }
+            id if id >= cmd::BOOKMARKS => {
+                if let Some(url) = self.store.bookmarks.get((id - cmd::BOOKMARKS) as usize).map(|b| b.url.clone()) {
+                    self.go(&url);
+                }
+            }
+            _ => {}
+        }
+        host.redraw = true;
+    }
+
+    fn hand_over(&mut self, host: &mut Host) {
+        if std::mem::take(&mut self.full_changed) {
+            host.fullscreen = Some(self.page_full || self.window_full);
+            host.redraw = true;
+        }
+        // the page shown is at the size its site was left at
+        let want = self.tabs.peek().map(|t| (t.id, self.zooms.of(&t.uri), t.zoom));
+        if let Some((id, want, told)) = want {
+            if id != 0 && !self.tabs.current().asleep && self.tabs.current().own.is_none() && want != if told == 0 { zoom::USUAL } else { told } {
+                self.tabs.current().zoom = want;
+                self.tell(format_args!("zoom {}", want as f32 / 100.0));
+            }
+        }
+        if let Some(text) = self.copied.take() {
+            host.copy = Some(text);
+        }
+    }
+
+    fn inside(&self, p: [f32; 2]) -> Option<[f32; 2]> {
+        // the browser's own pages stand where the engine's would
+        if self.in_own_page() {
+            return None;
+        }
+        let [x, y, w, h] = self.page;
+        (p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h).then_some([p[0] - x, p[1] - y])
+    }
+}
+
+/// The symbol of a key as the page is told it: the editing shortcuts go by the key's place, so that they work on a
+/// Ukrainian layout too.
+fn page_symbol(event: &KeyEvent, m: &Modifiers) -> u32 {
+    let letter = match event.raw_code {
+        30 => b'a',
+        44 => b'z',
+        45 => b'x',
+        46 => b'c',
+        47 => b'v',
+        _ => 0,
+    };
+    if m.ctrl && !m.alt && letter != 0 {
+        u32::from(if m.shift { letter.to_ascii_uppercase() } else { letter })
+    } else {
+        event.keysym.raw()
+    }
+}
+
+/// A title for a menu entry: the address when there is none, and not too long.
+fn named(title: &str, url: &str) -> String {
+    let t = if title.is_empty() { url } else { title };
+    if t.chars().count() <= 60 {
+        t.to_string()
+    } else {
+        t.chars().take(59).chain(['…']).collect()
+    }
+}
+
+impl Web {
+    fn bookmark_menu(&self) -> Vec<Item> {
+        let t = self.tabs.peek();
+        let on = t.is_some_and(|t| self.store.bookmarked(&t.uri));
+        let mut out = vec![Item::new(cmd::BOOKMARK, "Bookmark This Page").key("Ctrl+D").checked(on).enabled(t.is_some_and(|t| !t.uri.is_empty()))];
+        let kept: Vec<Item> = self.store.bookmarks.iter().enumerate().rev().filter(|(_, b)| !b.removed).take(LISTED).map(|(i, b)| Item::new(cmd::BOOKMARKS + i as u32, named(&b.title, &b.url))).collect();
+        if !kept.is_empty() {
+            out.push(Item::sep());
+            out.extend(kept);
+        }
+        out
+    }
+
+    fn history_menu(&self) -> Vec<Item> {
+        let t = self.tabs.peek();
+        let mut out = vec![Item::new(cmd::BACK, "Back").key("Alt+Left").enabled(t.is_some_and(|t| t.back)).icon("arrow-left"), Item::new(cmd::FORWARD, "Forward").key("Alt+Right").enabled(t.is_some_and(|t| t.forward)).icon("arrow-right")];
+        let recent = self.store.recent(LISTED);
+        if !recent.is_empty() {
+            out.push(Item::sep());
+            out.extend(recent.into_iter().map(|i| Item::new(cmd::VISITED + i as u32, named(&self.store.history[i].title, &self.store.history[i].url))));
+            out.push(Item::sep());
+            out.push(Item::new(cmd::CLEAR_HISTORY, "Clear History"));
+        }
+        out
+    }
+}
+
+impl App for Web {
+    fn start(&mut self, waker: Waker) {
+        self.asked.waker = Some(waker.clone());
+        self.shield.waker = Some(waker.clone());
+        self.shield.sync(self.prefs.block_ads, &self.prefs.unblocked);
+        match Engine::start(waker.clone()) {
+            Ok(e) => {
+                self.engine = Some(e);
+                // (before the first page is asked for)
+                self.tell_shield();
+                self.first_tabs();
+                if self.prefs.block_ads {
+                    self.shield.refresh(false);
+                }
+            }
+            Err(why) => self.failed = Some(why),
+        }
+        self.start_sync(waker);
+    }
+
+    /// Files dropped on the window open in tabs of their own; a dropped address too.
+    fn dropped(&mut self, files: Vec<std::path::PathBuf>, text: String, host: &mut Host) {
+        if self.engine.is_none() {
+            return;
+        }
+        for f in &files {
+            self.new_tab(&file_address(f));
+        }
+        if files.is_empty() {
+            if let Some(url) = address(&text, self.prefs.search_url()) {
+                self.new_tab(&url);
+            }
+        }
+        host.redraw = true;
+    }
+
+    fn foreign_released(&mut self, id: u64) {
+        if let Some(n) = self.buffers.back(id) {
+            self.release(n);
+        }
+    }
+
+    fn foreign_failed(&mut self, _: u64) {
+        eprintln!("memrium_web: the compositor takes none of the engine's buffers; pictures are copied instead");
+        self.buffers.refused = true;
+        for t in &mut self.tabs.list {
+            t.shared = None;
+        }
+        self.tell(format_args!("share 0"));
+    }
+
+    fn background(&self, look: &chebrium::theme::Appearance) -> ([f32; 3], f32) {
+        let (color, alpha) = look.background();
+        // with a header of glass the window itself is only a faint veil: the header paints its own tint
+        (color, if self.prefs.glass { alpha.min(0.12) } else { alpha })
+    }
+
+    fn tick(&mut self, host: &mut Host) {
+        self.ask_for_buffers(host);
+        host.redraw |= self.take();
+        host.redraw |= self.shield.take();
+        host.redraw |= self.take_phone();
+        self.shield.sync(self.prefs.block_ads, &self.prefs.unblocked);
+        self.tell_shield();
+        if let Some(line) = self.asked.chosen() {
+            self.tell(format_args!("{line}"));
+        }
+        self.hand_over(host);
+        self.save();
+        if std::mem::take(&mut self.new_title) {
+            let title = &self.tabs.current().title;
+            host.title = Some(if title.is_empty() { "Memrium Web".into() } else { format!("{title} — Memrium Web") });
+            host.redraw = true;
+        }
+    }
+
+    fn raw_key(&mut self, event: &KeyEvent, m: &Modifiers, _serial: u32, host: &mut Host) -> bool {
+        // an open menu has the keyboard
+        if let Some(menu) = &mut self.menu {
+            let key = match event.keysym {
+                Keysym::Up => Some(Key::Up),
+                Keysym::Down => Some(Key::Down),
+                Keysym::Left => Some(Key::Left),
+                Keysym::Right => Some(Key::Right),
+                Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
+                Keysym::Escape => Some(Key::Esc),
+                _ => None,
+            };
+            if let Some(k) = key {
+                menu.key(k);
+            }
+            host.redraw = true;
+            return true;
+        }
+        // by the key's place, whatever the layout
+        let ctrl = m.ctrl && !m.alt;
+        let chosen = match (ctrl, m.alt, event.raw_code, event.keysym) {
+            (true, _, 38, _) => Some(cmd::ADDRESS),
+            (true, _, 51, _) => Some(cmd::SETTINGS),
+            (true, _, 44, _) => Some(cmd::DOWNLOADS),
+            (true, _, 19, _) if m.shift => Some(cmd::HARD_RELOAD),
+            (true, _, _, Keysym::F5) => Some(cmd::HARD_RELOAD),
+            (true, _, 19, _) | (_, _, _, Keysym::F5) => Some(cmd::RELOAD),
+            (true, _, 16, _) => Some(cmd::QUIT),
+            (true, _, 17, _) => Some(cmd::CLOSE_TAB),
+            (true, _, 20, _) => Some(if m.shift { cmd::REOPEN } else { cmd::NEW_TAB }),
+            (true, _, 40, _) => Some(cmd::BOOKMARK),
+            (true, _, 33, _) => Some(cmd::FIND),
+            (true, _, 13 | 78, _) => Some(cmd::ZOOM_IN),
+            (true, _, 12 | 74, _) => Some(cmd::ZOOM_OUT),
+            (true, _, 11 | 82, _) => Some(cmd::ZOOM_USUAL),
+            (true, _, 37 | 18, _) => Some(cmd::SEARCH),
+            (_, _, _, Keysym::F11) => Some(cmd::FULLSCREEN),
+            (_, _, _, Keysym::F6) | (false, true, 32, _) => Some(cmd::ADDRESS),
+            (false, true, _, Keysym::Home) => Some(cmd::HOME),
+            (true, _, 56, _) if m.shift => Some(cmd::MARKS_BAR),
+            (true, _, _, Keysym::Tab | Keysym::ISO_Left_Tab) => Some(if m.shift { cmd::PREVIOUS_TAB } else { cmd::NEXT_TAB }),
+            (true, _, _, Keysym::Page_Down) => Some(cmd::NEXT_TAB),
+            (true, _, _, Keysym::Page_Up) => Some(cmd::PREVIOUS_TAB),
+            (false, true, _, Keysym::Left) => Some(cmd::BACK),
+            (false, true, _, Keysym::Right) => Some(cmd::FORWARD),
+            _ => None,
+        };
+        if let Some(c) = chosen {
+            self.command(c, host);
+            return true;
+        }
+        // a script's question has the keyboard of its page: Enter says yes, Esc no
+        if let Some(prompt) = self.asked_here().filter(|_| !self.typing && !self.want_address) {
+            match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => self.asked.key = Some(true),
+                Keysym::Escape => self.asked.key = Some(false),
+                _ => return !prompt,
+            }
+            host.redraw = true;
+            return true;
+        }
+        if (self.downloads.open || self.shield.open) && event.keysym == Keysym::Escape {
+            (self.downloads.open, self.shield.open) = (false, false);
+            host.redraw = true;
+            return true;
+        }
+        // on the browser's own pages the keys are the widgets'
+        if self.in_own_page() && !self.typing && !ctrl {
+            return false;
+        }
+        // the find bar: Enter and F3 / Ctrl+G go through the matches, Esc closes it
+        if self.find.is_some() {
+            let next = matches!(event.keysym, Keysym::F3) || ctrl && event.raw_code == 34;
+            let entered = matches!(event.keysym, Keysym::Return | Keysym::KP_Enter) && self.find.as_ref().is_some_and(|f| f.typing);
+            if next || entered {
+                self.tell(format_args!("{}", if m.shift { "findprev" } else { "findnext" }));
+                return true;
+            }
+            if event.keysym == Keysym::Escape {
+                self.close_find();
+                host.redraw = true;
+                return true;
+            }
+        }
+        if self.typing && m.alt && matches!(event.keysym, Keysym::Return | Keysym::KP_Enter) {
+            self.in_new_tab = true;
+            host.redraw = true;
+            return true;
+        }
+        if event.keysym == Keysym::Escape && !self.typing {
+            if self.page_full {
+                self.tell(format_args!("unfullscreen"));
+            } else if self.tabs.current().loading {
+                self.tell(format_args!("stop"));
+            }
+        }
+        // Ctrl+1…8 by place, Ctrl+9 the last
+        if ctrl && (2..=10).contains(&event.raw_code) {
+            let n = event.raw_code as usize - 2;
+            let n = if n == 8 { self.tabs.list.len() - 1 } else { n };
+            if n < self.tabs.list.len() {
+                self.tabs.at = n;
+                self.shown_changed();
+                host.redraw = true;
+            }
+            return true;
+        }
+        if self.typing && !self.offered.is_empty() {
+            let n = self.offered.len();
+            match event.keysym {
+                Keysym::Down => self.chosen = Some(self.chosen.map_or(0, |i| (i + 1) % n)),
+                Keysym::Up => self.chosen = Some(self.chosen.map_or(n - 1, |i| (i + n - 1) % n)),
+                Keysym::Return | Keysym::KP_Enter if self.chosen.is_some() => self.take_chosen = true,
+                _ => {
+                    self.chosen = None;
+                    return false;
+                }
+            }
+            host.redraw = true;
+            return true;
+        }
+        if self.typing || self.in_own_page() || self.want_address || self.find.as_ref().is_some_and(|f| f.typing || f.focus) {
+            return false;
+        }
+        // the engine has a clipboard of its own: before a paste it is given what the system's holds
+        let (code, sym) = (event.raw_code + 8, page_symbol(event, m));
+        if (ctrl && event.raw_code == 47) || (m.shift && event.keysym == Keysym::Insert) {
+            self.pasting = Some(Pasting::Key(code, sym, mods(m)));
+            self.pasted = Some(code);
+            host.paste = true;
+            return true;
+        }
+        self.pasting = None;
+        self.tell(format_args!("key 1 {code} {sym} {}", mods(m)));
+        true
+    }
+
+    fn clipboard(&mut self, text: String, _host: &mut Host) {
+        let Some(pasting) = self.pasting.take() else { return };
+        self.tell(format_args!("clip {}", engine::escape(&text)));
+        match pasting {
+            Pasting::Key(code, sym, m) => {
+                self.tell(format_args!("key 1 {code} {sym} {m}"));
+                self.tell(format_args!("key 0 {code} {sym} {m}"));
+            }
+            Pasting::Menu => self.tell(format_args!("edit Paste")),
+        }
+    }
+
+    fn raw_key_release(&mut self, event: &KeyEvent, m: &Modifiers) {
+        if self.pasted == Some(event.raw_code + 8) {
+            self.pasted = None;
+        } else if !self.typing && !self.in_own_page() && !self.find.as_ref().is_some_and(|f| f.typing) {
+            self.tell(format_args!("key 0 {} {} {}", event.raw_code + 8, page_symbol(event, m), mods(m)));
+        }
+    }
+
+    fn raw_pointer(&mut self, ev: &PointerEvt, m: &Modifiers, host: &mut Host) -> bool {
+        let ctrl = m.ctrl;
+        let m = mods(m);
+        let at = self.inside(ev.pos);
+        // a drag that began on the page stays the page's
+        let p = at.unwrap_or([ev.pos[0] - self.page[0], ev.pos[1] - self.page[1]]);
+        let button = |b: u32| match b {
+            0x110 => 1u8,
+            0x112 => 2,
+            0x111 => 3,
+            0x113 => 8,
+            0x114 => 9,
+            _ => 0,
+        };
+        // an open menu keeps the pointer from the page (a release still ends what was held there)
+        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
+            return false;
+        }
+        if let Some(r) = self.find.as_ref().map(|f| f.rect) {
+            if !matches!(ev.kind, PointerKind::Release { .. }) && ev.pos[0] >= r[0] && ev.pos[0] < r[0] + r[2] && ev.pos[1] >= r[1] && ev.pos[1] < r[1] + r[3] {
+                return false;
+            }
+        }
+        if let PointerKind::Press { button: 0x111, .. } = ev.kind {
+            self.right_at = ev.pos;
+        }
+        // Ctrl and the wheel: zoom
+        if let PointerKind::Axis { dy, discrete_y, .. } = ev.kind {
+            if ctrl && at.is_some() {
+                self.wheel += if discrete_y != 0 { discrete_y as f32 * 30.0 } else { dy };
+                if self.wheel.abs() >= 30.0 {
+                    let out = self.wheel > 0.0;
+                    self.wheel = 0.0;
+                    self.command(if out { cmd::ZOOM_OUT } else { cmd::ZOOM_IN }, host);
+                }
+                return true;
+            }
+        }
+        // the middle button closes the tab under it
+        if let PointerKind::Press { button: 0x112, .. } = ev.kind {
+            if let Some(id) = self.tabs.at_point(ev.pos) {
+                host.quit |= self.close_tab(id);
+                host.redraw = true;
+                return true;
+            }
+        }
+        // what is over the offered pages is not the page's
+        let l = self.list;
+        if self.typing && ev.pos[0] >= l[0] && ev.pos[0] < l[0] + l[2] && ev.pos[1] >= l[1] && ev.pos[1] < l[1] + l[3] {
+            return false;
+        }
+        match ev.kind {
+            PointerKind::Motion | PointerKind::Enter if at.is_some() || self.held != 0 => self.tell(format_args!("move {} {} {m}", p[0], p[1])),
+            PointerKind::Press { button: b, .. } if at.is_some() && button(b) != 0 => {
+                // the side buttons are history
+                match button(b) {
+                    8 => self.command(cmd::BACK, host),
+                    9 => self.command(cmd::FORWARD, host),
+                    n => {
+                        self.held |= 1 << n;
+                        self.typing = false;
+                        self.tell(format_args!("button 1 {} {} {n} {m}", p[0], p[1]));
+                    }
+                }
+                // (the widgets hear of the press too, so that the address field lets go of the keyboard)
+                return false;
+            }
+            PointerKind::Release { button: b } if self.held & 1u8.checked_shl(button(b) as u32).unwrap_or(0) != 0 => {
+                self.held &= !(1 << button(b));
+                self.tell(format_args!("button 0 {} {} {} {m}", p[0], p[1], button(b)));
+                return false;
+            }
+            PointerKind::Axis { dx, dy, discrete_x, discrete_y } if at.is_some() => {
+                // WebKit scrolls down for negative amounts
+                let wheel = discrete_x != 0 || discrete_y != 0;
+                let (dx, dy) = if wheel { (-discrete_x as f32, -discrete_y as f32) } else { (-dx, -dy) };
+                self.tell(format_args!("scroll {} {} {dx} {dy} {} {m}", p[0], p[1], u8::from(!wheel)));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn menus(&self) -> Vec<Menu> {
+        vec![
+            Menu::new("Tabs", vec![Item::new(cmd::NEW_TAB, "New Tab").key("Ctrl+T").icon("plus"), Item::new(cmd::CLOSE_TAB, "Close Tab").key("Ctrl+W").icon("x"), Item::new(cmd::REOPEN, "Reopen Closed Tab").key("Ctrl+Shift+T").enabled(!self.closed.is_empty()), Item::sep(), Item::new(cmd::NEXT_TAB, "Next Tab").key("Ctrl+Tab").enabled(self.tabs.list.len() > 1), Item::new(cmd::PREVIOUS_TAB, "Previous Tab").key("Ctrl+Shift+Tab").enabled(self.tabs.list.len() > 1)]),
+            Menu::new("Page", vec![Item::new(cmd::ADDRESS, "Open Address").key("Ctrl+L").icon("search"), Item::new(cmd::RELOAD, "Reload").key("Ctrl+R").icon("refresh-cw"), Item::sep(), Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"), Item::new(cmd::SETTINGS, "Browser Settings…").key("Ctrl+,").icon("settings"), Item::new(cmd::QUIT, "Quit").key("Ctrl+Q")]),
+            Menu::new("Bookmarks", self.bookmark_menu()),
+            Menu::new("History", self.history_menu()),
+        ]
+    }
+
+    fn menu_action(&mut self, id: u32, host: &mut Host) {
+        self.command(id, host);
+    }
+
+    fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        self.take();
+        self.hand_over(host);
+        self.open_wanted_menu();
+        chrome::resize_borders(ui, host, size);
+        let held = self.menu.is_some().then(|| popmenu::shield(ui));
+        let [w, h] = size;
+        let ink = ui.ink;
+        let c = look::colors(ui.dark);
+        let mut top = 0.0;
+
+        // in full screen there is only the page
+        let full = self.page_full || self.window_full;
+        // with the page on a surface of its own, the window paints no background: its upper part is painted here
+        let shared = self.tabs.peek().and_then(|t| t.shared).filter(|_| host.dmabuf && self.failed.is_none());
+        let above = self.page[1];
+        if shared.is_some() && above > 0.0 {
+            let (bg, alpha) = self.background(&host.appearance);
+            ui.fill([0.0, 0.0, w, above], 0.0, bg, alpha);
+        }
+        // the header may have a colour of its own; what is written on it goes by that colour
+        let usual = c;
+        let (ink_before, dark_before) = (ui.ink, ui.dark);
+        let (mut c, moving) = self.header_colors(ui, usual);
+        host.redraw |= moving;
+        c.glass = self.prefs.glass.then(|| self.prefs.glass_clear.min(90) as f32 / 100.0);
+        self.tabs.glass = self.prefs.glass;
+        if !full && self.prefs.compact() {
+            top = self.panel(ui, size, c, host);
+        } else if !full {
+        // the tabs, in the top row, clear of the window's buttons on whichever side they are
+        c.ground(ui, [0.0, 0.0, w, tabs::STRIP], c.frame, c.frame_alpha);
+        let room = chrome::button_room(host);
+        let drawn = self.tabs.draw(ui, [room[0].max(12.0), w - room[1].max(8.0)], host.scale, c, &self.icons);
+        let used = drawn.used;
+        self.pressed_tab(ui, drawn, host);
+        top = self.toolbar(ui, w, c, host);
+        chrome::integrated(ui, host, size, tabs::STRIP, used);
+        }
+        (ui.ink, ui.dark) = (ink_before, dark_before);
+        let c = usual;
+        let t = self.tabs.current().clone();
+
+        let accent = ui.accent.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        if self.accent != Some(accent) && self.engine.is_some() {
+            self.accent = Some(accent);
+            self.tell(format_args!("accent {} {} {}", accent[0], accent[1], accent[2]));
+        }
+
+        // the page
+        self.page = [0.0, top, w, (h - top).max(1.0)];
+        host.redraw |= (shared.is_some() && above != top) || shared.is_some() != self.tabs.peek().is_some_and(|t| t.shared.is_some());
+        let want = (w.round() as u32, self.page[3].round() as u32, host.scale);
+        if want != self.told && self.engine.is_some() {
+            self.told = want;
+            self.tell(format_args!("size {} {} {}", want.0, want.1, want.2));
+        }
+        let marks = (self.prefs.round_selection, self.prefs.moving_selection);
+        if self.marks_told != Some(marks) && self.engine.is_some() {
+            self.marks_told = Some(marks);
+            self.tell(format_args!("marks {} {}", u8::from(marks.0), u8::from(marks.1)));
+        }
+        // the list of downloads lies over the page: what is under it hears nothing
+        let under = (self.downloads.over(ui.mouse) || self.shield.over(ui.mouse)).then(|| popmenu::shield(ui));
+        let foreign = t.shared.filter(|_| host.dmabuf && self.failed.is_none()).and_then(|(n, serial)| Some((self.buffers.show(n)?, serial)));
+        let covered = foreign.is_some();
+        if let Some((buffer, serial)) = foreign {
+            // where a picture made for a smaller size ends, white until the next
+            let (pw, ph) = ((buffer.width as f32 / host.scale).round(), (buffer.height as f32 / host.scale).round());
+            if pw < w {
+                ui.fill([pw, top, w - pw, self.page[3]], 0.0, [1.0; 3], 1.0);
+            }
+            if ph < self.page[3] {
+                ui.fill([0.0, top + ph, pw.min(w), self.page[3] - ph], 0.0, [1.0; 3], 1.0);
+            }
+            host.foreign = Some(Foreign { buffer, serial, dest: self.page, scale: host.scale });
+        }
+        match (&t.frame, &self.failed) {
+            _ if covered => {}
+            _ if t.own == Some(tabs::Own::Settings) => self.settings_page(ui, self.page, c, host),
+            _ if t.own == Some(tabs::Own::NewTab) => self.new_tab_page(ui, self.page, c, host),
+            (_, Some(why)) => {
+                ui.fill(self.page, 0.0, c.bar, 1.0);
+                for (i, line) in [why.as_str(), "Memrium Web is a prototype; see web/WEB.md"].iter().enumerate() {
+                    let line = fit(ui, line, 13.0, i == 0, w - 40.0);
+                    ui.text_raw(w / 2.0, h * 0.45 + i as f32 * 22.0, &line, 13.0, i == 0, ink, 0.8, Align::Center);
+                }
+            }
+            (Some(f), None) => {
+                // at its own size: a frame made for the size before is not stretched
+                let (pw, ph) = (f.w as f32 / host.scale, f.h as f32 / host.scale);
+                ui.fill(self.page, 0.0, [1.0; 3], 1.0);
+                ui.push_clip(self.page);
+                ui.picture([0.0, top, pw, ph], f, [0.0, 0.0, f.w as f32, f.h as f32], 1.0);
+                ui.pop_clip();
+            }
+            (None, None) => {
+                ui.fill(self.page, 0.0, c.bar, 1.0);
+                ui.text(w / 2.0, h * 0.45, "Starting…", 13.0, false, ink, 0.5, Align::Center);
+            }
+        }
+        if !t.status.is_empty() {
+            let t = fit(ui, &t.status, 12.5, false, w * 0.6);
+            let tw = ui.measure_raw(&t, 12.5, false) + 20.0;
+            ui.fill([0.0, h - 23.0, tw, 23.0], 7.0, c.bar, 1.0);
+            ui.text_raw(10.0, h - 7.0, &t, 12.5, false, ink, 0.8, Align::Left);
+        }
+        self.offered_list(ui, c);
+        if self.menu.is_none() && self.inside(ui.mouse).is_some() && !ui.hit(self.list) && !self.find.as_ref().is_some_and(|f| ui.hit(f.rect)) {
+            host.cursor = Some(match t.over.as_str() {
+                "link" => Cursor::Pointer,
+                "text" => Cursor::Text,
+                _ => Cursor::Default,
+            });
+        }
+        self.find_bar(ui, w, top, c, host);
+        if let Some(held) = under {
+            held.restore(ui);
+        }
+        self.downloads_list(ui, w, top, c, host);
+        self.shield_panel(ui, w, top, c, host);
+        self.script_question(ui, w, top, c, host);
+        if let (Some(held), Some(menu)) = (held, &mut self.menu) {
+            // (a page on a surface of its own cannot be blurred from here: glass over it would be see-through and unreadable)
+            menu.solid = covered;
+            let out = menu.draw(ui, held, size);
+            host.redraw = true;
+            if out != Outcome::Open {
+                self.menu = None;
+            }
+            if let Outcome::Chosen(id) = out {
+                self.command(id, host);
+            }
+        }
+        // (a menu opened this frame is drawn on the next)
+        host.redraw |= self.menu.is_some();
+    }
+}
+
+fn main() {
+    let prefs_file = settings::Prefs::path();
+    let prefs = settings::Prefs::load(&prefs_file);
+    // (a name that is a file here is that file, as in other browsers)
+    let open = std::env::args().nth(1).and_then(|a| std::fs::canonicalize(&a).ok().map(|p| file_address(&p)).or_else(|| address(&a, prefs.search_url()))).unwrap_or_default();
+    let store = Store::open(&engine::data_dir());
+    let icons = icons::Icons::open(&engine::data_dir());
+    let zooms = zoom::Zooms::open(&engine::data_dir());
+    let mut web = Web { open, store, icons, zooms, prefs, ..Default::default() };
+    web.shield.dir = Some(engine::data_dir().join("filters"));
+    web.phones = sync::Phones::open(&engine::data_dir());
+    web.apply_prefs();
+    // (kept from now on: only what is changed by hand is written)
+    web.prefs_file = Some(prefs_file);
+    app::run(Config::new("Memrium Web", "memrium-web").size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_things_become_addresses() {
+        let address = |t| super::address(t, "https://duckduckgo.com/?q=");
+        assert_eq!(address(" example.com/a ").unwrap(), "https://example.com/a");
+        assert_eq!(address("localhost:8000").unwrap(), "http://localhost:8000");
+        assert_eq!(address("about:blank").unwrap(), "about:blank");
+        assert_eq!(address("how to nix").unwrap(), "https://duckduckgo.com/?q=how%20to%20nix");
+        assert_eq!(address("nix").unwrap(), "https://duckduckgo.com/?q=nix");
+        assert_eq!(address("memrium://settings/privacy").unwrap(), "memrium://settings/privacy");
+        assert!(address("memrium://nothing").unwrap().starts_with("https://duckduckgo.com/?q="));
+        assert_eq!(address("memrium://new-tab").unwrap(), "memrium://new-tab");
+        assert_eq!(address("/tmp/мій файл#1.txt").unwrap(), "file:///tmp/%D0%BC%D1%96%D0%B9%20%D1%84%D0%B0%D0%B9%D0%BB%231.txt");
+        assert_eq!(address("  "), None);
+    }
+}

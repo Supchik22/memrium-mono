@@ -1,0 +1,433 @@
+//! The program drawn without a window (the `Rig` of chebrium/docs/DEVELOPING.md section 8), on made-up tiles and
+//! buildings so nothing goes to the network. `TMP_SHOT_DIR=<dir>` saves `maps-2d.png` / `maps-3d.png` there.
+
+use super::*;
+use chebrium::canvas::Canvas;
+use chebrium::soft::{Gfx, SoftDraw};
+use chebrium::style::Style;
+use chebrium::theme::Decor;
+use chebrium::ui::State;
+
+const W: usize = 1280;
+const H: usize = 800;
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct Rig {
+    _one: std::sync::MutexGuard<'static, ()>,
+    app: Maps,
+    state: State,
+    gfx: Gfx,
+    host: Host,
+    dark: bool,
+    buf: Vec<u8>,
+}
+
+impl Rig {
+    fn new(dark: bool) -> Rig {
+        let one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        // nothing is written to the real cache or settings
+        let dir = std::env::temp_dir().join(format!("memrium-maps-test-{}", std::process::id()));
+        std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
+        std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+        let saved = settings::Saved { zoom: 16.3, ..settings::Saved::default() };
+        let mut app = Maps::new(tiles::Source::Fake, buildings::Source::Fake, saved);
+        app.tiles.sync = true;
+        app.store.sync = true;
+        app.terrain.sync = true;
+        app.persist = false;
+        app.debounce = Duration::ZERO;
+        let mut host = Host::default();
+        host.appearance.decor = Decor::Mac;
+        host.scale = 1.0;
+        let mut r = Rig { _one: one, app, state: State::default(), gfx: Gfx::new(), host, dark, buf: Vec::new() };
+        r.frame();
+        r
+    }
+
+    fn frame(&mut self) {
+        let mut buf = vec![0u8; W * H * 4];
+        {
+            let mut canvas = Canvas::new(&mut buf, W, H);
+            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+            let dt = self.state.begin_frame();
+            let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.23, 0.55, 1.0]), dt);
+            self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
+            let seen = ui.edit_seen;
+            self.state.end_frame(seen);
+        }
+        self.buf = buf;
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
+    fn click(&mut self, p: [f32; 2]) {
+        self.state.pointer_move(p);
+        self.frame();
+        self.state.pointer_down(p);
+        self.frame();
+        self.state.pointer_up();
+        self.frame();
+    }
+
+    /// The window as RGBA (the canvas is premultiplied BGRA; everything here is opaque).
+    fn rgba(&self) -> Vec<u8> {
+        let mut rgba = self.buf.clone();
+        for px in rgba.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        rgba
+    }
+
+    fn shot(&self, name: &str) {
+        let dir = std::env::var("TMP_SHOT_DIR").ok().or_else(|| std::env::var("TMP_SHOT").ok().map(|p| std::path::Path::new(&p).parent().map(|d| d.display().to_string()).unwrap_or_default()));
+        if let Some(dir) = dir {
+            let path = std::path::Path::new(&dir).join(name);
+            image::save_buffer(&path, &self.rgba(), W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+            eprintln!("saved {}", path.display());
+        }
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
+        let i = (y * W + x) * 4;
+        [self.buf[i + 2], self.buf[i + 1], self.buf[i]]
+    }
+}
+
+#[test]
+fn flat_map_shows_tiles_and_the_controls() {
+    let mut r = Rig::new(false);
+    r.app.pin = Some((r.app.cam.center, "Maidan Nezalezhnosti".into()));
+    r.frames(3);
+    assert!(!r.app.three_d);
+    assert!(r.app.tiles.len() > 10, "{} tiles", r.app.tiles.len());
+    // the map is there: a pixel in an empty corner of the map is one of the made-up tile colours, not the paper
+    let p = r.pixel(300, 300);
+    assert_ne!(p, [237, 235, 227]);
+    r.shot("maps-2d.png");
+    // zoom in with the + button (it glides there)
+    let z = r.app.zoom_goal;
+    let zr = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).zoom;
+    r.click([zr[0] + 18.0, zr[1] + 19.0]);
+    assert!((r.app.zoom_goal - (z + 1.0)).abs() < 1e-9);
+}
+
+#[test]
+fn three_d_view_stands_buildings_up_and_picks_one() {
+    let mut r = Rig::new(false);
+    // the switch at the top right
+    let mode = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).mode;
+    r.click([mode[0] + mode[2] * 0.75, mode[1] + mode[3] / 2.0]);
+    assert!(r.app.three_d);
+    // settle the camera where the picture is taken
+    r.app.pitch_goal = None;
+    r.app.cam.pitch = 56.0;
+    r.app.cam.bearing = 332.0;
+    r.app.cam.zoom = 16.9;
+    r.app.zoom_goal = 16.9;
+    r.app.rise = 1.0;
+    r.frames(12);
+    assert!(r.app.store.count() > 100, "{} buildings", r.app.store.count());
+    assert!(r.app.stats.buildings > 50 && r.app.stats.tris > 500, "{:?}", r.app.stats);
+    eprintln!("3D frame {W}x{H}: {:?}", r.app.stats);
+    // a building near the middle of the screen is picked by a click
+    let f = r.app.frame.as_ref().unwrap();
+    let at = (0..200)
+        .flat_map(|d| [(640 + d * 2, 520), (640 - d * 2, 520), (640, 520 + d)])
+        .find(|&(x, y)| f.pick(x, y).is_some())
+        .map(|(x, y)| [x as f32, y as f32])
+        .expect("a building near the middle");
+    r.state.pointer_move(at);
+    r.frame();
+    let hovered = r.app.hover;
+    assert_ne!(hovered, 0, "a building under the pointer");
+    r.click(at);
+    assert_eq!(r.app.selected, hovered);
+    r.state.pointer_move([900.0, 620.0]);
+    r.frames(2);
+    r.shot("maps-3d.png");
+}
+
+#[test]
+fn dark_three_d_view() {
+    let mut r = Rig::new(true);
+    r.app.set_3d(true);
+    r.app.pitch_goal = None;
+    r.app.cam.pitch = 48.0;
+    r.app.cam.bearing = 20.0;
+    r.app.rise = 1.0;
+    r.frames(10);
+    assert!(r.app.stats.buildings > 20);
+    r.shot("maps-3d-dark.png");
+}
+
+#[test]
+fn a_few_thousand_buildings_render_fast_enough() {
+    // 7 x 7 data tiles of made-up blocks, the camera low over them
+    let cam = Camera { pitch: 55.0, bearing: 30.0, ..Camera::new(30.5234, 50.4501, 16.2) };
+    let c = geo::tile_of(cam.center, buildings::DATA_ZOOM);
+    let mut all = Vec::new();
+    for dy in -3i64..=3 {
+        for dx in -3i64..=3 {
+            all.extend(buildings::fake_buildings(((c.0 as i64 + dx) as u32, (c.1 as i64 + dy) as u32)));
+        }
+    }
+    let mut snap = tiles::Snapshot::new();
+    for z in [13u8, 14, 15, 16] {
+        let (tx, ty) = geo::tile_of(cam.center, z);
+        for dy in -4i64..=4 {
+            for dx in -5i64..=5 {
+                let k = (z, (tx as i64 + dx) as u32, (ty as i64 + dy) as u32);
+                snap.insert(k, Arc::new(tiles::fake_tile(k)));
+            }
+        }
+    }
+    let look = render::Look::new(false, [0.2, 0.5, 1.0]);
+    let mut best = f32::MAX;
+    let mut stats = render::Stats::default();
+    for _ in 0..4 {
+        let mut scene = render::Scene { view: View::new(cam, W as f64, H as f64, 1.0), tiles: Some(&snap), buildings: all.iter().collect(), hover: 0, selected: 0, look, rise: 1.0, recycle: None, ground: None };
+        let f = render::render(&mut scene);
+        best = best.min(f.stats.ms);
+        stats = f.stats;
+    }
+    eprintln!("{} buildings in the data, {} drawn, {} triangles: {best:.1} ms at {W}x{H}", all.len(), stats.buildings, stats.tris);
+    let mut ground = f32::MAX;
+    for _ in 0..4 {
+        let mut scene = render::Scene { view: View::new(cam, W as f64, H as f64, 1.0), tiles: Some(&snap), buildings: vec![], hover: 0, selected: 0, look, rise: 1.0, recycle: None, ground: None };
+        ground = ground.min(render::render(&mut scene).stats.ms);
+    }
+    eprintln!("ground alone: {ground:.1} ms");
+    assert!(all.len() > 2000);
+    // a debug build is far slower; the goal (30 fps) is for the release build
+    if !cfg!(debug_assertions) {
+        assert!(best < 33.0, "{best} ms");
+    }
+}
+
+#[test]
+fn the_view_is_remembered() {
+    let r = Rig::new(false);
+    let s = r.app.current_saved();
+    settings::save(&s);
+    assert_eq!(settings::load(), s);
+    assert!(settings::path().starts_with(std::env::temp_dir()));
+}
+
+/// One small check against the real services (run by hand: `cargo test --release --bin memrium_maps -- --ignored`):
+/// four tiles through the downloaders and one Overpass request for the data tile at the default place, both into a
+/// throw-away cache, then a second ask that must come from that cache.
+#[test]
+#[ignore]
+fn network_smoke() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("memrium-maps-net-{}", std::process::id()));
+    std::env::set_var("XDG_CACHE_HOME", &dir);
+    let m = geo::to_merc(30.5234, 50.4501);
+    let c = geo::tile_of(m, 16);
+    let keys = [(16, c.0, c.1), (16, c.0 + 1, c.1), (16, c.0, c.1 + 1), (16, c.0 + 1, c.1 + 1)];
+    let mut t = tiles::Tiles::new(tiles::Source::Osm);
+    let started = Instant::now();
+    t.want(&keys);
+    while t.len() < keys.len() && started.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(100));
+        t.collect();
+    }
+    eprintln!("tiles: {} in {:.1} s, error {:?}", t.len(), started.elapsed().as_secs_f32(), t.last_error);
+    assert_eq!(t.len(), keys.len());
+    assert!(keys.iter().all(|k| tiles::cache_path(*k).exists()));
+
+    let k = geo::tile_of(m, buildings::DATA_ZOOM);
+    let mut s = buildings::Store::new(buildings::Source::Overpass);
+    let started = Instant::now();
+    s.want(&[k], k);
+    while s.busy() && started.elapsed() < Duration::from_secs(90) {
+        std::thread::sleep(Duration::from_millis(200));
+        s.collect();
+    }
+    let n = s.count();
+    eprintln!("buildings: {n} in {:.1} s, error {:?}", started.elapsed().as_secs_f32(), s.last_error);
+    assert!(n > 50, "{n} buildings");
+    let tall = s.buildings().filter(|b| b.info.levels.is_some() || b.info.height_tag.is_some()).count();
+    let named = s.buildings().filter(|b| !b.info.name.is_empty()).count();
+    eprintln!("  with levels/height: {tall}, named: {named}");
+    // the second time it comes from the disk
+    let mut again = buildings::Store::new(buildings::Source::Overpass);
+    again.sync = true;
+    let started = Instant::now();
+    again.want(&[k], k);
+    assert_eq!(again.count(), n);
+    eprintln!("  from the cache in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn search_results_and_the_layers_card() {
+    let mut r = Rig::new(true);
+    r.app.query = "Maidan".into();
+    let place = |name: &str, detail: &str, kind: &str, lon: f64, lat: f64| search::Place { name: name.into(), detail: detail.into(), lon, lat, bbox: None, kind: kind.into() };
+    r.app.search.state = search::State::Done(vec![
+        place("Maidan Nezalezhnosti", "Khreshchatyk, Kyiv, Ukraine", "square", 30.5234, 50.4501),
+        place("Maidan", "Kalush Raion, Ivano-Frankivsk Oblast, Ukraine", "village", 24.37, 49.02),
+        place("Maidan Station", "Kyiv Metro, Kyiv, Ukraine", "station", 30.5245, 50.4505),
+    ]);
+    r.app.results_open = true;
+    r.app.layers_open = true;
+    r.app.layers_pop.x = 1.0;
+    r.app.layers_pop.v = 0.0;
+    r.frames(3);
+    r.shot("maps-ui-dark.png");
+    // a click on a result flies there and drops a pin
+    let res = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).results.expect("results shown");
+    r.click([res[0] + 100.0, res[1] + 6.0 + 46.0 * 2.0 + 20.0]);
+    assert!(!r.app.results_open);
+    assert_eq!(r.app.pin.as_ref().map(|p| p.1.as_str()), Some("Maidan Station"));
+    assert!(r.app.fly.is_some());
+}
+
+#[test]
+fn turning_back_north_takes_the_short_way() {
+    let mut r = Rig::new(false);
+    r.app.cam.bearing = 350.0;
+    r.app.north();
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        r.app.animate(0.016);
+        seen.push(r.app.cam.bearing);
+    }
+    // it goes up through 351, 352 ... to 360 = 0, never down through 180
+    assert!(seen.iter().all(|b| b.rem_euclid(360.0) > 349.0 || b.rem_euclid(360.0) < 0.5), "{seen:?}");
+    for _ in 0..200 {
+        r.app.animate(0.016);
+    }
+    assert_eq!(r.app.cam.bearing, 0.0);
+    // a step of the turn buttons over north
+    r.app.cam.bearing = 10.0;
+    r.app.bearing_goal = Some(10.0 - 22.5);
+    for _ in 0..200 {
+        r.app.animate(0.016);
+    }
+    assert!((r.app.cam.bearing - 347.5).abs() < 1e-6, "{}", r.app.cam.bearing);
+}
+
+/// The frame the card would show under the controls, drawn on a card of the test's own, with the controls over it.
+/// None when there is no card here.
+fn card_frame(r: &mut Rig) -> Option<Vec<u8>> {
+    let off = match chebrium::scene::Offscreen::new(false) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("no graphics card for the test ({e}): skipped");
+            return None;
+        }
+    };
+    eprintln!("card: {}", off.name);
+    let layer = r.host.scene.clone().expect("the map went to the card");
+    let t = std::time::Instant::now();
+    let bgra = off.render(&mut *layer.scene.lock().unwrap(), [W as u32, H as u32]).unwrap();
+    eprintln!("card frame in {:.1} ms (with set-up)", t.elapsed().as_secs_f32() * 1000.0);
+    // the controls (premultiplied) over the map
+    let mut out = vec![0u8; W * H * 4];
+    for i in 0..W * H {
+        let ui = &r.buf[i * 4..i * 4 + 4];
+        let a = ui[3] as f32 / 255.0;
+        for c in 0..3 {
+            // BGRA -> RGBA
+            let under = bgra[i * 4 + (2 - c)] as f32;
+            out[i * 4 + c] = (ui[2 - c] as f32 + under * (1.0 - a)).round().min(255.0) as u8;
+        }
+        out[i * 4 + 3] = 255;
+    }
+    Some(out)
+}
+
+fn save_rgba(name: &str, px: &[u8]) {
+    if let Ok(dir) = std::env::var("TMP_SHOT_DIR") {
+        let path = std::path::Path::new(&dir).join(name);
+        image::save_buffer(&path, px, W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+        eprintln!("saved {}", path.display());
+    }
+}
+
+fn card_rig(dark: bool) -> Rig {
+    let mut r = Rig::new(dark);
+    r.host.gpu_layer = true;
+    r.app.set_3d(true);
+    r.app.pitch_goal = None;
+    r.app.cam.pitch = 62.0;
+    r.app.cam.bearing = 340.0;
+    r.app.cam.zoom = 16.2;
+    r.app.zoom_goal = 16.2;
+    r.app.rise = 1.0;
+    // buildings come one data tile at a time; meshes two a frame
+    r.frames(40);
+    r
+}
+
+#[test]
+fn the_card_draws_terrain_buildings_bridges_and_power_lines() {
+    let mut r = card_rig(false);
+    assert!(r.app.on_card);
+    let lines: usize = r.app.store.tiles().map(|t| t.lines.len()).sum();
+    let bridges: usize = r.app.store.tiles().map(|t| t.bridges.len()).sum();
+    assert!(lines > 0 && bridges > 0, "{lines} lines, {bridges} bridges");
+    assert!(r.app.stats.tris > 1000, "{:?}", r.app.stats);
+    // the ground has a shape under the view
+    assert!(r.app.elev > 50.0, "centre ground {}", r.app.elev);
+    // a building in the middle is picked by the ray
+    let picked = (0..300).flat_map(|d| [(640.0 + d as f32 * 2.0, 470.0), (640.0 - d as f32 * 2.0, 470.0), (640.0, 470.0 + d as f32)]).find(|&(x, y)| r.app.pick([x, y]) != 0);
+    assert!(picked.is_some(), "a building under the middle");
+    let Some(px) = card_frame(&mut r) else { return };
+    save_rgba("maps-card-day.png", &px);
+    // close by, and far over the hills to the horizon
+    r.app.cam.zoom = 17.8;
+    r.app.zoom_goal = 17.8;
+    r.app.cam.pitch = 66.0;
+    r.frames(8);
+    if let Some(px) = card_frame(&mut r) {
+        save_rgba("maps-card-day-close.png", &px);
+    }
+    r.app.cam.zoom = 14.6;
+    r.app.zoom_goal = 14.6;
+    r.app.cam.pitch = 74.0;
+    r.frames(30);
+    if let Some(px) = card_frame(&mut r) {
+        save_rgba("maps-card-horizon.png", &px);
+    }
+    // something other than sky and paper: buildings and tiles
+    let distinct: std::collections::HashSet<[u8; 3]> = px.chunks_exact(4).step_by(97).map(|p| [p[0] / 8, p[1] / 8, p[2] / 8]).collect();
+    assert!(distinct.len() > 40, "{} colours", distinct.len());
+}
+
+#[test]
+fn the_card_draws_the_night() {
+    let mut r = card_rig(true);
+    let Some(px) = card_frame(&mut r) else { return };
+    save_rgba("maps-card-night.png", &px);
+    // close and low: towers and wires
+    r.app.cam.zoom = 17.6;
+    r.app.zoom_goal = 17.6;
+    r.app.cam.pitch = 70.0;
+    r.frames(6);
+    if let Some(px) = card_frame(&mut r) {
+        save_rgba("maps-card-night-close.png", &px);
+    }
+}
+
+#[test]
+fn the_card_draws_the_flat_map_like_the_processor() {
+    let mut r = Rig::new(false);
+    r.frames(2);
+    let cpu = r.rgba();
+    r.host.gpu_layer = true;
+    r.frames(3);
+    assert!(r.app.on_card && !r.app.three_d);
+    let Some(px) = card_frame(&mut r) else { return };
+    save_rgba("maps-card-2d.png", &px);
+    // the same map: most pixels within a few levels (filtering differs a little)
+    let close = cpu.chunks_exact(4).zip(px.chunks_exact(4)).filter(|(a, b)| (0..3).all(|c| (a[c] as i32 - b[c] as i32).abs() <= 24)).count();
+    let share = close as f64 / (W * H) as f64;
+    assert!(share > 0.85, "{:.2} of the pixels agree", share);
+}

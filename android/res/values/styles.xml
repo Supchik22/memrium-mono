@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the window is laid out under transparent status and gesture bars (the program keeps clear of them with Host::insets) -->
+    <style name="Memrium" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <!-- the browser: ordinary Android views, light or dark with the system (values-night) -->
+    <style name="MemriumWeb" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+</resources>

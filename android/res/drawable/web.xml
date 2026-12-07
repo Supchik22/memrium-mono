@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Memrium Web's icon: a globe on a blue round plate -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#2563C9" android:pathData="M54,4 A50,50 0 1,1 53.9,4 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:pathData="M54,26 A28,28 0 1,1 53.9,26 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:pathData="M54,26 C36,42 36,66 54,82 C72,66 72,42 54,26 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:pathData="M27,54 L81,54" />
+</vector>

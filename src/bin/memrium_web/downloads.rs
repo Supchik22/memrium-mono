@@ -1,0 +1,192 @@
+//! Files being downloaded and downloaded in this run: the button in the toolbar and the list under it (Ctrl+J).
+
+use crate::look::Colors;
+use crate::Web;
+use chebrium::app::Host;
+use chebrium::draw::Align;
+use chebrium::ui::{Cursor, Ui};
+use chebrium::widgets::{fit, round_button, Round};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const ROW: f32 = 54.0;
+const SHOWN: usize = 7;
+
+#[derive(PartialEq)]
+enum State {
+    Going,
+    Done,
+    Failed(String),
+}
+
+struct One {
+    number: u32,
+    path: PathBuf,
+    part: f32,
+    bytes: u64,
+    state: State,
+}
+
+#[derive(Default)]
+pub struct Downloads {
+    /// the newest first
+    list: Vec<One>,
+    pub open: bool,
+    rect: [f32; 4],
+    button: [f32; 4],
+}
+
+impl Downloads {
+    pub fn any(&self) -> bool {
+        !self.list.is_empty()
+    }
+
+    pub fn begun(&mut self, number: u32, path: PathBuf) {
+        self.list.retain(|d| d.number != number);
+        self.list.insert(0, One { number, path, part: 0.0, bytes: 0, state: State::Going });
+        self.open = true;
+    }
+
+    pub fn advanced(&mut self, number: u32, part: f32, bytes: u64) {
+        self.list.iter_mut().filter(|d| d.number == number).for_each(|d| (d.part, d.bytes) = (part.clamp(0.0, 1.0), bytes));
+    }
+
+    pub fn ended(&mut self, number: u32, why: Option<String>) {
+        self.list.iter_mut().filter(|d| d.number == number).for_each(|d| d.state = why.clone().map_or(State::Done, State::Failed));
+    }
+
+    /// Whether a point is on the open list.
+    pub fn over(&self, p: [f32; 2]) -> bool {
+        let r = self.rect;
+        self.open && p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
+    }
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..=999 => format!("{bytes} B"),
+        1000..=999_999 => format!("{:.0} kB", bytes as f64 / 1e3),
+        1_000_000..=999_999_999 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => format!("{:.2} GB", bytes as f64 / 1e9),
+    }
+}
+
+/// Starts a program on `what` and leaves it to itself.
+fn start(program: PathBuf, what: &Path) {
+    match Command::new(&program).arg(what).stdin(Stdio::null()).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => eprintln!("memrium_web: cannot start {}: {e}", program.display()),
+    }
+}
+
+impl Web {
+    /// The button, while there is anything to show, at `at`; returns where what is left of it ends (`end` without it).
+    pub(crate) fn downloads_button(&mut self, ui: &mut Ui<'_>, at: [f32; 2], end: f32) -> f32 {
+        let d = &mut self.downloads;
+        if !d.any() {
+            d.button = [0.0; 4];
+            return end;
+        }
+        d.button = [at[0] - 15.0, at[1] - 15.0, 30.0, 30.0];
+        if round_button(ui, at[0], at[1], "download", Round::ink(30.0).glyph(16.0)) {
+            d.open = !d.open;
+        }
+        let going: Vec<f32> = d.list.iter().filter(|d| d.state == State::Going).map(|d| d.part).collect();
+        if !going.is_empty() {
+            let part = going.iter().sum::<f32>() / going.len() as f32;
+            let (ink, accent) = (ui.ink, ui.accent);
+            ui.fill([at[0] - 9.0, at[1] + 11.0, 18.0, 3.0], 1.5, ink, 0.2);
+            ui.fill([at[0] - 9.0, at[1] + 11.0, (18.0 * part).max(3.0), 3.0], 1.5, accent, 1.0);
+        }
+        at[0]
+    }
+
+    pub(crate) fn downloads_list(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, c: Colors, host: &mut Host) {
+        if !self.downloads.open {
+            self.downloads.rect = [0.0; 4];
+            return;
+        }
+        let ink = ui.ink;
+        let width = 360.0f32.min(w - 16.0);
+        let n = self.downloads.list.len().min(SHOWN);
+        let r = [w - width - 10.0, top + 6.0, width, 44.0 + if n == 0 { 40.0 } else { n as f32 * ROW + 6.0 }];
+        // a press elsewhere puts the list away (one that opened it this frame came from the menu, drawn after)
+        if ui.click && self.downloads.over(ui.mouse) == false && self.downloads.rect[2] > 0.0 && !ui.hit(self.downloads.button) {
+            self.downloads.open = false;
+            host.redraw = true;
+            return;
+        }
+        self.downloads.rect = r;
+        ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 15.0, ink, 0.18);
+        ui.fill(r, 14.0, c.bar, 1.0);
+        ui.text_raw(r[0] + 16.0, r[1] + 27.0, "Downloads", 14.0, true, ink, 0.95, Align::Left);
+        let clear = [r[0] + r[2] - 72.0, r[1] + 9.0, 60.0, 26.0];
+        if self.downloads.list.iter().any(|d| d.state != State::Going) && ui.button(clear, "Clear", false) {
+            self.downloads.list.retain(|d| d.state == State::Going);
+        }
+        if n == 0 {
+            ui.text_raw(r[0] + 16.0, r[1] + 62.0, "Nothing downloaded yet", 13.0, false, ink, 0.55, Align::Left);
+            return;
+        }
+        let mut cancel = None;
+        for (i, d) in self.downloads.list.iter().take(SHOWN).enumerate() {
+            let row = [r[0] + 6.0, r[1] + 44.0 + i as f32 * ROW, r[2] - 12.0, ROW - 4.0];
+            let side = [row[0] + row[2] - 22.0, row[1] + row[3] / 2.0];
+            let on_side = ui.hit([side[0] - 15.0, side[1] - 15.0, 30.0, 30.0]);
+            let done = d.state == State::Done;
+            let hov = done && ui.hit(row);
+            if hov {
+                ui.fill(row, 10.0, ink, 0.08);
+                ui.want_cursor(Cursor::Pointer);
+            }
+            let name = d.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = fit(ui, &name, 13.0, false, row[2] - 60.0);
+            ui.text_raw(row[0] + 10.0, row[1] + 21.0, &name, 13.0, false, ink, 0.95, Align::Left);
+            let said = match &d.state {
+                State::Going if d.part > 0.0 && d.part < 1.0 => format!("{:.0}% · {}", d.part * 100.0, size(d.bytes)),
+                State::Going => format!("Downloading · {}", size(d.bytes)),
+                State::Done => format!("Done · {}", size(d.bytes)),
+                State::Failed(why) => why.clone(),
+            };
+            let said = fit(ui, &said, 11.5, false, row[2] - 60.0);
+            ui.text_raw(row[0] + 10.0, row[1] + 39.0, &said, 11.5, false, ink, 0.55, Align::Left);
+            if d.state == State::Going {
+                let accent = ui.accent;
+                ui.fill([row[0] + 10.0, row[1] + row[3] - 4.0, row[2] - 60.0, 3.0], 1.5, ink, 0.14);
+                ui.fill([row[0] + 10.0, row[1] + row[3] - 4.0, ((row[2] - 60.0) * d.part).max(3.0), 3.0], 1.5, accent, 1.0);
+                if round_button(ui, side[0], side[1], "x", Round::ink(28.0).glyph(14.0)) {
+                    cancel = Some(d.number);
+                }
+            } else if done {
+                if round_button(ui, side[0], side[1], "folder-open", Round::ink(28.0).glyph(15.0)) {
+                    let files = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("memrium_files"))).filter(|p| p.is_file()).unwrap_or_else(|| "memrium_files".into());
+                    d.path.parent().into_iter().for_each(|dir| start(files.clone(), dir));
+                } else if hov && !on_side && ui.click {
+                    start("xdg-open".into(), &d.path);
+                }
+            }
+        }
+        if let Some(n) = cancel {
+            self.tell(format_args!("cancel {n}"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_from_start_to_end() {
+        let mut d = Downloads::default();
+        d.begun(1, "/tmp/a".into());
+        d.begun(2, "/tmp/b".into());
+        d.advanced(1, 0.5, 10);
+        d.ended(1, None);
+        d.ended(2, Some("no".into()));
+        assert!(d.open && d.list[0].number == 2 && d.list[1].state == State::Done && d.list[1].bytes == 10);
+        assert_eq!(size(1_500_000), "1.5 MB");
+    }
+}

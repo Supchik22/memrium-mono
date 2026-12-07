@@ -1,0 +1,10 @@
+[package]
+name = "music-core"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Music core: play detection, the listening journal and statistics. No UI, no OS calls."
+
+[dependencies]
+lofty = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

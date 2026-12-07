@@ -1,0 +1,8 @@
+# Memrium Link: the local device ecosystem (see ../LINK.md). Its own workspace, like android/, so it can become its own repository.
+[workspace]
+members = ["core", "daemon"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

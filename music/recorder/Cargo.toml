@@ -1,0 +1,14 @@
+[package]
+name = "memrium-music"
+version = "0.1.0"
+edition = "2021"
+description = "The computer's listening recorder (MPRIS) and its command line."
+
+[[bin]]
+name = "memrium_music"
+path = "src/main.rs"
+
+[dependencies]
+music-core = { path = "../core" }
+zbus = "5"
+libc = "0.2"

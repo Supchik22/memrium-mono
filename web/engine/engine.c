@@ -1,0 +1,1071 @@
+/*
+ * memrium_web_engine: WPE WebKit pages (tabs) without a window. The browser (memrium_web) runs it, sends it what the user
+ * does as lines on its standard input, and reads on its standard output what happened. The page's picture goes into a
+ * file in the runtime directory (premultiplied BGRA, no padding), one of two slots at a time:
+ *
+ * Pages are numbered; the browser numbers the ones it opens from 1, the engine those a page opens from 1000000.
+ * What is done (loading, input) goes to the page shown.
+ *
+ *   in:   open ID | show ID | close ID
+ *         load URL | back | forward | reload | stop | size W H SCALE | ack
+ *         move X Y MODS | button DOWN X Y BUTTON MODS | scroll X Y DX DY PRECISE MODS | key DOWN CODE KEYVAL MODS
+ *         clip TEXT (what the system's clipboard holds, told before a paste)
+ *         accent R G B (the desktop's accent, 0..255: the colour of selected text)
+ *         marks ROUND MOVE (0/1: selected text drawn rounded, and its shape moving)
+ *         release N (a buffer is the engine's again) | share 1 FORMAT:MODIFIER … | share 0 (see buffers.h)
+ *         hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
+ *   out:  frame ID SLOT W H | title ID TEXT | uri ID URL | progress ID 0..1 | loading ID 0|1 | history ID BACK FORWARD
+ *         pointer ID link|text|default | status ID URL | opened ID BACKGROUND | closed ID
+ *         icon ID W H HEX (the site's icon, premultiplied BGRA) | copy ID TEXT (a page put text on the clipboard)
+ *
+ *         link ID URL, image ID URL, then menu ID FLAGS (1 a text field, 2 text is selected): a context menu is wanted
+ *         found ID COUNT | fullscreen ID 0|1
+ *         dialogdefault N TEXT, then dialog ID N alert|confirm|prompt|leave TEXT: the page's script waits for `answer`
+ *         choose ID MULTIPLE TYPES (MIME types, with commas): files are wanted for the page, `chosen` gives them
+ *         download N PATH | downloading N 0..1 BYTES | downloaded N | downloadfail N WHY (files go to the downloads
+ *         folder, or MEMRIUM_WEB_DOWNLOADS)
+ *
+ *         ruleset 0 LIST | rulesetfail 0 LIST WHY
+ *
+ *   in:   rules LIST STAMP FILE (WebKit content rules, compiled once for a stamp) | block 0|1 | excepts HOST…
+ *         answer N 0|1 TEXT | chosen [TAB PATH]… (nothing: none) | cancel N
+ *
+ * In TEXT of `clip` and `copy` a backslash, a line feed and a carriage return are written \\, \n and \r.
+ *
+ * Coordinates are logical px; MODS is a bit set: 1 ctrl, 2 shift, 4 alt, 8 super. A frame is not overwritten until it
+ * was answered with `ack`; frames made meanwhile wait, only the newest.
+ *
+ *   memrium_web_engine FRAMES_FILE DATA_DIR CACHE_DIR
+ */
+#include <fcntl.h>
+#include <glib-unix.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <signal.h>
+#include <unistd.h>
+#include <wpe/headless/wpe-headless.h>
+#include <wpe/webkit.h>
+/* selection_js, made from selection.js by engine.nix */
+#include "selection.h"
+
+#include "buffers.h"
+
+#define SLOT_BYTES (40u * 1024 * 1024)
+
+typedef struct {
+    int id;
+    WebKitWebView *web;
+    WPEView *view;
+    /* a document of its own has arrived (a page opened only to fetch a file never has one) */
+    int committed;
+    /* what the browser adds to this page, and whether the rules against ads are among it */
+    WebKitUserContentManager *content;
+    int blocking;
+} Page;
+
+static GHashTable *pages;
+static Page *shown;
+static WPEDisplay *display;
+static WebKitNetworkSession *session;
+/* what the engine adds to every page */
+static WebKitUserScript *selection;
+static WebKitUserStyleSheet *sheet;
+/* the rules against ads and trackers: LIST -> WebKitUserContentFilter, whether to use them, and where not to */
+static WebKitUserContentFilterStore *store;
+static GHashTable *rules;
+static int block_on = 1;
+static char **excepts;
+static int next_id = 1000000;
+static int width = 800, height = 600;
+static double scale = 1;
+static GMainLoop *loop;
+static int frames_fd;
+static int slot;
+static int in_flight;
+/* the newest picture: what was sent last, or what waits for the `ack` (`waiting`) */
+static guint8 *kept;
+static size_t kept_room;
+static int kept_id, kept_w, kept_h;
+static int waiting;
+
+static void say(const char *what, int id, const char *text)
+{
+    char *clean = g_strdup(text ? text : "");
+    for (char *p = clean; *p; p++)
+        if (*p == '\n' || *p == '\r')
+            *p = ' ';
+    printf("%s %d %s\n", what, id, clean);
+    fflush(stdout);
+    g_free(clean);
+}
+
+/* ads and trackers: whether a page's site is to be blocked on */
+static int allowed(Page *page)
+{
+    if (!block_on)
+        return 0;
+    const char *uri = page->web ? webkit_web_view_get_uri(page->web) : NULL;
+    GUri *parsed = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, NULL) : NULL;
+    const char *host = parsed ? g_uri_get_host(parsed) : NULL;
+    int yes = 1;
+    for (char **e = excepts; host && e && *e; e++) {
+        size_t h = strlen(host), n = strlen(*e);
+        if (n && h >= n && !g_ascii_strcasecmp(host + h - n, *e) && (h == n || host[h - n - 1] == '.'))
+            yes = 0;
+    }
+    if (parsed)
+        g_uri_unref(parsed);
+    return yes;
+}
+
+static void refill(Page *page)
+{
+    page->blocking = allowed(page);
+    webkit_user_content_manager_remove_all_filters(page->content);
+    if (!page->blocking)
+        return;
+    GHashTableIter each;
+    gpointer filter;
+    g_hash_table_iter_init(&each, rules);
+    while (g_hash_table_iter_next(&each, NULL, &filter))
+        webkit_user_content_manager_add_filter(page->content, filter);
+}
+
+static void refill_all(void)
+{
+    GHashTableIter each;
+    gpointer page;
+    g_hash_table_iter_init(&each, pages);
+    while (g_hash_table_iter_next(&each, NULL, &page))
+        refill(page);
+}
+
+/* one list's rules being taken: its name, what they are kept as, the file they are made from */
+typedef struct {
+    char *list, *kept, *file;
+} Taking;
+
+static void use_rules(Taking *t, WebKitUserContentFilter *filter)
+{
+    g_hash_table_replace(rules, g_strdup(t->list), filter);
+    refill_all();
+    say("ruleset", 0, t->list);
+}
+
+static void taking_done(Taking *t)
+{
+    g_free(t->list);
+    g_free(t->kept);
+    g_free(t->file);
+    g_free(t);
+}
+
+/* what was compiled from a list's older texts goes */
+static void listed(GObject *source, GAsyncResult *result, gpointer data)
+{
+    Taking *t = data;
+    char **all = webkit_user_content_filter_store_fetch_identifiers_finish(store, result);
+    char *start = g_strconcat(t->list, "-", NULL);
+    for (char **one = all; one && *one; one++)
+        if (g_str_has_prefix(*one, start) && strcmp(*one, t->kept))
+            webkit_user_content_filter_store_remove(store, *one, NULL, NULL, NULL);
+    g_free(start);
+    g_strfreev(all);
+    taking_done(t);
+}
+
+static void compiled_now(GObject *source, GAsyncResult *result, gpointer data)
+{
+    Taking *t = data;
+    GError *error = NULL;
+    WebKitUserContentFilter *filter = webkit_user_content_filter_store_save_from_file_finish(store, result, &error);
+    if (!filter) {
+        char *why = g_strdup_printf("%s %s", t->list, error ? error->message : "failed");
+        say("rulesetfail", 0, why);
+        g_free(why);
+        g_clear_error(&error);
+        taking_done(t);
+        return;
+    }
+    use_rules(t, filter);
+    webkit_user_content_filter_store_fetch_identifiers(store, NULL, listed, t);
+}
+
+static void loaded_kept(GObject *source, GAsyncResult *result, gpointer data)
+{
+    Taking *t = data;
+    WebKitUserContentFilter *filter = webkit_user_content_filter_store_load_finish(store, result, NULL);
+    if (filter) {
+        use_rules(t, filter);
+        taking_done(t);
+        return;
+    }
+    GFile *file = g_file_new_for_path(t->file);
+    webkit_user_content_filter_store_save_from_file(store, t->kept, file, NULL, compiled_now, t);
+    g_object_unref(file);
+}
+
+/* "LIST STAMP FILE" */
+static void take_rules(const char *line)
+{
+    char **part = g_strsplit(line, " ", 3);
+    if (g_strv_length(part) == 3) {
+        Taking *t = g_new0(Taking, 1);
+        t->list = g_strdup(part[0]);
+        t->kept = g_strconcat(part[0], "-", part[1], NULL);
+        t->file = g_strdup(part[2]);
+        webkit_user_content_filter_store_load(store, t->kept, NULL, loaded_kept, t);
+    }
+    g_strfreev(part);
+}
+
+static void send_frame(void)
+{
+    size_t n = (size_t)kept_w * kept_h * 4;
+    waiting = 0;
+    slot ^= 1;
+    if (pwrite(frames_fd, kept, n, (off_t)slot * SLOT_BYTES) != (ssize_t)n) {
+        kept_id = 0;
+        return;
+    }
+    in_flight = 1;
+    printf("frame %d %d %d %d\n", kept_id, slot, kept_w, kept_h);
+    fflush(stdout);
+}
+
+/* the next picture goes out even if it looks like the last */
+static void forget_frame(void)
+{
+    kept_id = 0;
+    waiting = 0;
+}
+
+static void rendered(WPEView *v, WPEBuffer *buffer, Page *page)
+{
+    if (page != shown)
+        return;
+    if (hand_over(page->id, v, buffer)) {
+        g_object_set_data(G_OBJECT(buffer), "memrium-kept", GINT_TO_POINTER(1));
+        return;
+    }
+    GError *error = NULL;
+    GBytes *bytes = wpe_buffer_import_to_pixels(buffer, &error);
+    if (!bytes) {
+        fprintf(stderr, "engine: no pixels: %s\n", error ? error->message : "?");
+        g_clear_error(&error);
+        return;
+    }
+    int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
+    size_t n = (size_t)w * h * 4;
+    if (w <= 0 || h <= 0 || n > SLOT_BYTES || g_bytes_get_size(bytes) < n)
+        return;
+    const guint8 *pixels = g_bytes_get_data(bytes, NULL);
+    /* WebKit draws on while an animation stands still; the browser need not hear of that */
+    if (kept_id == page->id && kept_w == w && kept_h == h && !memcmp(kept, pixels, n))
+        return;
+    if (n > kept_room)
+        kept = g_realloc(kept, kept_room = n);
+    memcpy(kept, pixels, n);
+    kept_id = page->id;
+    kept_w = w;
+    kept_h = h;
+    waiting = 1;
+    if (!in_flight)
+        send_frame();
+}
+
+static WPEModifiers modifiers(int m)
+{
+    int out = 0;
+    if (m & 1) out |= WPE_MODIFIER_KEYBOARD_CONTROL;
+    if (m & 2) out |= WPE_MODIFIER_KEYBOARD_SHIFT;
+    if (m & 4) out |= WPE_MODIFIER_KEYBOARD_ALT;
+    if (m & 8) out |= WPE_MODIFIER_KEYBOARD_META;
+    return (WPEModifiers)out;
+}
+
+static void fit(Page *page)
+{
+    WPEToplevel *top = wpe_view_get_toplevel(page->view);
+    if (!top)
+        return;
+    wpe_toplevel_scale_changed(top, scale);
+    wpe_toplevel_resize(top, width, height);
+    wpe_toplevel_resized(top, width, height);
+    wpe_view_resized(page->view, width, height);
+}
+
+static void show(Page *page)
+{
+    if (shown && shown != page) {
+        wpe_view_focus_out(shown->view);
+        wpe_view_set_visible(shown->view, FALSE);
+    }
+    shown = page;
+    forget_frame();
+    wpe_view_set_visible(page->view, TRUE);
+    fit(page);
+    wpe_view_focus_in(page->view);
+}
+
+static Page *add_page(int id, WebKitWebView *related);
+
+/* a script's alert, confirm or prompt, or "leave this page?": the script waits until the browser answers */
+typedef struct {
+    int page;
+    WebKitScriptDialog *dialog;
+} Asked;
+
+static GHashTable *asked;
+static int next_dialog = 1;
+
+static void print_escaped(const char *text)
+{
+    for (const char *p = text ? text : ""; *p; p++) {
+        if (*p == '\\')
+            fputs("\\\\", stdout);
+        else if (*p == '\n')
+            fputs("\\n", stdout);
+        else if (*p == '\r')
+            fputs("\\r", stdout);
+        else
+            putchar(*p);
+    }
+    putchar('\n');
+    fflush(stdout);
+}
+
+static gboolean script_dialog(WebKitWebView *v, WebKitScriptDialog *dialog, Page *page)
+{
+    WebKitScriptDialogType type = webkit_script_dialog_get_dialog_type(dialog);
+    const char *kind = type == WEBKIT_SCRIPT_DIALOG_CONFIRM ? "confirm" : type == WEBKIT_SCRIPT_DIALOG_PROMPT ? "prompt"
+        : type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM ? "leave" : "alert";
+    Asked *one = g_new0(Asked, 1);
+    int n = next_dialog++;
+    one->page = page->id;
+    one->dialog = webkit_script_dialog_ref(dialog);
+    g_hash_table_insert(asked, GINT_TO_POINTER(n), one);
+    if (type == WEBKIT_SCRIPT_DIALOG_PROMPT) {
+        printf("dialogdefault %d ", n);
+        print_escaped(webkit_script_dialog_prompt_get_default_text(dialog));
+    }
+    printf("dialog %d %d %s ", page->id, n, kind);
+    print_escaped(webkit_script_dialog_get_message(dialog));
+    return TRUE;
+}
+
+static void answer(int n, int yes, const char *escaped)
+{
+    Asked *one = g_hash_table_lookup(asked, GINT_TO_POINTER(n));
+    if (!one)
+        return;
+    WebKitScriptDialogType type = webkit_script_dialog_get_dialog_type(one->dialog);
+    if (type == WEBKIT_SCRIPT_DIALOG_CONFIRM || type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM)
+        webkit_script_dialog_confirm_set_confirmed(one->dialog, yes);
+    if (type == WEBKIT_SCRIPT_DIALOG_PROMPT && yes) {
+        char *text = g_strcompress(escaped);
+        webkit_script_dialog_prompt_set_text(one->dialog, text);
+        g_free(text);
+    }
+    webkit_script_dialog_close(one->dialog);
+    webkit_script_dialog_unref(one->dialog);
+    g_hash_table_remove(asked, GINT_TO_POINTER(n));
+}
+
+/* the files a page's <input type=file> waits for */
+static WebKitFileChooserRequest *choosing;
+static int choosing_page;
+
+static void chose(char **paths)
+{
+    if (!choosing)
+        return;
+    if (paths && paths[0])
+        webkit_file_chooser_request_select_files(choosing, (const char *const *)paths);
+    else
+        webkit_file_chooser_request_cancel(choosing);
+    g_clear_object(&choosing);
+}
+
+static gboolean choose(WebKitWebView *v, WebKitFileChooserRequest *request, Page *page)
+{
+    chose(NULL);
+    choosing = g_object_ref(request);
+    choosing_page = page->id;
+    const char *const *types = webkit_file_chooser_request_get_mime_types(request);
+    char *all = types ? g_strjoinv(",", (char **)types) : g_strdup("");
+    printf("choose %d %d %s\n", page->id, webkit_file_chooser_request_get_select_multiple(request) ? 1 : 0, all);
+    fflush(stdout);
+    g_free(all);
+    return TRUE;
+}
+
+/* what a closing page still waits for is answered "no" */
+static void forget_waiting(int page)
+{
+    if (choosing && choosing_page == page)
+        chose(NULL);
+    GList *numbers = g_hash_table_get_keys(asked);
+    for (GList *l = numbers; l; l = l->next) {
+        Asked *one = g_hash_table_lookup(asked, l->data);
+        if (one->page == page)
+            answer(GPOINTER_TO_INT(l->data), 0, "");
+    }
+    g_list_free(numbers);
+}
+
+/* downloads under way, by number */
+static GHashTable *downloads;
+static int next_download = 1;
+/* names given out in this run: two downloads must not be given one before either file is there */
+static GHashTable *taken;
+
+typedef struct {
+    int number, failed;
+    gint64 told;
+} Download;
+
+static char *downloads_folder(void)
+{
+    const char *set = g_getenv("MEMRIUM_WEB_DOWNLOADS");
+    if (!set)
+        set = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    return set ? g_strdup(set) : g_build_filename(g_get_home_dir(), "Downloads", NULL);
+}
+
+static gboolean destination(WebKitDownload *download, const char *suggested, Download *one)
+{
+    char *folder = downloads_folder();
+    g_mkdir_with_parents(folder, 0755);
+    char *base = g_path_get_basename(suggested && *suggested ? suggested : "download");
+    const char *start = base;
+    while (*start == '.' || *start == '/')
+        start++;
+    char *name = g_strdup(*start ? start : "download");
+    for (char *p = name; *p; p++)
+        if ((unsigned char)*p < 32)
+            *p = '_';
+    const char *dot = strrchr(name, '.');
+    int stem = dot && dot != name ? (int)(dot - name) : (int)strlen(name);
+    char *path = g_build_filename(folder, name, NULL);
+    for (int i = 1; g_file_test(path, G_FILE_TEST_EXISTS) || g_hash_table_contains(taken, path); i++) {
+        g_free(path);
+        char *other = g_strdup_printf("%.*s (%d)%s", stem, name, i, name + stem);
+        path = g_build_filename(folder, other, NULL);
+        g_free(other);
+    }
+    webkit_download_set_destination(download, path);
+    printf("download %d ", one->number);
+    print_escaped(path);
+    g_hash_table_add(taken, path);
+    g_free(name);
+    g_free(base);
+    g_free(folder);
+    return TRUE;
+}
+
+static void received(WebKitDownload *download, guint64 length, Download *one)
+{
+    gint64 now = g_get_monotonic_time();
+    if (now - one->told < 200000)
+        return;
+    one->told = now;
+    printf("downloading %d %.3f %" G_GUINT64_FORMAT "\n", one->number, webkit_download_get_estimated_progress(download), webkit_download_get_received_data_length(download));
+    fflush(stdout);
+}
+
+static void failed(WebKitDownload *download, GError *error, Download *one)
+{
+    one->failed = 1;
+    say("downloadfail", one->number, error ? error->message : "failed");
+}
+
+static void finished(WebKitDownload *download, Download *one)
+{
+    if (!one->failed) {
+        printf("downloading %d 1 %" G_GUINT64_FORMAT "\n", one->number, webkit_download_get_received_data_length(download));
+        printf("downloaded %d\n", one->number);
+        fflush(stdout);
+    }
+    g_hash_table_remove(downloads, GINT_TO_POINTER(one->number));
+}
+
+static void download_started(WebKitNetworkSession *s, WebKitDownload *download, gpointer unused)
+{
+    Download *one = g_new0(Download, 1);
+    one->number = next_download++;
+    g_hash_table_insert(downloads, GINT_TO_POINTER(one->number), g_object_ref(download));
+    g_object_set_data_full(G_OBJECT(download), "memrium", one, g_free);
+    g_signal_connect(download, "decide-destination", G_CALLBACK(destination), one);
+    g_signal_connect(download, "received-data", G_CALLBACK(received), one);
+    g_signal_connect(download, "failed", G_CALLBACK(failed), one);
+    g_signal_connect(download, "finished", G_CALLBACK(finished), one);
+    /* a tab that was opened only for this file has nothing to show */
+    WebKitWebView *from = webkit_download_get_web_view(download);
+    GHashTableIter each;
+    gpointer page;
+    g_hash_table_iter_init(&each, pages);
+    while (from && g_hash_table_iter_next(&each, NULL, &page)) {
+        Page *p = page;
+        if (p->web == from && p->id >= 1000000 && !p->committed) {
+            printf("closed %d\n", p->id);
+            fflush(stdout);
+        }
+    }
+}
+
+static void load_changed(WebKitWebView *v, WebKitLoadEvent event, Page *page)
+{
+    /* where it goes now may be a site left alone, or no longer one */
+    if (event != WEBKIT_LOAD_FINISHED && allowed(page) != page->blocking)
+        refill(page);
+    if (event == WEBKIT_LOAD_COMMITTED)
+        page->committed = 1;
+}
+
+/* a response that is a file to keep rather than a page to show */
+static gboolean decide_response(WebKitPolicyDecision *decision)
+{
+    WebKitResponsePolicyDecision *r = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+    SoupMessageHeaders *headers = webkit_uri_response_get_http_headers(webkit_response_policy_decision_get_response(r));
+    const char *how = headers ? soup_message_headers_get_one(headers, "Content-Disposition") : NULL;
+    if (webkit_response_policy_decision_is_mime_type_supported(r) && !(how && !g_ascii_strncasecmp(how, "attachment", 10)))
+        return FALSE;
+    webkit_policy_decision_download(decision);
+    return TRUE;
+}
+
+static void close_page(Page *page)
+{
+    forget_waiting(page->id);
+    if (shown == page)
+        shown = NULL;
+    g_hash_table_foreach_remove(held, of_view, page->view);
+    g_signal_handlers_disconnect_by_data(page->view, page);
+    g_signal_handlers_disconnect_by_data(page->web, page);
+    g_signal_handlers_disconnect_by_data(webkit_web_view_get_find_controller(page->web), page);
+    WebKitWebView *web = page->web;
+    g_hash_table_remove(pages, GINT_TO_POINTER(page->id));
+    g_object_unref(web);
+}
+
+static void deliver(WPEEvent *event)
+{
+    wpe_view_event(shown->view, event);
+    wpe_event_unref(event);
+}
+
+static void fill_clipboard(const char *escaped);
+
+/* the colours of selected text; a style sheet takes effect in open pages at once */
+/* how selected text is marked: rounded or the page's own way, and whether the shape moves */
+static int marks_round = 1, marks_move = 1, accent_rgb[3] = { -1, -1, -1 };
+
+static void accent(int r, int g, int b)
+{
+    accent_rgb[0] = r;
+    accent_rgb[1] = g;
+    accent_rgb[2] = b;
+    char *css = g_strdup_printf(
+        "::selection { background-color: rgba(%d, %d, %d, 0.35) !important; }"
+        "html[data-memrium-selection] ::selection { background-color: transparent !important; }"
+        "memrium-selection { all: initial !important; display: block !important; position: absolute !important; left: 0 !important; top: 0 !important;"
+        " width: 0 !important; height: 0 !important; pointer-events: none !important; -webkit-user-select: none !important;"
+        " z-index: 2147483647 !important; opacity: 0.34 !important; mix-blend-mode: multiply !important; }"
+        "memrium-selection[data-light] { mix-blend-mode: screen !important; }"
+        "memrium-selection svg { all: initial !important; display: block !important; position: absolute !important; left: 0 !important; top: 0 !important;"
+        " width: 1px !important; height: 1px !important; overflow: visible !important; pointer-events: none !important; }"
+        "memrium-selection path { fill: rgb(%d, %d, %d) !important; fill-rule: nonzero !important; stroke: none !important; }",
+        r, g, b, r, g, b);
+    if (!marks_round || !marks_move) {
+        char *more = g_strdup_printf("%shtml { --memrium-selection: %s !important; }", css, marks_round ? "still" : "off");
+        g_free(css);
+        css = more;
+    }
+    if (sheet)
+        webkit_user_style_sheet_unref(sheet);
+    sheet = webkit_user_style_sheet_new(css, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_STYLE_LEVEL_USER, NULL, NULL);
+    GHashTableIter each;
+    gpointer page;
+    g_hash_table_iter_init(&each, pages);
+    while (g_hash_table_iter_next(&each, NULL, &page)) {
+        webkit_user_content_manager_remove_all_style_sheets(((Page *)page)->content);
+        webkit_user_content_manager_add_style_sheet(((Page *)page)->content, sheet);
+    }
+    g_free(css);
+}
+
+static void command(char *line)
+{
+    static int buttons;
+    guint32 now = (guint32)(g_get_monotonic_time() / 1000);
+    double x, y, dx, dy;
+    int a, b, c, m, w, h;
+    if (sscanf(line, "open %d", &a) == 1) {
+        if (!g_hash_table_lookup(pages, GINT_TO_POINTER(a)))
+            show(add_page(a, NULL));
+        return;
+    }
+    if (sscanf(line, "show %d", &a) == 1 || sscanf(line, "close %d", &a) == 1) {
+        Page *page = g_hash_table_lookup(pages, GINT_TO_POINTER(a));
+        if (page)
+            line[0] == 's' ? show(page) : close_page(page);
+        return;
+    }
+    if (sscanf(line, "answer %d %d%n", &a, &b, &c) == 2) {
+        answer(a, b != 0, line[c] == ' ' ? line + c + 1 : "");
+        return;
+    }
+    if (sscanf(line, "block %d", &a) == 1) {
+        block_on = a != 0;
+        refill_all();
+        return;
+    }
+    if (g_str_has_prefix(line, "excepts")) {
+        g_strfreev(excepts);
+        excepts = g_strsplit(line + 7, " ", -1);
+        refill_all();
+        return;
+    }
+    if (g_str_has_prefix(line, "rules ")) {
+        take_rules(line + 6);
+        return;
+    }
+    if (!strncmp(line, "chosen", 6)) {
+        char **paths = g_strsplit(line + 6, "\t", -1);
+        /* (the first piece is what stands before the first tab: nothing) */
+        chose(paths[0] ? paths + 1 : NULL);
+        g_strfreev(paths);
+        return;
+    }
+    if (sscanf(line, "cancel %d", &a) == 1) {
+        WebKitDownload *one = g_hash_table_lookup(downloads, GINT_TO_POINTER(a));
+        if (one)
+            webkit_download_cancel(one);
+        return;
+    }
+    if (g_str_has_prefix(line, "clip ")) {
+        /* g_strcompress would also read other escapes, which the browser never writes */
+        fill_clipboard(line + 5);
+        return;
+    }
+    if (sscanf(line, "marks %d %d", &a, &b) == 2) {
+        marks_round = a != 0;
+        marks_move = b != 0;
+        if (accent_rgb[0] >= 0)
+            accent(accent_rgb[0], accent_rgb[1], accent_rgb[2]);
+        return;
+    } else if (sscanf(line, "accent %d %d %d", &a, &b, &c) == 3) {
+        accent(CLAMP(a, 0, 255), CLAMP(b, 0, 255), CLAMP(c, 0, 255));
+        return;
+    }
+    if (!strcmp(line, "ack")) {
+        in_flight = 0;
+        if (waiting)
+            send_frame();
+        return;
+    }
+    if (sscanf(line, "release %d", &a) == 1) {
+        give_back(a);
+        return;
+    }
+    if (sscanf(line, "share %d%n", &a, &b) == 1) {
+        sharing = a && buffers_fd >= 0 && want_formats(display, line + b);
+        if (sharing) {
+            GHashTableIter each;
+            gpointer page;
+            g_hash_table_iter_init(&each, pages);
+            while (g_hash_table_iter_next(&each, NULL, &page))
+                tell_formats(((Page *)page)->view);
+        } else {
+            /* the browser cannot show them: all are the engine's again, and the page is drawn anew */
+            GList *numbers = g_hash_table_get_keys(held);
+            for (GList *l = numbers; l; l = l->next)
+                give_back(GPOINTER_TO_INT(l->data));
+            g_list_free(numbers);
+            forget_frame();
+            if (shown) {
+                height -= 1;
+                fit(shown);
+                height += 1;
+                fit(shown);
+            }
+        }
+        return;
+    }
+    if (sscanf(line, "size %d %d %lf", &w, &h, &x) == 3) {
+        if (w > 0 && h > 0 && x > 0) {
+            width = w;
+            height = h;
+            scale = x;
+            if (shown)
+                fit(shown);
+        }
+        return;
+    }
+    if (!shown)
+        return;
+    WebKitWebView *web = shown->web;
+    WPEView *view = shown->view;
+    if (g_str_has_prefix(line, "load ")) {
+        webkit_web_view_load_uri(web, line + 5);
+    } else if (!strcmp(line, "back")) {
+        webkit_web_view_go_back(web);
+    } else if (!strcmp(line, "forward")) {
+        webkit_web_view_go_forward(web);
+    } else if (!strcmp(line, "reload")) {
+        webkit_web_view_reload(web);
+    } else if (!strcmp(line, "hardreload")) {
+        webkit_web_view_reload_bypass_cache(web);
+    } else if (sscanf(line, "zoom %lf", &x) == 1) {
+        webkit_web_view_set_zoom_level(web, CLAMP(x, 0.25, 5.0));
+    } else if (g_str_has_prefix(line, "find ")) {
+        webkit_find_controller_search(webkit_web_view_get_find_controller(web), line + 5, WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND, 1000);
+    } else if (!strcmp(line, "findnext")) {
+        webkit_find_controller_search_next(webkit_web_view_get_find_controller(web));
+    } else if (!strcmp(line, "findprev")) {
+        webkit_find_controller_search_previous(webkit_web_view_get_find_controller(web));
+    } else if (!strcmp(line, "findend")) {
+        webkit_find_controller_search_finish(webkit_web_view_get_find_controller(web));
+    } else if (g_str_has_prefix(line, "edit ")) {
+        webkit_web_view_execute_editing_command(web, line + 5);
+    } else if (!strcmp(line, "unfullscreen")) {
+        webkit_web_view_evaluate_javascript(web, "document.exitFullscreen()", -1, NULL, NULL, NULL, NULL, NULL);
+    } else if (!strcmp(line, "stop")) {
+        webkit_web_view_stop_loading(web);
+    } else if (sscanf(line, "move %lf %lf %d", &x, &y, &m) == 3) {
+        deliver(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, view, WPE_INPUT_SOURCE_MOUSE, now, (WPEModifiers)(modifiers(m) | buttons), x, y, 0, 0));
+    } else if (sscanf(line, "button %d %lf %lf %d %d", &a, &x, &y, &b, &m) == 5) {
+        int bit = b == 1 ? WPE_MODIFIER_POINTER_BUTTON1 : b == 2 ? WPE_MODIFIER_POINTER_BUTTON2 : b == 3 ? WPE_MODIFIER_POINTER_BUTTON3 : 0;
+        buttons = a ? buttons | bit : buttons & ~bit;
+        guint count = a ? wpe_view_compute_press_count(view, x, y, b, now) : 0;
+        deliver(wpe_event_pointer_button_new(a ? WPE_EVENT_POINTER_DOWN : WPE_EVENT_POINTER_UP, view, WPE_INPUT_SOURCE_MOUSE, now, (WPEModifiers)(modifiers(m) | buttons), b, x, y, count));
+    } else if (sscanf(line, "scroll %lf %lf %lf %lf %d %d", &x, &y, &dx, &dy, &c, &m) == 6) {
+        deliver(wpe_event_scroll_new(view, c ? WPE_INPUT_SOURCE_TOUCHPAD : WPE_INPUT_SOURCE_MOUSE, now, modifiers(m), dx, dy, c, FALSE, x, y));
+    } else if (sscanf(line, "key %d %d %d %d", &a, &b, &c, &m) == 4) {
+        deliver(wpe_event_keyboard_new(a ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP, view, WPE_INPUT_SOURCE_KEYBOARD, now, modifiers(m), b, c));
+    }
+}
+
+static gboolean input(GIOChannel *channel, GIOCondition condition, gpointer unused)
+{
+    char *line = NULL;
+    GIOStatus status;
+    while ((status = g_io_channel_read_line(channel, &line, NULL, NULL, NULL)) == G_IO_STATUS_NORMAL) {
+        /* only the end of the line: a pasted text may end in spaces */
+        line[strcspn(line, "\n")] = 0;
+        command(line);
+        g_clear_pointer(&line, g_free);
+    }
+    if (status == G_IO_STATUS_EOF || status == G_IO_STATUS_ERROR) {
+        g_main_loop_quit(loop);
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void history(Page *page)
+{
+    printf("history %d %d %d\n", page->id, webkit_web_view_can_go_back(page->web), webkit_web_view_can_go_forward(page->web));
+    fflush(stdout);
+}
+
+/* the colour a page asks its surroundings to be (<meta name="theme-color">); a line with no numbers: none */
+static void tell_theme(Page *page)
+{
+    WebKitColor c;
+    if (webkit_web_view_get_theme_color(page->web, &c) && c.alpha > 0.5)
+        printf("theme %d %d %d %d\n", page->id, (int)(c.red * 255 + 0.5), (int)(c.green * 255 + 0.5), (int)(c.blue * 255 + 0.5));
+    else
+        printf("theme %d\n", page->id);
+    fflush(stdout);
+}
+
+static void changed(GObject *object, GParamSpec *spec, Page *page)
+{
+    const char *name = g_param_spec_get_name(spec);
+    if (!strcmp(name, "theme-color")) {
+        tell_theme(page);
+    } else if (!strcmp(name, "title")) {
+        say("title", page->id, webkit_web_view_get_title(page->web));
+    } else if (!strcmp(name, "uri")) {
+        say("uri", page->id, webkit_web_view_get_uri(page->web));
+        history(page);
+    } else if (!strcmp(name, "estimated-load-progress")) {
+        printf("progress %d %.3f\n", page->id, webkit_web_view_get_estimated_load_progress(page->web));
+        fflush(stdout);
+    } else if (!strcmp(name, "is-loading")) {
+        printf("loading %d %d\n", page->id, webkit_web_view_is_loading(page->web));
+        tell_theme(page);
+        history(page);
+    }
+}
+
+static void target(WebKitWebView *v, WebKitHitTestResult *hit, guint mods, Page *page)
+{
+    int link = webkit_hit_test_result_context_is_link(hit);
+    say("pointer", page->id, link ? "link" : webkit_hit_test_result_context_is_editable(hit) ? "text" : "default");
+    say("status", page->id, link ? webkit_hit_test_result_get_link_uri(hit) : "");
+}
+
+#define ICON_SIDE 64
+
+/* the page's icons changed: the smallest that is sharp enough is told, made smaller when it is huge */
+static void icons(WebKitWebView *v, GParamSpec *spec, Page *page)
+{
+    WebKitImageList *list = webkit_web_view_get_page_icons(v);
+    WebKitImage *best = NULL;
+    for (gsize i = 0; list && i < webkit_image_list_get_length(list); i++) {
+        WebKitImage *image = webkit_image_list_get(list, i);
+        int w = webkit_image_get_width(image), has = best ? webkit_image_get_width(best) : 0;
+        if (!best || (has < 32 ? w > has : w >= 32 && w < has))
+            best = image;
+    }
+    if (!best)
+        return;
+    int w = webkit_image_get_width(best), h = webkit_image_get_height(best);
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
+        return;
+    gsize size, stride = webkit_image_get_stride(best);
+    const guint8 *pixels = g_bytes_get_data(webkit_image_as_bytes(best), &size);
+    if (size < stride * (h - 1) + (gsize)w * 4)
+        return;
+    int step = (MAX(w, h) + ICON_SIDE - 1) / ICON_SIDE;
+    int ow = MAX(w / step, 1), oh = MAX(h / step, 1);
+    printf("icon %d %d %d ", page->id, ow, oh);
+    for (int y = 0; y < oh; y++) {
+        for (int x = 0; x < ow; x++) {
+            unsigned sum[4] = {0}, n = 0;
+            for (int j = y * step; j < (y + 1) * step && j < h; j++)
+                for (int i = x * step; i < (x + 1) * step && i < w; i++, n++)
+                    for (int c = 0; c < 4; c++)
+                        sum[c] += pixels[j * stride + i * 4 + c];
+            for (int c = 0; c < 4; c++)
+                printf("%02x", n ? sum[c] / n : 0);
+        }
+    }
+    printf("\n");
+    fflush(stdout);
+}
+
+/* set while the engine itself fills its clipboard: that is no news to the browser */
+static gboolean filling;
+
+static void copied(WPEClipboard *clipboard, GParamSpec *spec, gpointer unused)
+{
+    if (filling || !shown)
+        return;
+    gsize size = 0;
+    char *text = wpe_clipboard_read_text(clipboard, "text/plain", &size);
+    if (text && size) {
+        printf("copy %d ", shown->id);
+        for (gsize i = 0; i < size; i++) {
+            if (text[i] == '\\')
+                fputs("\\\\", stdout);
+            else if (text[i] == '\n')
+                fputs("\\n", stdout);
+            else if (text[i] == '\r')
+                fputs("\\r", stdout);
+            else if (text[i])
+                putchar(text[i]);
+        }
+        putchar('\n');
+        fflush(stdout);
+    }
+    g_free(text);
+}
+
+static void fill_clipboard(const char *escaped)
+{
+    char *text = g_strcompress(escaped);
+    WPEClipboardContent *content = wpe_clipboard_content_new();
+    wpe_clipboard_content_set_text(content, text);
+    filling = TRUE;
+    wpe_clipboard_set_content(wpe_display_get_clipboard(display), content);
+    filling = FALSE;
+    wpe_clipboard_content_unref(content);
+    g_free(text);
+}
+
+static void opened(int id, int background)
+{
+    printf("opened %d %d\n", id, background);
+    fflush(stdout);
+}
+
+/* what wants a new window gets a new tab (WebKit lets this happen only at the user's own click) */
+static WebKitWebView *create(WebKitWebView *v, WebKitNavigationAction *action, Page *from)
+{
+    Page *page = add_page(next_id++, from->web);
+    opened(page->id, 0);
+    show(page);
+    return page->web;
+}
+
+/* a link clicked with the middle button, or with Ctrl, opens in a tab behind */
+static gboolean decide(WebKitWebView *v, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type, Page *from)
+{
+    if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE)
+        return decide_response(decision);
+    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
+        return FALSE;
+    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    if (webkit_navigation_action_get_navigation_type(action) != WEBKIT_NAVIGATION_TYPE_LINK_CLICKED)
+        return FALSE;
+    if (webkit_navigation_action_get_mouse_button(action) != 2 && !(webkit_navigation_action_get_modifiers(action) & WPE_MODIFIER_KEYBOARD_CONTROL))
+        return FALSE;
+    Page *page = add_page(next_id++, NULL);
+    /* the tab is told of first: loading says its address at once */
+    opened(page->id, 1);
+    wpe_view_set_visible(page->view, FALSE);
+    webkit_web_view_load_request(page->web, webkit_navigation_action_get_request(action));
+    webkit_policy_decision_ignore(decision);
+    return TRUE;
+}
+
+static void closing(WebKitWebView *v, Page *page)
+{
+    printf("closed %d\n", page->id);
+    fflush(stdout);
+}
+
+/* location, camera, notifications: nothing is granted until the browser can ask */
+static gboolean permission(WebKitWebView *v, WebKitPermissionRequest *request, gpointer unused)
+{
+    webkit_permission_request_deny(request);
+    return TRUE;
+}
+
+/* WebKit has no menu of its own here: the browser draws one for what is under the pointer */
+static gboolean context(WebKitWebView *v, WebKitContextMenu *menu, WebKitHitTestResult *hit, Page *page)
+{
+    say("link", page->id, webkit_hit_test_result_context_is_link(hit) ? webkit_hit_test_result_get_link_uri(hit) : "");
+    say("image", page->id, webkit_hit_test_result_context_is_image(hit) ? webkit_hit_test_result_get_image_uri(hit) : "");
+    printf("menu %d %d\n", page->id, (webkit_hit_test_result_context_is_editable(hit) ? 1 : 0) | (webkit_hit_test_result_context_is_selection(hit) ? 2 : 0));
+    fflush(stdout);
+    return TRUE;
+}
+
+static void found(WebKitFindController *find, guint count, Page *page)
+{
+    printf("found %d %u\n", page->id, count);
+    fflush(stdout);
+}
+
+static void not_found(WebKitFindController *find, Page *page)
+{
+    printf("found %d 0\n", page->id);
+    fflush(stdout);
+}
+
+/* a page (a video) takes the whole window or gives it back; the browser makes the window so */
+static gboolean enter_fullscreen(WebKitWebView *v, Page *page)
+{
+    printf("fullscreen %d 1\n", page->id);
+    fflush(stdout);
+    return FALSE;
+}
+
+static gboolean leave_fullscreen(WebKitWebView *v, Page *page)
+{
+    printf("fullscreen %d 0\n", page->id);
+    fflush(stdout);
+    return FALSE;
+}
+
+static Page *add_page(int id, WebKitWebView *related)
+{
+    Page *page = g_new0(Page, 1);
+    page->id = id;
+    page->content = webkit_user_content_manager_new();
+    webkit_user_content_manager_add_script(page->content, selection);
+    if (sheet)
+        webkit_user_content_manager_add_style_sheet(page->content, sheet);
+    page->web = WEBKIT_WEB_VIEW(related
+        ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "related-view", related, "user-content-manager", page->content, NULL)
+        : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session, "user-content-manager", page->content, NULL));
+    /* (the view keeps it) */
+    g_object_unref(page->content);
+    refill(page);
+    page->view = webkit_web_view_get_wpe_view(page->web);
+    if (!page->view) {
+        fprintf(stderr, "engine: the page has no view\n");
+        exit(1);
+    }
+    g_hash_table_insert(pages, GINT_TO_POINTER(id), page);
+    /* a text file or an old page that names no encoding is nearly always this one today */
+    webkit_settings_set_default_charset(webkit_web_view_get_settings(page->web), "UTF-8");
+    take_over_views(page->view);
+    g_signal_connect(page->view, "buffer-rendered", G_CALLBACK(rendered), page);
+    g_signal_connect(page->web, "notify", G_CALLBACK(changed), page);
+    g_signal_connect(page->web, "notify::page-icons", G_CALLBACK(icons), page);
+    g_signal_connect(page->web, "mouse-target-changed", G_CALLBACK(target), page);
+    g_signal_connect(page->web, "create", G_CALLBACK(create), page);
+    g_signal_connect(page->web, "decide-policy", G_CALLBACK(decide), page);
+    g_signal_connect(page->web, "close", G_CALLBACK(closing), page);
+    g_signal_connect(page->web, "permission-request", G_CALLBACK(permission), page);
+    g_signal_connect(page->web, "script-dialog", G_CALLBACK(script_dialog), page);
+    g_signal_connect(page->web, "run-file-chooser", G_CALLBACK(choose), page);
+    g_signal_connect(page->web, "load-changed", G_CALLBACK(load_changed), page);
+    g_signal_connect(page->web, "context-menu", G_CALLBACK(context), page);
+    g_signal_connect(page->web, "enter-fullscreen", G_CALLBACK(enter_fullscreen), page);
+    g_signal_connect(page->web, "leave-fullscreen", G_CALLBACK(leave_fullscreen), page);
+    g_signal_connect(webkit_web_view_get_find_controller(page->web), "found-text", G_CALLBACK(found), page);
+    g_signal_connect(webkit_web_view_get_find_controller(page->web), "failed-to-find-text", G_CALLBACK(not_found), page);
+    return page;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 4) {
+        fprintf(stderr, "usage: %s FRAMES_FILE DATA_DIR CACHE_DIR\n", argv[0]);
+        return 2;
+    }
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    frames_fd = open(argv[1], O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (frames_fd < 0 || ftruncate(frames_fd, 2 * (off_t)SLOT_BYTES)) {
+        perror("engine: frames file");
+        return 1;
+    }
+    display = wpe_display_headless_new();
+    GError *error = NULL;
+    if (!wpe_display_connect(display, &error)) {
+        fprintf(stderr, "engine: no display: %s\n", error->message);
+        return 1;
+    }
+    /* the browser's window has these; without being told, pages think there is no mouse */
+    wpe_display_set_available_input_devices(display, WPE_AVAILABLE_INPUT_DEVICE_MOUSE | WPE_AVAILABLE_INPUT_DEVICE_KEYBOARD);
+    session = webkit_network_session_new(argv[2], argv[3]);
+    char *cookies = g_build_filename(argv[2], "cookies.sqlite", NULL);
+    webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
+    g_signal_connect(wpe_display_get_clipboard(display), "notify::change-count", G_CALLBACK(copied), NULL);
+    held = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
+    const char *socket_number = g_getenv("MEMRIUM_WEB_BUFFERS");
+    if (socket_number) {
+        buffers_fd = atoi(socket_number);
+        /* (WebKit's own processes need not have it) */
+        fcntl(buffers_fd, F_SETFD, FD_CLOEXEC);
+        g_unsetenv("MEMRIUM_WEB_BUFFERS");
+    }
+    asked = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    downloads = g_hash_table_new_full(NULL, NULL, NULL, g_object_unref);
+    taken = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    g_signal_connect(session, "download-started", G_CALLBACK(download_started), NULL);
+    rules = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)webkit_user_content_filter_unref);
+    char *compiled = g_build_filename(argv[2], "filters-compiled", NULL);
+    store = webkit_user_content_filter_store_new(compiled);
+    g_free(compiled);
+    /* (in a world of its own: the page's scripts see none of it) */
+    selection = webkit_user_script_new_for_world(selection_js, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, "memrium", NULL, NULL);
+    pages = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+
+    loop = g_main_loop_new(NULL, FALSE);
+    GIOChannel *channel = g_io_channel_unix_new(STDIN_FILENO);
+    g_io_channel_set_flags(channel, G_IO_FLAG_NONBLOCK, NULL);
+    g_io_add_watch(channel, G_IO_IN | G_IO_HUP | G_IO_ERR, input, NULL);
+    g_main_loop_run(loop);
+    return 0;
+}

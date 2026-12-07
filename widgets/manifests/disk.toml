@@ -1,0 +1,4 @@
+# What the shell needs to know about the Disk widget (see src/deskwidgets.rs for the keys).
+label = "Disk (program)"
+exec = "memrium_widget_disk"
+size = [270, 84]

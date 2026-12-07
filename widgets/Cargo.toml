@@ -1,0 +1,14 @@
+[package]
+name = "memrium-widgets"
+version = "0.1.0"
+edition = "2021"
+description = "Desktop widgets that are programs of their own: each one is a chebrium app that the shell starts, puts on the desktop under the windows and moves for you (see chebrium/docs/DEVELOPING.md, section 12)"
+
+# A widget needs the toolkit and nothing of the desktop: build one in any crate the same way.
+[dependencies]
+chebrium = { path = "../chebrium" }
+libc = "0.2"
+
+[[bin]]
+name = "memrium_widget_disk"
+path = "src/disk.rs"
