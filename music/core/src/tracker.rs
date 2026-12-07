@@ -105,15 +105,23 @@ impl Tracker {
 
     /// Ends what is going on, as it is known now (the recorder is stopping).
     pub fn flush(&mut self, player: &str) -> Option<Play> {
-        let c = self.current.take()?;
+        let play = self.peek(player);
+        self.current = None;
+        play
+    }
+
+    /// What `flush` would give now, leaving it going on: kept on disk now and then, so that a player killed in the
+    /// middle of a song still has that song in the journal (see `Journal::adopt`).
+    pub fn peek(&self, player: &str) -> Option<Play> {
+        let c = self.current.as_ref()?;
         (c.played_ms >= LEAST_MS).then(|| Play {
             v: 1,
             device: String::new(),
             seq: 0,
             player: player.into(),
-            title: c.seen.title,
-            artist: c.seen.artist,
-            album: c.seen.album,
+            title: c.seen.title.clone(),
+            artist: c.seen.artist.clone(),
+            album: c.seen.album.clone(),
             length_ms: c.seen.length_ms,
             start: c.start,
             offset_min: c.offset_min,

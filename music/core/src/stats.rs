@@ -14,7 +14,31 @@ pub fn listened(p: &Play) -> bool {
 
 /// Year and month where it was played.
 pub fn month_of(p: &Play) -> (i32, u32) {
-    let days = (p.start + p.offset_min as i64 * 60).div_euclid(86_400);
+    let (y, m, _) = date_of(p);
+    (y, m)
+}
+
+/// Year, month and day where it was played (its own time zone).
+pub fn date_of(p: &Play) -> (i32, u32, u32) {
+    civil((p.start + p.offset_min as i64 * 60).div_euclid(86_400))
+}
+
+/// Days in a month of a year.
+pub fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Year, month and day of a moment (seconds since the epoch) at `offset_min` minutes east of UTC.
+pub fn date_at(unix: i64, offset_min: i32) -> (i32, u32, u32) {
+    civil((unix + offset_min as i64 * 60).div_euclid(86_400))
+}
+
+fn civil(days: i64) -> (i32, u32, u32) {
     // Howard Hinnant's days-to-date
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -22,8 +46,9 @@ pub fn month_of(p: &Play) -> (i32, u32) {
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    ((yoe + era * 400 + i64::from(month <= 2)) as i32, month)
+    ((yoe + era * 400 + i64::from(month <= 2)) as i32, month, day)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -71,6 +96,100 @@ pub fn summary(plays: &[Play], year: Option<i32>) -> Summary {
     out
 }
 
+/// A stretch of time to look at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    Month(i32, u32),
+    Year(i32),
+    All,
+}
+
+impl Span {
+    fn holds(&self, (y, m, _): (i32, u32, u32)) -> bool {
+        match *self {
+            Span::Month(sy, sm) => (y, m) == (sy, sm),
+            Span::Year(sy) => y == sy,
+            Span::All => true,
+        }
+    }
+
+    /// The span before (`-1`) or after (`1`) this one; `All` stays.
+    pub fn step(&self, by: i32) -> Span {
+        match *self {
+            Span::Month(y, m) => {
+                let i = y * 12 + m as i32 - 1 + by;
+                Span::Month(i.div_euclid(12), (i.rem_euclid(12) + 1) as u32)
+            }
+            Span::Year(y) => Span::Year(y + by),
+            Span::All => Span::All,
+        }
+    }
+}
+
+/// What a span holds, for the statistics page and the year in review.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub all: Total,
+    /// (title, artist), most listened first
+    pub tracks: Vec<((String, String), Total)>,
+    pub artists: Vec<(String, Total)>,
+    /// (album, artist)
+    pub albums: Vec<((String, String), Total)>,
+    /// time played per day of a month, per month of a year, or per year from `first_year` on (all time)
+    pub bars: Vec<u64>,
+    pub first_year: i32,
+    /// days on which anything was played
+    pub days: u32,
+}
+
+/// The plays of `span` summed up.
+pub fn report(plays: &[Play], span: Span) -> Report {
+    let mut out = Report::default();
+    let years: Vec<i32> = plays.iter().map(|p| date_of(p).0).collect();
+    let (lo, hi) = (years.iter().min().copied().unwrap_or(0), years.iter().max().copied().unwrap_or(0));
+    out.first_year = lo;
+    out.bars = match span {
+        Span::Month(y, m) => vec![0; days_in(y, m) as usize],
+        Span::Year(_) => vec![0; 12],
+        Span::All if plays.is_empty() => Vec::new(),
+        Span::All => vec![0; (hi - lo + 1) as usize],
+    };
+    let mut tracks = HashMap::<(String, String), Total>::new();
+    let mut artists = HashMap::<String, Total>::new();
+    let mut albums = HashMap::<(String, String), Total>::new();
+    let mut days = std::collections::HashSet::new();
+    for p in plays {
+        let d = date_of(p);
+        if !span.holds(d) {
+            continue;
+        }
+        let bar = match span {
+            Span::Month(..) => d.2 as usize - 1,
+            Span::Year(_) => d.1 as usize - 1,
+            Span::All => (d.0 - lo) as usize,
+        };
+        out.bars[bar] += p.played_ms;
+        days.insert(d);
+        let count = |t: &mut Total| {
+            t.listens += u32::from(listened(p));
+            t.played_ms += p.played_ms;
+        };
+        count(&mut out.all);
+        count(tracks.entry((p.title.clone(), p.artist.clone())).or_default());
+        if !p.artist.is_empty() {
+            count(artists.entry(p.artist.clone()).or_default());
+        }
+        if !p.album.is_empty() {
+            count(albums.entry((p.album.clone(), p.artist.clone())).or_default());
+        }
+    }
+    out.tracks = ranked(tracks);
+    out.artists = ranked(artists);
+    out.albums = ranked(albums);
+    out.days = days.len() as u32;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,11 +200,45 @@ mod tests {
     }
 
     #[test]
+    fn a_report_holds_only_its_span_and_puts_each_play_in_its_bar() {
+        // 2026-03-05 12:00 UTC, 2026-03-20, 2026-07-01, 2025-12-31
+        let plays = [play("a", 1_772_712_000, 0, 120_000), play("a", 1_774_008_000, 0, 60_000), play("b", 1_782_907_200, 0, 200_000), play("c", 1_767_182_400, 0, 10_000)];
+        let r = report(&plays, Span::Month(2026, 3));
+        assert_eq!(r.bars.len(), 31);
+        assert_eq!((r.bars[4], r.bars[19], r.all.played_ms, r.days), (120_000, 60_000, 180_000, 2));
+        assert_eq!(r.tracks[0].0 .0, "a");
+        let y = report(&plays, Span::Year(2026));
+        assert_eq!((y.bars[2], y.bars[6], y.all.played_ms), (180_000, 200_000, 380_000));
+        let all = report(&plays, Span::All);
+        assert_eq!((all.first_year, all.bars.clone()), (2025, vec![10_000, 380_000]));
+        assert_eq!(Span::Month(2026, 1).step(-1), Span::Month(2025, 12));
+        assert_eq!(Span::Month(2025, 12).step(1), Span::Month(2026, 1));
+        assert_eq!((days_in(2028, 2), days_in(2026, 2), days_in(2100, 2)), (29, 28, 28));
+    }
+
+    #[test]
     fn new_year_is_where_you_are() {
         // 2026-12-31 22:30 UTC is already 2027 two hours east
         assert_eq!(month_of(&play("x", 1_798_756_200, 0, 0)), (2026, 12));
         assert_eq!(month_of(&play("x", 1_798_756_200, 120, 0)), (2027, 1));
         assert_eq!(month_of(&play("x", 0, 0, 0)), (1970, 1));
+    }
+
+    #[test]
+    fn a_play_left_going_on_by_a_dead_process_is_written_once() {
+        let dir = std::env::temp_dir().join(format!("music-core-pending-{}", std::process::id()));
+        let mut j = Journal::open_as(&dir, "device-player", [3; 8]).unwrap();
+        j.keep_pending(41, Some(&play("cut", 100, 0, 90_000))).unwrap();
+        j.keep_pending(42, Some(&play("still on", 200, 0, 20_000))).unwrap();
+        // 42 still runs, 41 is gone
+        assert_eq!(j.adopt(|pid| pid == 42).unwrap(), 1);
+        assert_eq!(j.adopt(|pid| pid == 42).unwrap(), 0);
+        let all = read_all(&dir);
+        assert_eq!(all.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["cut"]);
+        // ended properly: nothing is left to adopt
+        j.keep_pending(42, None).unwrap();
+        assert_eq!(j.adopt(|_| false).unwrap(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

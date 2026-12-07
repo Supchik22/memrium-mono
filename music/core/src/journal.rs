@@ -42,6 +42,7 @@ fn lines(path: &Path) -> Vec<Play> {
 
 /// This device's own file.
 pub struct Journal {
+    dir: PathBuf,
     path: PathBuf,
     device: String,
     next: u64,
@@ -72,7 +73,7 @@ impl Journal {
         let path = folder(dir).join(format!("{device}.jsonl"));
         let next = lines(&path).iter().map(|p| p.seq).max().unwrap_or(0) + 1;
         let torn = fs::read(&path).unwrap_or_default().last().is_some_and(|b| *b != b'\n');
-        Ok(Journal { path, device, next, torn })
+        Ok(Journal { dir: dir.to_path_buf(), path, device, next, torn })
     }
 
     pub fn device(&self) -> &str {
@@ -95,6 +96,49 @@ impl Journal {
         self.torn = false;
         self.next += 1;
         Ok(play)
+    }
+}
+
+impl Journal {
+    fn pending_path(&self, pid: u32) -> PathBuf {
+        self.dir.join(format!("pending-{}-{pid}.json", self.device))
+    }
+
+    /// Keeps the play still going on (`Tracker::peek`) on disk for the process `pid`, or forgets it (`None`): when the
+    /// process dies without ending it, the next one to open this journal writes it down (`adopt`).
+    pub fn keep_pending(&self, pid: u32, play: Option<&Play>) -> io::Result<()> {
+        let path = self.pending_path(pid);
+        match play {
+            Some(p) => {
+                let part = path.with_extension("part");
+                fs::write(&part, serde_json::to_vec(p)?)?;
+                fs::rename(part, path)
+            }
+            None => match fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    /// Writes down the plays that processes of this writer left going on when they died (`alive(pid)` says which still
+    /// run: theirs are left alone). Returns how many.
+    pub fn adopt(&mut self, alive: impl Fn(u32) -> bool) -> io::Result<usize> {
+        let prefix = format!("pending-{}-", self.device);
+        let mut n = 0;
+        for e in fs::read_dir(&self.dir)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(pid) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".json")).and_then(|r| r.parse::<u32>().ok()) else { continue };
+            if alive(pid) {
+                continue;
+            }
+            if let Some(play) = fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<Play>(&b).ok()) {
+                self.add(play)?;
+                n += 1;
+            }
+            fs::remove_file(e.path())?;
+        }
+        Ok(n)
     }
 }
 

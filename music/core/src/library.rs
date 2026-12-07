@@ -90,6 +90,45 @@ pub fn read_track(path: &Path) -> io::Result<Track> {
     Ok(t)
 }
 
+/// Picture files next to the music that players take for the album's cover, best first.
+const COVER_NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart", "albumartsmall"];
+
+/// The album cover of a file, as the encoded picture (JPEG, PNG ...): the front cover in its tags (or any picture
+/// there), else a `cover.jpg`, `folder.png` and the like in its folder. `None` when there is none.
+pub fn cover(path: &Path) -> Option<Vec<u8>> {
+    if let Ok(tagged) = Probe::open(path).and_then(|p| p.read()) {
+        let mut best: Option<&lofty::picture::Picture> = None;
+        for tag in tagged.tags() {
+            for pic in tag.pictures() {
+                if pic.pic_type() == lofty::picture::PictureType::CoverFront {
+                    return Some(pic.data().to_vec());
+                }
+                best = best.or(Some(pic));
+            }
+        }
+        if let Some(pic) = best {
+            return Some(pic.data().to_vec());
+        }
+    }
+    let dir = path.parent()?;
+    let mut found: Vec<(usize, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+                return None;
+            }
+            let stem = p.file_stem()?.to_str()?.to_ascii_lowercase();
+            let rank = COVER_NAMES.iter().position(|n| stem == *n || stem.starts_with(&format!("{n} ")) || stem.starts_with(&format!("{n}_")))?;
+            Some((rank, p))
+        })
+        .collect();
+    found.sort();
+    fs::read(&found.first()?.1).ok()
+}
+
 fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
     if depth > 12 {
         return;
