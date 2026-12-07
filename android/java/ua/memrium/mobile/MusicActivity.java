@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -33,7 +32,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
+import android.widget.SectionIndexer;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -51,7 +50,7 @@ import java.util.concurrent.Executors;
 import ua.memrium.mobile.MusicService.Song;
 
 /**
- * Memrium Music on the phone: the music MediaStore knows (Opus and all) as songs, albums and artists, a small player under
+ * Memrium Endorphin on the phone: the music MediaStore knows (Opus and all) as songs, albums and artists, a small player under
  * the list, the whole player over it, and the Statistics page: what the listening history (this phone's and, through
  * Memrium Link, the computer's) says about a month, a year or all time. Playback is MusicService's.
  */
@@ -99,7 +98,7 @@ public class MusicActivity extends Activity {
     private LinearLayout now;
     private ImageView nowCover, nowPlay, nowShuffle, nowRepeat;
     private TextView nowTitle, nowArtist, nowAt, nowLength;
-    private SeekBar nowSeek;
+    private Wave nowSeek;
     private boolean seeking;
 
     /** The span of the Statistics page: 0 month, 1 year, 2 all time. */
@@ -143,7 +142,7 @@ public class MusicActivity extends Activity {
         LinearLayout column = look.column();
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
 
-        TextView title = look.bold("Music", 30);
+        TextView title = look.bold("Endorphin", 30);
         title.setPadding(look.dp(20), look.dp(18), look.dp(20), look.dp(6));
         column.addView(title);
 
@@ -178,6 +177,10 @@ public class MusicActivity extends Activity {
         list.setSelector(android.R.color.transparent);
         list.setAdapter(rows);
         list.setOnItemClickListener((p, v, i, id) -> rows.tap(i));
+        // a finger on the right edge drags through the list by its first letters
+        list.setFastScrollEnabled(true);
+        list.setFastScrollAlwaysVisible(true);
+        list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         content.addView(list, new FrameLayout.LayoutParams(-1, -1));
         stats = new ScrollView(this);
         statsBox = look.column();
@@ -238,7 +241,7 @@ public class MusicActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] what, int[] granted) {
         if (granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED) load();
-        else rows.empty("Memrium Music may not read your music. Allow it in Settings › Apps › Memrium › Permissions.");
+        else rows.empty("Memrium Endorphin may not read your music. Allow it in Settings › Apps › Memrium › Permissions.");
     }
 
     private void load() {
@@ -261,7 +264,7 @@ public class MusicActivity extends Activity {
             } catch (Exception e) {
                 // nothing to show then
             }
-            found.sort(Comparator.comparing((Song s) -> s.title.toLowerCase(Locale.ROOT)));
+            found.sort((a, b) -> byName(a.title, b.title));
             handler.post(() -> {
                 songs.clear();
                 songs.addAll(found);
@@ -273,6 +276,30 @@ public class MusicActivity extends Activity {
 
     private static String nonNull(String s) {
         return s == null ? "" : s;
+    }
+
+    private static final java.text.Collator NAMES = java.text.Collator.getInstance(new Locale("uk"));
+
+    static {
+        NAMES.setStrength(java.text.Collator.SECONDARY);
+    }
+
+    /** The order of the lists: numbers and signs (#) first, then the letters as Ukrainian (and English) sorts them. */
+    static int byName(String a, String b) {
+        boolean na = letter(a).equals("#"), nb = letter(b).equals("#");
+        if (na != nb) return na ? -1 : 1;
+        return NAMES.compare(a.trim(), b.trim());
+    }
+
+    /** The letter a name is filed under: its first letter, or # for a number or a sign. */
+    static String letter(String name) {
+        for (int i = 0; i < name.length(); ) {
+            int c = name.codePointAt(i);
+            if (Character.isLetter(c)) return new String(Character.toChars(Character.toUpperCase(c)));
+            if (Character.isDigit(c)) return "#";
+            i += Character.charCount(c);
+        }
+        return "#";
     }
 
     private static String artistOf(Song s) {
@@ -324,8 +351,12 @@ public class MusicActivity extends Activity {
     }
 
     /** What the list shows: songs, or albums or artists that open into their songs. */
-    private final class Rows extends BaseAdapter {
+    private final class Rows extends BaseAdapter implements SectionIndexer {
         private final List<Object> items = new ArrayList<>();
+        /** The first letters down the list, where each starts, and which one each row is under. */
+        private String[] sections = new String[0];
+        private int[] starts = new int[0];
+        private int[] under = new int[0];
         private final Map<Object, List<Song>> groups = new HashMap<>();
         private String emptyText;
 
@@ -348,8 +379,10 @@ public class MusicActivity extends Activity {
                 for (Song s : songs) albums.computeIfAbsent(s.albumId, k -> new ArrayList<>()).add(s);
                 List<List<Song>> all = new ArrayList<>(albums.values());
                 for (List<Song> a : all) a.sort(Comparator.comparingInt((Song s) -> s.track).thenComparing(s -> s.title));
-                all.sort(Comparator.comparing((List<Song> a) -> artistOf(a.get(0)).toLowerCase(Locale.ROOT))
-                        .thenComparing(a -> a.get(0).album.toLowerCase(Locale.ROOT)));
+                all.sort((a, b) -> {
+                    int by = byName(artistOf(a.get(0)), artistOf(b.get(0)));
+                    return by != 0 ? by : byName(a.get(0).album, b.get(0).album);
+                });
                 for (List<Song> a : all) {
                     items.add(a);
                     groups.put(a, a);
@@ -358,7 +391,7 @@ public class MusicActivity extends Activity {
                 Map<String, List<Song>> artists = new HashMap<>();
                 for (Song s : songs) artists.computeIfAbsent(artistOf(s), k -> new ArrayList<>()).add(s);
                 List<String> names = new ArrayList<>(artists.keySet());
-                names.sort(String.CASE_INSENSITIVE_ORDER);
+                names.sort(MusicActivity::byName);
                 for (String n : names) {
                     List<Song> of = artists.get(n);
                     of.sort(Comparator.comparing((Song s) -> s.album.toLowerCase(Locale.ROOT)).thenComparingInt(s -> s.track));
@@ -367,7 +400,54 @@ public class MusicActivity extends Activity {
                 }
             }
             if (items.isEmpty()) emptyText = loaded ? "No music on this phone yet.\nSongs in Music or Download appear here." : "Looking for music…";
+            index();
             notifyDataSetChanged();
+            // the scroller learns the new letters
+            list.setFastScrollEnabled(false);
+            list.setFastScrollEnabled(openSongs == null && items.size() > 12);
+            list.setFastScrollAlwaysVisible(openSongs == null && items.size() > 12);
+        }
+
+        /** What a row is sorted by, as the list shows it. */
+        private String sortedBy(Object o) {
+            if (o instanceof Song) return ((Song) o).title;
+            if (o instanceof String) return (String) o;
+            @SuppressWarnings("unchecked") List<Song> a = (List<Song>) o;
+            return artistOf(a.get(0));
+        }
+
+        private void index() {
+            List<String> names = new ArrayList<>();
+            List<Integer> at = new ArrayList<>();
+            under = new int[items.size()];
+            for (int i = 0; i < items.size(); i++) {
+                String letter = letter(sortedBy(items.get(i)));
+                if (names.isEmpty() || !names.get(names.size() - 1).equals(letter)) {
+                    names.add(letter);
+                    at.add(i);
+                }
+                under[i] = names.size() - 1;
+            }
+            sections = names.toArray(new String[0]);
+            starts = new int[at.size()];
+            for (int i = 0; i < starts.length; i++) starts[i] = at.get(i);
+        }
+
+        @Override
+        public Object[] getSections() {
+            return sections;
+        }
+
+        @Override
+        public int getPositionForSection(int section) {
+            if (starts.length == 0) return 0;
+            return starts[Math.max(0, Math.min(section, starts.length - 1))];
+        }
+
+        @Override
+        public int getSectionForPosition(int position) {
+            if (under.length == 0) return 0;
+            return under[Math.max(0, Math.min(position, under.length - 1))];
         }
 
         void tap(int i) {
@@ -570,31 +650,12 @@ public class MusicActivity extends Activity {
         now.addView(nowTitle);
         nowArtist = look.line("", 16, look.dim);
         now.addView(nowArtist);
-        nowSeek = new SeekBar(this);
-        nowSeek.setProgressTintList(ColorStateList.valueOf(look.accent));
-        nowSeek.setThumbTintList(ColorStateList.valueOf(look.accent));
-        nowSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int v, boolean user) {
-                if (user) nowAt.setText(time(v));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-                seeking = true;
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                seeking = false;
-                MusicService.seekTo(s.getProgress());
-            }
-        });
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        nowSeek = new Wave();
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, look.dp(40));
         sl.topMargin = look.dp(20);
         now.addView(nowSeek, sl);
         LinearLayout times = look.row();
-        times.setPadding(look.dp(16), 0, look.dp(16), 0);
+        times.setPadding(look.dp(2), 0, look.dp(2), 0);
         nowAt = look.text("0:00", 12, look.dim);
         nowLength = look.text("0:00", 12, look.dim);
         times.addView(nowAt, new LinearLayout.LayoutParams(0, -2, 1));
@@ -649,7 +710,7 @@ public class MusicActivity extends Activity {
             nowTitle.setText(s.title);
             nowArtist.setText(artistOf(s) + (s.album.isEmpty() ? "" : " · " + s.album));
             nowLength.setText(time(s.duration));
-            nowSeek.setMax((int) Math.max(1, s.duration));
+            nowSeek.max = Math.max(1, s.duration);
             barPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.ink, look.dp(22)));
             barPlay.setContentDescription(on ? "Pause" : "Play");
             nowPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.dark ? 0xFF101114 : 0xFFFFFFFF, look.dp(30)));
@@ -663,11 +724,13 @@ public class MusicActivity extends Activity {
         int r = MusicService.repeating();
         nowRepeat.setImageDrawable(new Look.Glyph(r == MusicService.REPEAT_ONE ? "repeat-one" : "repeat",
                 r == MusicService.REPEAT_OFF ? off : on1, look.dp(22)));
+        nowSeek.playing = on;
         if (!seeking) {
             long at = MusicService.position();
-            nowSeek.setProgress((int) at);
+            nowSeek.at = at;
             nowAt.setText(time(at));
         }
+        nowSeek.invalidate();
     }
 
     static String time(long ms) {
@@ -890,6 +953,84 @@ public class MusicActivity extends Activity {
             line.addView(look.text(duration(ms), 13, look.dim));
             statsBox.addView(line);
             statsBox.addView(new Meter((float) ms / best), new LinearLayout.LayoutParams(-1, look.dp(6)));
+        }
+    }
+
+    /**
+     * The seek line of the whole player: what was played is a wave that runs while the song plays and lies down flat
+     * when it pauses (or while a finger holds it); the rest is a thin straight rail. A drag seeks when let go.
+     */
+    private final class Wave extends View {
+        long max = 1, at;
+        boolean playing;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private float rise, phase;
+        private long last;
+
+        Wave() {
+            super(MusicActivity.this);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            float edge = look.dp(6);
+            float part = Math.max(0, Math.min(1, (e.getX() - edge) / (getWidth() - 2 * edge)));
+            at = (long) (part * max);
+            nowAt.setText(time(at));
+            switch (e.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    seeking = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    break;
+                case MotionEvent.ACTION_UP:
+                    seeking = false;
+                    MusicService.seekTo(at);
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    seeking = false;
+                    break;
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            long now = android.os.SystemClock.uptimeMillis();
+            float dt = last == 0 ? 0 : Math.min(0.1f, (now - last) / 1000f);
+            last = now;
+            float target = playing && !seeking ? 1 : 0;
+            rise += (target - rise) * Math.min(1, dt * 5);
+            if (rise > 0.001f) phase = (float) ((phase + dt * 5 * rise) % (2 * Math.PI));
+            float edge = look.dp(6), w = getWidth() - 2 * edge, cy = getHeight() / 2f;
+            float stroke = look.dp(3.5f);
+            float kx = edge + w * Math.max(0, Math.min(1, at / (float) max));
+            float gap = look.dp(5);
+            paint.setStrokeWidth(stroke);
+            paint.setColor(look.line);
+            paint.setAlpha(255);
+            paint.setColor(look.dark ? 0x40FFFFFF : 0x33000000);
+            if (kx + gap < edge + w) c.drawLine(kx + gap, cy, edge + w, cy, paint);
+            // the wave: tapered at both ends so it leaves the start and meets the knob on the line
+            float amp = look.dp(4.5f) * rise, length = look.dp(26), end = kx - gap - edge, calm = look.dp(10);
+            path.reset();
+            path.moveTo(edge, cy);
+            for (float x = 0; x <= end; x += look.dp(1)) {
+                float taper = Math.max(0, Math.min(1, Math.min(x / calm, (end - x) / calm)));
+                path.lineTo(edge + x, cy + amp * taper * (float) Math.sin(x * 2 * Math.PI / length - phase));
+            }
+            paint.setColor(look.accent);
+            if (end > 0) c.drawPath(path, paint);
+            // the knob: an upright pill, taller while held
+            float kh = look.dp(seeking ? 26 : 20);
+            paint.setStrokeWidth(look.dp(seeking ? 6 : 5));
+            c.drawLine(kx, cy - kh / 2 + look.dp(3), kx, cy + kh / 2 - look.dp(3), paint);
+            if (rise > 0.001f || target != rise) postInvalidateOnAnimation();
+            else last = 0;
         }
     }
 

@@ -75,8 +75,8 @@ fn launcher_intent<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>>
     Ok(intent)
 }
 
-/// Read the list, send it, then draw and send each icon at `px` × `px`. An app in `themed` (package → PNG) gets that
-/// picture instead of its own icon.
+/// Read the list, send it, then draw and send each icon at `px` × `px`. An app in `themed` (activity or package → PNG)
+/// gets that picture instead of its own icon.
 pub fn load(jvm: Jvm, px: i32, themed: HashMap<String, Vec<u8>>, tx: Sender<Msg>, waker: Waker) {
     let own = "ua.memrium.mobile";
     jvm.with(|env, activity| {
@@ -100,8 +100,8 @@ pub fn load(jvm: Jvm, px: i32, themed: HashMap<String, Vec<u8>>, tx: Sender<Msg>
                 Ok((label, pkg, name))
             });
             match row {
-                // of our own screens only the browser is an app among the others
-                Ok((label, pkg, name)) if pkg != own || name.ends_with(".BrowserActivity") => found.push((label, pkg, name, i)),
+                // of our own screens only the browser and the music player are apps among the others
+                Ok((label, pkg, name)) if pkg != own || name.ends_with(".BrowserActivity") || name.ends_with(".MusicActivity") => found.push((label, pkg, name, i)),
                 Ok(_) => {}
                 Err(e) => {
                     log::warn!("memrium: app {i}: {e}");
@@ -118,8 +118,9 @@ pub fn load(jvm: Jvm, px: i32, themed: HashMap<String, Vec<u8>>, tx: Sender<Msg>
         let t0 = std::time::Instant::now();
         let cfg = env.get_static_field("android/graphics/Bitmap$Config", "ARGB_8888", "Landroid/graphics/Bitmap$Config;")?.l()?;
         let mut buf = vec![0u8; (px * px * 4) as usize];
-        for (k, (_, pkg, _, i)) in found.iter().enumerate() {
-            if let Some(pic) = themed.get(pkg).and_then(|png| themed_icon(png, px as usize)) {
+        for (k, (_, pkg, act, i)) in found.iter().enumerate() {
+            // an activity of its own in the map (this app has several: Music, Web, Link), else its package
+            if let Some(pic) = themed.get(act).or_else(|| themed.get(pkg)).and_then(|png| themed_icon(png, px as usize)) {
                 let _ = tx.send(Msg::Icon(k, Arc::new(pic)));
                 continue;
             }

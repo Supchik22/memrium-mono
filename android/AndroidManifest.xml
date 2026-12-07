@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Memrium Music: the songs MediaStore knows, played in a foreground service that keeps the phone awake for them -->
+    <!-- Memrium Endorphin: the songs MediaStore knows, played in a foreground service that keeps the phone awake for them -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -124,11 +124,11 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-        <!-- Memrium Music: the phone's player (see ../MUSIC.md) -->
+        <!-- Memrium Endorphin: the phone's player (see ../MUSIC.md) -->
         <activity
             android:name="ua.memrium.mobile.MusicActivity"
-            android:label="Memrium Music"
-            android:icon="@drawable/music"
+            android:label="Endorphin"
+            android:icon="@drawable/endorphin"
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity="ua.memrium.mobile.music"

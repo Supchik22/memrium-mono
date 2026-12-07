@@ -340,6 +340,18 @@ impl<'a> Ui<'a> {
         self.anim.ease(key, target, speed, self.dt)
     }
 
+    /// Something drawn this frame moves on its own (a wave, a spinner): the host draws the next frame too.
+    pub fn keep_moving(&mut self) {
+        self.anim.keep_moving();
+    }
+
+    /// A value kept between frames under `key` (none yet: `start`), set to what `step` makes of it.
+    pub fn keep(&mut self, key: u64, start: f32, step: impl FnOnce(f32) -> f32) -> f32 {
+        let v = step(self.anim.get(key).unwrap_or(start));
+        self.anim.set(key, v);
+        v
+    }
+
     /// Seconds since the previous frame: a program's own springs step by it.
     pub fn dt(&self) -> f32 {
         self.dt

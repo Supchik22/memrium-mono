@@ -41,6 +41,11 @@ impl Anims {
         self.values.clear();
     }
 
+    /// Something of the program's own moves (a wave, a spinner): the host keeps drawing.
+    pub fn keep_moving(&mut self) {
+        self.moving = true;
+    }
+
     /// Did a value move since the last call? Resets the flag.
     pub fn take_moving(&mut self) -> bool {
         std::mem::take(&mut self.moving)

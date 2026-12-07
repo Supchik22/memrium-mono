@@ -52,7 +52,7 @@ final class Recorder {
     static void own(Context c, boolean playing, String title, String artist, String album, long length, long position) {
         if (!on(c).exists()) return;
         long now = System.currentTimeMillis();
-        nativeMedia(folder(c).getAbsolutePath(), "ua.memrium.mobile.music", "Memrium Music", playing, title, artist, album,
+        nativeMedia(folder(c).getAbsolutePath(), "ua.memrium.mobile.music", "Memrium Endorphin", playing, title, artist, album,
                 length, position, SystemClock.elapsedRealtime(), TimeZone.getDefault().getOffset(now) / 60000);
     }
 

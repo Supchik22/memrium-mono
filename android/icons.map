@@ -1,5 +1,7 @@
 # Icons from the Memrium icon theme instead of the apps' own, packed into the APK by build.sh.
-# <Android package>  <icon name in the theme: $MEMRIUM_ICONS/256x256/apps/<name>.png>
+# <Android package or activity>  <icon name in the theme: $MEMRIUM_ICONS/256x256/apps/<name>.png>
+# the phone's own player is Endorphin's counterpart
+ua.memrium.mobile.MusicActivity            memrium-endorphin
 com.discord                                discord
 org.telegram.messenger                     telegram
 com.spotify.music                          com.spotify.Client

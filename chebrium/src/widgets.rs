@@ -162,6 +162,60 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     Seek { hover, dragging, at }
 }
 
+/// A seek line whose played part is a wave, like a phone's media player: while `playing` the wave stands up and runs
+/// along, paused it lies down into a straight line. The rest of the line is a thin rail in `rail` (white over a film,
+/// the ink on a program's surface); the end of the played part is a short upright pill that grows under the pointer.
+/// Presses and drags as [`seek_bar`].
+pub fn wave_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill: Option<[f32; 3]>, rail: [f32; 3], playing: bool) -> Seek {
+    let key = key_of(r) ^ 0x0300_0000_0000_0000;
+    let cy = r[1] + r[3] / 2.0;
+    let hot = [r[0] - 8.0, cy - 14.0, r[2] + 16.0, 28.0];
+    let hover = alpha > 0.3 && ui.hit(hot);
+    let dragging = if alpha > 0.3 { ui.grab(key, hot) } else { ui.grabbed(key) };
+    let at = ((ui.mouse[0] - r[0]) / r[2].max(1.0)).clamp(0.0, 1.0);
+    if hover || dragging {
+        ui.want_cursor(Cursor::Pointer);
+    }
+    if dragging && (at - *value).abs() > 1e-4 {
+        *value = at;
+        ui.changed = true;
+    }
+    let colour = fill.unwrap_or(ui.accent);
+    let grown = ui.ease(key + 1, if hover || dragging { 1.0 } else { 0.0 }, 18.0);
+    // the wave lies down while held, so the place under the pointer is easy to see
+    let rise = ui.ease(key + 2, if playing && !dragging { 1.0 } else { 0.0 }, 5.0);
+    let dt = ui.dt();
+    let phase = ui.keep(key + 3, 0.0, |p| if rise > 0.001 { (p + dt * 5.0 * rise) % std::f32::consts::TAU } else { p });
+    if rise > 0.001 {
+        ui.keep_moving();
+    }
+    let thick = r[3].clamp(2.0, 4.0);
+    let fw = (r[2] * value.clamp(0.0, 1.0)).max(0.0);
+    let kx = r[0] + fw;
+    let gap = 4.0;
+    // the rest: a thin straight rail
+    if r[2] - fw - gap > 0.5 {
+        ui.fill([kx + gap, cy - thick / 2.0, r[2] - fw - gap, thick], thick / 2.0, rail, 0.26 * alpha);
+    }
+    // the played part: a line of round dots close enough to be one stroke
+    let amp = r[3].max(4.0) * 0.9 * rise;
+    let length = 24.0;
+    let end = (fw - gap).max(0.0);
+    let mut x = 0.0;
+    while x <= end {
+        // calm at both ends, so the wave leaves the start and meets the knob on the line
+        let taper = (x / 10.0).min((end - x) / 10.0).clamp(0.0, 1.0);
+        let y = cy + amp * taper * (x * std::f32::consts::TAU / length - phase).sin();
+        ui.fill([r[0] + x - thick / 2.0, y - thick / 2.0, thick, thick], thick / 2.0, colour, 0.98 * alpha);
+        x += 0.8;
+    }
+    // the knob: an upright pill
+    let kh = r[3].max(4.0) * 3.2 + 6.0 * grown;
+    let kw = thick + 1.5 * grown;
+    ui.fill([kx - kw / 2.0, cy - kh / 2.0, kw, kh], kw / 2.0, colour, alpha);
+    Seek { hover, dragging, at }
+}
+
 // ----------------------------------------------------------------------------------------------------- list rows
 
 /// The background of a row in a list: the accent under a selected row, and a wash that eases in under the pointer.

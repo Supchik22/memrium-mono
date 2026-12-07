@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Memrium Music's playback: the queue, the system's MediaPlayer (it plays Opus, MP3, FLAC, AAC, Ogg), a media session
+ * Memrium Endorphin's playback: the queue, the system's MediaPlayer (it plays Opus, MP3, FLAC, AAC, Ogg), a media session
  * for the lock screen, headphones and the notification, and the listening history (`Recorder.own`, when it is on).
  * MusicActivity drives it through the static methods; it runs as a foreground service while something plays.
  */
@@ -189,7 +189,7 @@ public class MusicService extends Service {
                 .setAudioAttributes(music)
                 .setOnAudioFocusChangeListener(this::focusChanged, handler)
                 .build();
-        session = new MediaSession(this, "Memrium Music");
+        session = new MediaSession(this, "Memrium Endorphin");
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
@@ -492,7 +492,7 @@ public class MusicService extends Service {
         boolean on = playing();
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle(s == null ? "Memrium Music" : s.title)
+                .setContentTitle(s == null ? "Memrium Endorphin" : s.title)
                 .setContentText(s == null ? "" : s.artist)
                 .setOngoing(on)
                 .setShowWhen(false)

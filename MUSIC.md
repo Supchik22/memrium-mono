@@ -61,7 +61,7 @@ in the control bar switch between the two, and the cover tile in the library's b
 - Sound goes through mpv, so Opus plays on the computer with no `libopus` of our own. The phone still needs one.
 
 ## The phone's player (2026-12-07)
-`MusicActivity.java` (launcher entry "Memrium Music") and `MusicService.java` in `android/`:
+`MusicActivity.java` (launcher entry "Endorphin", the phone's Endorphin) and `MusicService.java` in `android/`:
 - The songs are MediaStore's (all-files access or READ_MEDIA_AUDIO): Songs, Albums, Artists; an album or artist opens
   into its songs with a Shuffle button. Covers are `loadThumbnail` of a song of the album, kept in an LRU.
 - Sound is the system's MediaPlayer in a foreground service (mediaPlayback): Opus, MP3, FLAC, AAC play with no codec
