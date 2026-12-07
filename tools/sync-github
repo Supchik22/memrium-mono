@@ -109,14 +109,14 @@ for repo in "${repos[@]}"; do
         continue
     fi
     echo "== $repo: $(git -C "$dir" diff --cached --shortstat)"
-    git -C "$dir" diff --cached --stat=120 | sed '$d' | head -40 | sed 's/^/   /'
+    git -C "$dir" diff --cached --stat=120 | sed '$d' | sed -n '1,40s/^/   /p' || true
     [ $push -eq 1 ] || continue
 
     # what changed here since the last sync of this repository, in these paths
     last=$(cat "$STATE/$repo" 2>/dev/null || true)
     range=$head
     [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null && range="$last..$head"
-    log=$(git log --no-merges --format='- %s' "$range" -- "${paths[@]}" | head -40)
+    log=$(git log --no-merges --format='- %s' "$range" -- "${paths[@]}" | sed -n '1,40p')
     subject=$(git log -1 --format=%s "$range" -- "${paths[@]}" 2>/dev/null || true)
     [ -n "$last" ] || subject="Sync with the desktop"
     git -C "$dir" commit -q -F - <<EOF
