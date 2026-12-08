@@ -49,6 +49,7 @@ memrium  CONCEPT.md  CONCEPT.md
 # programs that came later, each in its own repository too
 memrium-blink       src/bin/memrium_blink/        src/
 memrium-blink       assets/blink/                 assets/blink/
+memrium-blink       blink/android/                android/
 filter  memrium-blink  src/gesture.rs  s#\.\./\.\./\.\./assets/blink/#../assets/blink/#g
 filter  memrium-blink  src/segment.rs  s#\.\./\.\./\.\./assets/blink/#../assets/blink/#g
 memrium-chess       src/bin/memrium_chess/        src/        games_ui.rs

@@ -94,6 +94,7 @@ their own heavy dependencies.
 | `music/` (`core`, `recorder`) | own | listening history shared with the phone, `memrium_music` |
 | `web/` (`core`, `engine`) | `core` is a root dependency | browser records and sync; the WPE WebKit engine in C |
 | `android/` | own | the phone launcher and Link app (Rust + Java) |
+| `blink/android/` | own APK | Blink on the phone (`ua.memrium.blink`): Java Views over a Camera2 SurfaceView, built by its own `build.sh` |
 | `qtstyle/` | CMake | the Qt style plugin `libchebrium.so` that paints Qt programs in the shell's look |
 | `session/` | — | session script, `.desktop`, portal config, NixOS session module |
 | `nix/`, `default.nix`, `flake.nix`, `shell.nix` | — | packaging; build with `nix-shell --run 'cargo …'` |
