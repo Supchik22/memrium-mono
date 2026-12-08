@@ -12,7 +12,6 @@ import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.os.SystemClock;
 import android.view.View;
-import java.util.Random;
 
 /**
  * A record that plays the song: black grooves, the album cover as its label, a light that stays where it is while the
@@ -123,8 +122,8 @@ final class Vinyl extends View {
         }
         c.drawBitmap(disc, cx - ri, cy - ri, paint);
 
-        // the label: the cover, turning with the record
-        float lr = r * 0.36f;
+        // the label, turning with the record: the cover, or the icon's orange; the icon's three spokes and dot on it
+        float lr = r * 92f / 232f;
         c.save();
         c.rotate(angle, cx, cy);
         if (label != null) {
@@ -133,65 +132,68 @@ final class Vinyl extends View {
             labelAt.postTranslate(cx - cover.getWidth() * s / 2, cy - cover.getHeight() * s / 2);
             label.setLocalMatrix(labelAt);
             paint.setShader(label);
-            c.drawCircle(cx, cy, lr, paint);
-            paint.setShader(null);
         } else {
-            paint.setColor(look.accent);
-            c.drawCircle(cx, cy, lr, paint);
-            Look.Glyph note = new Look.Glyph("music", 0xCCFFFFFF, Math.round(lr * 0.8f));
-            int n = Math.round(lr * 0.4f);
-            note.setBounds(Math.round(cx) - n, Math.round(cy - lr * 0.62f) - n, Math.round(cx) + n, Math.round(cy - lr * 0.62f) + n);
-            note.draw(c);
+            paint.setShader(new android.graphics.LinearGradient(cx - lr, cy - lr, cx + lr, cy + lr, 0xFFFFE49A, 0xFFFF9440,
+                    Shader.TileMode.CLAMP));
         }
-        c.restore();
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1, r * 0.012f));
-        paint.setColor(0x66000000);
         c.drawCircle(cx, cy, lr, paint);
-        // the spindle through the hole
+        paint.setShader(null);
+        float sr = r * 84f / 232f;
+        box.set(cx - sr, cy - sr, cx + sr, cy + sr);
+        // on a cover the spokes are only a sheen, so the picture still shows
+        paint.setColor(label != null ? 0x2EFFFFFF : 0x73FFFFFF);
+        for (float a : new float[]{0, 120, 240}) c.drawArc(box, a - 10, 20, true, paint);
+        paint.setColor(0xFFFFFFFF);
+        paint.setShadowLayer(r * 0.01f, 0, r * 0.004f, 0x40000000);
+        c.drawCircle(cx + r * 53f / 232f, cy, r * 11f / 232f, paint);
+        paint.clearShadowLayer();
+        c.restore();
+        // the silver spindle
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFFD7D8DC);
-        c.drawCircle(cx, cy, Math.max(2, r * 0.032f), paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1, r * 0.008f));
-        paint.setColor(0x55000000);
-        c.drawCircle(cx, cy, Math.max(2, r * 0.032f), paint);
-        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFFD6D9E0);
+        c.drawCircle(cx, cy, Math.max(2, r * 9f / 232f), paint);
     }
 
-    /** The parts of the record that look the same however it is turned: vinyl, grooves, the gaps between songs, light. */
+    /**
+     * The parts of the record that look the same however it is turned, as the app's icon draws them (examples/app_icons.rs,
+     * player(): its 512 canvas has a record of radius 232): glossy black lit from the upper left, fine grooves, a shade
+     * towards the rim, a bright rim, and two sharp wedges of light.
+     */
     private Bitmap drawDisc(int r) {
         Bitmap b = Bitmap.createBitmap(2 * r, 2 * r, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new RadialGradient(r, r, r, new int[]{0xFF26262A, 0xFF18181B, 0xFF0E0E10},
-                new float[]{0.3f, 0.7f, 1f}, Shader.TileMode.CLAMP));
+        float u = r / 232f;
+        // the vinyl: lit from above the left shoulder
+        p.setShader(new RadialGradient(r - 0.2f * r, r - 0.3f * r, 1.6f * r, 0xFF2A2A31, 0xFF0A0A0D, Shader.TileMode.CLAMP));
+        c.drawCircle(r, r, r, p);
+        p.setShader(null);
+        // grooves: every third one brighter
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1, 1.8f * u));
+        int i = 0;
+        for (float g = 112; g < 222; g += 7.5f, i++) {
+            p.setColor(i % 3 == 0 ? 0x1FFFFFFF : 0x0FFFFFFF);
+            c.drawCircle(r, r, g * u, p);
+        }
+        // the shade towards the rim, then the rim
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new RadialGradient(r, r, r, new int[]{0x00000000, 0x00000000, 0x61000000}, new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
         c.drawCircle(r, r, r, p);
         p.setShader(null);
         p.setStyle(Paint.Style.STROKE);
-        // grooves: fine rings of slightly different shine, from the run-out to near the rim
-        Random dice = new Random(33);
-        float step = Math.max(1.2f, look.dp(1.5f) * 0.75f);
-        p.setStrokeWidth(step * 0.45f);
-        for (float g = r * 0.45f; g < r * 0.955f; g += step) {
-            p.setColor(((6 + dice.nextInt(16)) << 24) | 0xFFFFFF);
-            c.drawCircle(r, r, g, p);
-        }
-        // the quiet gaps between the songs
-        p.setColor(0xFF0B0B0D);
-        p.setStrokeWidth(Math.max(1.5f, r * 0.012f));
-        for (float f : new float[]{0.56f, 0.68f, 0.79f, 0.89f}) c.drawCircle(r, r, r * f, p);
-        // the rim catches the light
-        p.setStrokeWidth(Math.max(1, r * 0.01f));
-        p.setColor(0x28FFFFFF);
-        c.drawCircle(r, r, r * 0.992f, p);
-        // two broad glints on opposite sides, as from a lamp above the left shoulder
+        p.setStrokeWidth(Math.max(1, 4 * u));
+        p.setColor(0x38FFFFFF);
+        c.drawCircle(r, r, 228 * u, p);
+        // two wedges of light, brightest across the middle of the grooves
         p.setStyle(Paint.Style.FILL);
-        int on = 0x2EFFFFFF, off = 0x00FFFFFF;
-        p.setShader(new SweepGradient(r, r,
-                new int[]{off, off, on, off, off, on, off, off},
-                new float[]{0f, 0.29f, 0.375f, 0.46f, 0.79f, 0.875f, 0.96f, 1f}));
-        c.drawCircle(r, r, r * 0.97f, p);
+        float lr = 228 * u;
+        p.setShader(new RadialGradient(r, r, lr, new int[]{0x00FFFFFF, 0x00FFFFFF, 0x80FFFFFF, 0x2EFFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.38f, 0.62f, 0.92f, 1f}, Shader.TileMode.CLAMP));
+        RectF all = new RectF(r - lr, r - lr, r + lr, r + lr);
+        c.drawArc(all, 16, 36, true, p);
+        c.drawArc(all, 196, 36, true, p);
         return b;
     }
 
@@ -230,7 +232,7 @@ final class Vinyl extends View {
         box.set(px - side * 0.065f, py + len * 0.9f, px - side * 0.005f, py + len * 1.05f);
         c.drawRoundRect(box, side * 0.01f, side * 0.01f, paint);
         paint.clearShadowLayer();
-        paint.setColor(look.accent);
+        paint.setColor(0xFFFF9440);
         box.set(px - side * 0.055f, py + len * 0.96f, px - side * 0.015f, py + len * 0.99f);
         c.drawRoundRect(box, side * 0.005f, side * 0.005f, paint);
         c.restore();
