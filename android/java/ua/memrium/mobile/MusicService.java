@@ -40,6 +40,8 @@ public class MusicService extends Service {
         final long id, albumId, duration;
         final String title, artist, album;
         final int track;
+        /** The file itself (MediaStore's DATA), for the cover in its tags: Android reads none from Ogg and Opus. */
+        String path = "";
 
         Song(long id, String title, String artist, String album, long albumId, long duration, int track) {
             this.id = id;
@@ -446,7 +448,8 @@ public class MusicService extends Service {
             try {
                 cover = getContentResolver().loadThumbnail(s.uri(), new Size(512, 512), null);
             } catch (Exception e) {
-                cover = null;
+                // Ogg and Opus: Android reads no cover from them, ours does
+                cover = MusicActivity.ownCover(s.path, 512);
             }
         }
         return cover;

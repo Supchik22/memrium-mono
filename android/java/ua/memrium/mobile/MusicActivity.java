@@ -70,6 +70,28 @@ public class MusicActivity extends Activity {
     /** The statistics as lines of tab-separated fields (see `android/src/music.rs`). */
     private static native String nativeReport(String dir, int kind, int year, int month);
 
+    /** The cover in a file's tags, or a cover.jpg (folder.png ...) beside it, as the computer finds it; null for none. */
+    private static native byte[] nativeCover(String path);
+
+    /** A cover from `music-core`, made about `side` pixels across. */
+    static Bitmap ownCover(String path, int side) {
+        if (path.isEmpty()) return null;
+        byte[] bytes;
+        try {
+            bytes = nativeCover(path);
+        } catch (Throwable e) {
+            return null;
+        }
+        if (bytes == null) return null;
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
+        o.inSampleSize = 1;
+        while (Math.min(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= side) o.inSampleSize *= 2;
+        o.inJustDecodeBounds = false;
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, o);
+    }
+
     private static final String[] TABS = {"Songs", "Albums", "Artists", "Statistics"};
     private static final String[] MONTHS = {"January", "February", "March", "April", "May", "June", "July", "August",
             "September", "October", "November", "December"};
@@ -268,7 +290,8 @@ public class MusicActivity extends Activity {
             List<Song> found = new ArrayList<>();
             String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
                     MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.ALBUM_ID, MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME};
+                    MediaStore.Audio.Media.TRACK, MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.DATA};
             try (Cursor c = resolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols,
                     MediaStore.Audio.Media.IS_MUSIC + " != 0", null, null)) {
                 while (c != null && c.moveToNext()) {
@@ -276,8 +299,10 @@ public class MusicActivity extends Activity {
                     if (artist == null || artist.equals("<unknown>")) artist = "";
                     String album = c.getString(3);
                     if (!song(nonNull(c.getString(7)), nonNull(c.getString(8)), artist, c.getLong(5))) continue;
-                    found.add(new Song(c.getLong(0), nonNull(c.getString(1)), artist, nonNull(album), c.getLong(4),
-                            c.getLong(5), c.getInt(6) % 1000));
+                    Song song = new Song(c.getLong(0), nonNull(c.getString(1)), artist, nonNull(album), c.getLong(4),
+                            c.getLong(5), c.getInt(6) % 1000);
+                    song.path = nonNull(c.getString(9));
+                    found.add(song);
                 }
             } catch (Exception e) {
                 // nothing to show then
@@ -685,12 +710,14 @@ public class MusicActivity extends Activity {
         ContentResolver resolver = getContentResolver();
         final long album = s.albumId;
         final android.net.Uri uri = s.uri();
+        final String path = s.path;
         loader.execute(() -> {
             Bitmap got = null;
             try {
                 got = resolver.loadThumbnail(uri, new Size(320, 320), null);
             } catch (Exception e) {
-                // no picture in the file
+                // Android found none (it reads none from Ogg and Opus): ours looks in the tags and beside the file
+                got = ownCover(path, 320);
             }
             final Bitmap done = got;
             handler.post(() -> {
@@ -796,7 +823,9 @@ public class MusicActivity extends Activity {
         });
         nowPlay = new ImageView(this);
         nowPlay.setScaleType(ImageView.ScaleType.CENTER);
-        nowPlay.setBackground(look.pressable(look.shape(look.accent, 36), 36));
+        // the plate of Endorphin's icon, round (examples/jelly_disc.rs renders it with the icon renderer)
+        int disc = getResources().getIdentifier("play_disc", "drawable", getPackageName());
+        nowPlay.setBackground(disc != 0 ? getDrawable(disc) : look.shape(look.accent, 36));
         nowPlay.setContentDescription("Play");
         nowPlay.setOnClickListener(v -> {
             bounce(v);
@@ -808,7 +837,8 @@ public class MusicActivity extends Activity {
             bounce(v);
             MusicService.previous();
         }), new LinearLayout.LayoutParams(small, small));
-        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(look.dp(72), look.dp(72));
+        // the picture is the disc and its shadow: a little larger than the disc itself
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(look.dp(80), look.dp(80));
         pl.setMargins(look.dp(14), 0, look.dp(14), 0);
         controls.addView(nowPlay, pl);
         controls.addView(look.button("next", "Next", v -> {
@@ -865,7 +895,7 @@ public class MusicActivity extends Activity {
             nowSeek.max = Math.max(1, s.duration);
             barPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.ink, look.dp(22)));
             barPlay.setContentDescription(on ? "Pause" : "Play");
-            nowPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.dark ? 0xFF101114 : 0xFFFFFFFF, look.dp(30)));
+            nowPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", 0xFFFFFFFF, look.dp(30)));
             nowPlay.setContentDescription(on ? "Pause" : "Play");
             rows.notifyDataSetChanged();
         }

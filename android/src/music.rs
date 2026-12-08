@@ -2,6 +2,7 @@
 //! decides what was played. Everything is kept in the app's private folder `music` (see `../MUSIC.md`).
 
 use jni::objects::{JClass, JString};
+use jni::sys::jbyteArray;
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use music_core::stats::{self, Span};
@@ -126,4 +127,14 @@ pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeReport<'a>(
         out.push_str(&format!("artist\t{}\t{}\n", t.played_ms, field(name)));
     }
     env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// The cover of a song for `MusicActivity`: the picture in its tags or one beside it (`music_core::library::cover`).
+#[no_mangle]
+pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeCover<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, path: JString<'a>) -> jbyteArray {
+    let path = PathBuf::from(text(&mut env, &path));
+    match music_core::library::cover(&path) {
+        Some(bytes) => env.byte_array_from_slice(&bytes).map_or(std::ptr::null_mut(), |a| a.into_raw()),
+        None => std::ptr::null_mut(),
+    }
 }
