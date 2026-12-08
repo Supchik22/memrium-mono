@@ -110,7 +110,7 @@ impl Default for Prefs {
 }
 
 fn prefs_path() -> PathBuf {
-    memrium_de::theme::config_dir().join("calc-prefs")
+    chebrium::paths::config_dir().join("calc-prefs")
 }
 
 /// The decimal places the View menu offers (and the Dec button steps through).
@@ -124,7 +124,7 @@ const M_RPN: u32 = 12;
 const M_PLACES: u32 = 20;
 
 fn history_path() -> PathBuf {
-    memrium_de::theme::config_dir().join("calc-history")
+    chebrium::paths::config_dir().join("calc-history")
 }
 
 fn parse_prefs(text: &str) -> Prefs {
@@ -162,7 +162,7 @@ fn load_history() -> Vec<Done> {
 
 fn save_history(done: &[Done]) {
     let text: String = done.iter().map(|d| format!("{}\t{}\n", d.expr.replace('\t', " "), d.result)).collect();
-    let _ = std::fs::create_dir_all(memrium_de::theme::config_dir());
+    let _ = std::fs::create_dir_all(chebrium::paths::config_dir());
     let _ = std::fs::write(history_path(), text);
 }
 
@@ -255,7 +255,7 @@ impl CalcApp {
     }
 
     fn save_prefs(&self) {
-        let _ = std::fs::create_dir_all(memrium_de::theme::config_dir());
+        let _ = std::fs::create_dir_all(chebrium::paths::config_dir());
         let _ = std::fs::write(prefs_path(), prefs_text(&self.prefs));
     }
 

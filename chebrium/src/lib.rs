@@ -48,6 +48,7 @@ pub mod layer;
 pub mod scene;
 pub mod lucide;
 pub mod mem;
+pub mod paths;
 /// The Android runtime (feature `android`, built for Android only).
 #[cfg(all(feature = "android", target_os = "android"))]
 pub mod mobile;

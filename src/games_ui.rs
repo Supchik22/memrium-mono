@@ -118,7 +118,7 @@ impl Pics {
         }
         self.map
             .entry(k)
-            .or_insert_with(|| memrium_de::svgedit::rasterize(svg, k.1).map(|i| Arc::new(Pic::from_rgba(i.width(), i.height(), i.as_raw()))))
+            .or_insert_with(|| Pic::from_svg(svg, k.1).map(Arc::new))
             .clone()
     }
 

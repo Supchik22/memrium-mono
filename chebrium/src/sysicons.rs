@@ -141,8 +141,7 @@ const NAMES: &[(&str, &[&str])] = &[
 
 /// The settings value `key` of `group` in a file of `~/.config`.
 pub(crate) fn setting(file: &str, group: &str, key: &str) -> Option<String> {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    value_of(&std::fs::read_to_string(config.join(file)).ok()?, group, key)
+    value_of(&std::fs::read_to_string(crate::paths::config_home().join(file)).ok()?, group, key)
 }
 
 fn value_of(text: &str, group: &str, key: &str) -> Option<String> {

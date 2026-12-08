@@ -84,6 +84,27 @@ impl Pic {
         Pic::build(w, h, data, opaque, true)
     }
 
+    /// An SVG drawn into a `px` x `px` square: scaled to fit, keeping its proportions, centred. None when the text is not
+    /// an SVG resvg can read.
+    pub fn from_svg(svg: &str, px: u32) -> Option<Pic> {
+        use resvg::{tiny_skia, usvg};
+        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+        let px = px.max(1);
+        let mut pm = tiny_skia::Pixmap::new(px, px)?;
+        let size = tree.size();
+        let sc = (px as f32 / size.width()).min(px as f32 / size.height());
+        let (ox, oy) = ((px as f32 - size.width() * sc) / 2.0, (px as f32 - size.height() * sc) / 2.0);
+        resvg::render(&tree, tiny_skia::Transform::from_scale(sc, sc).post_translate(ox, oy), &mut pm.as_mut());
+        // tiny-skia gives premultiplied RGBA; the canvas wants premultiplied BGRA
+        let mut data = pm.take();
+        let mut opaque = true;
+        for p in data.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            opaque &= p[3] == 255;
+        }
+        Some(Pic::build(px, px, data, opaque, true))
+    }
+
     /// From BGRA bytes that are already in the canvas layout (`opaque`: every alpha is 255). `mips` builds the smaller
     /// copies: worth it for a still picture, not for a video frame that is shown once.
     pub fn from_bgra(w: u32, h: u32, data: Vec<u8>, opaque: bool, mips: bool) -> Pic {
@@ -294,6 +315,23 @@ mod tests {
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> Pic {
         Pic::from_rgba(w, h, &rgba.repeat((w * h) as usize))
+    }
+
+    #[test]
+    fn svg_is_drawn_centred_in_the_canvas_layout() {
+        // a red bar twice as wide as tall: fits the width, centred vertically, transparent above and below
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="#ff0000"/></svg>"##;
+        let p = Pic::from_svg(svg, 16).expect("valid svg");
+        let (buf, w, _) = p.pixels();
+        let at = |x: usize, y: usize| {
+            let o = (y * w + x) * 4;
+            [buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]
+        };
+        assert_eq!(at(8, 8), [0, 0, 255, 255], "BGRA: red is the third byte");
+        assert_eq!(at(8, 1)[3], 0);
+        assert_eq!(at(8, 14)[3], 0);
+        assert!(!p.is_opaque());
+        assert!(Pic::from_svg("not an svg", 16).is_none());
     }
 
     fn pixel(buf: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {

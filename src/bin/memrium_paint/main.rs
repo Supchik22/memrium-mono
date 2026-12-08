@@ -236,7 +236,7 @@ impl Paint {
             sel: None,
             text: None,
             prompt: None,
-            style10: std::fs::read_to_string(memrium_de::theme::config_dir().join("paint-style")).map(|t| t.trim() == "10").unwrap_or(false) || std::env::var("MEMRIUM_PAINT_STYLE").as_deref() == Ok("10"),
+            style10: std::fs::read_to_string(chebrium::paths::config_dir().join("paint-style")).map(|t| t.trim() == "10").unwrap_or(false) || std::env::var("MEMRIUM_PAINT_STYLE").as_deref() == Ok("10"),
             pending_text: None,
             cursor: None,
             status: String::new(),
@@ -440,7 +440,7 @@ impl Paint {
             Act::Paste => self.paste(),
             Act::Style(ten) => {
                 self.style10 = ten;
-                let dir = memrium_de::theme::config_dir();
+                let dir = chebrium::paths::config_dir();
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = std::fs::write(dir.join("paint-style"), if ten { "10" } else { "7" });
             }

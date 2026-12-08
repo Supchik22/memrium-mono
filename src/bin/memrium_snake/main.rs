@@ -141,7 +141,7 @@ enum Phase {
 }
 
 fn hi_path() -> std::path::PathBuf {
-    memrium_de::theme::config_dir().join("snake-hi")
+    chebrium::paths::config_dir().join("snake-hi")
 }
 
 const BODY: [f32; 3] = [0.925, 0.915, 0.855];

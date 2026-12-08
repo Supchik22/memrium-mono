@@ -128,7 +128,7 @@ fn puzzle(level: u32) -> Grid {
 }
 
 fn level_path() -> std::path::PathBuf {
-    memrium_de::theme::config_dir().join("lightsout-level")
+    chebrium::paths::config_dir().join("lightsout-level")
 }
 
 const ON_TOP: [f32; 3] = [1.0, 0.88, 0.45];

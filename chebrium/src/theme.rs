@@ -220,8 +220,7 @@ impl Appearance {
         if let Some(p) = std::env::var_os("CHEBRIUM_APPEARANCE") {
             return p.into();
         }
-        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-        base.join("memrium").join("appearance.toml")
+        crate::paths::config_dir().join("appearance.toml")
     }
 
     /// The file's last change, to notice a new look.

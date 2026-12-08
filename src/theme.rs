@@ -1583,9 +1583,9 @@ pub fn export_appearance(theme: &Theme, language: &str) {
     }
 }
 
+/// `~/.config/memrium`: one definition for the shell and every program (`chebrium::paths`).
 pub fn config_dir() -> PathBuf {
-    let base = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    base.join("memrium")
+    chebrium::paths::config_dir()
 }
 
 /// What is stored in config.toml: which theme, and the differences from it.

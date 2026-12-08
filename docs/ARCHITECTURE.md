@@ -102,11 +102,11 @@ All are Chebrium apps unless noted. "Uses" lists what they take from the `memriu
 | binary | what | uses from `memrium_de` |
 |---|---|---|
 | `memrium_files` | file manager; also the FileChooser dialog | `apps`, `files`, `fsops`, `mimeapps`, `thumbs`, `thumbcache`, `archive`, `quickmore`, `recent`, `icondoc`, `menu` |
-| `memrium_term` | terminal (alacritty_terminal) | `theme::config_dir` |
+| `memrium_term` | terminal (alacritty_terminal) | — |
 | `memrium_view` | image viewer, object cut-out, Live Text | `cutout`, `ocr`, `fsops` |
 | `memrium_endorphin` | media player (libmpv) and music library | — |
 | `memrium_notes` | Markdown notes, phone sync | — |
-| `memrium_web` | browser (WPE WebKit, `memrium_web_engine`) | `theme::config_dir` |
+| `memrium_web` | browser (WPE WebKit, `memrium_web_engine`) | — |
 | `memrium_icons` | icon composer, builds the icon theme | `iconrender`, `icondoc`, `solid`, `svgedit`, `colour`, `appleicon`, `apps`, `wallpapers` |
 | `memrium_packages` | nixpkgs / Flathub / flakes browser | `apps`, `mimeapps` |
 | `memrium_monitor` | processes and load | `sysmon`, `gpu`, `fsops`, `apps` |
@@ -114,8 +114,8 @@ All are Chebrium apps unless noted. "Uses" lists what they take from the `memriu
 | `memrium_maps` | OpenStreetMap, 2D and 3D | — |
 | `memrium_legramium` | Telegram client (grammers) | — |
 | `memrium_archive`, `memrium_convert`, `memrium_props` | archive manager, picture converter, file properties | `archive`, `fsops` |
-| `memrium_calc`, `memrium_paint` | calculator, bitmap editor | `theme::config_dir` |
-| `memrium_snake`, `memrium_chess`, `memrium_tictactoe`, `memrium_lightsout` | games | `theme::config_dir` (some) |
+| `memrium_calc`, `memrium_paint` | calculator, bitmap editor | — |
+| `memrium_snake`, `memrium_chess`, `memrium_tictactoe`, `memrium_lightsout` | games (the last three share `src/games_ui.rs`) | — |
 | `memrium_phone` | a phone app in a desktop window (Link) | — |
 | `memrium_share` | the "what to share" chooser the ScreenCast portal starts | — |
 | `memrium_portal` | xdg-desktop-portal backend (not a window) | `theme::Config`, `gtkcss` |
@@ -130,7 +130,8 @@ writes it and documents its format.
 
 ### 5.1 Files
 
-`~/.config/memrium/` (via `theme::config_dir`), owner in brackets:
+`~/.config/memrium/` (`chebrium::paths::config_dir`; the shell's `theme::config_dir` is the same function), with the
+owner of each file:
 
 | file | owner | read by |
 |---|---|---|
@@ -212,7 +213,8 @@ link/core, music/core, web/core: no UI; used by the daemon, the programs and And
 ```
 
 1. **Chebrium never depends on Memrium.** If a widget needs desktop data, the desktop passes it in (as `appearance.toml`
-   or an argument).
+   or an argument). What every program needs (the config folder `chebrium::paths`, SVG pictures `Pic::from_svg`)
+   belongs in Chebrium, so a program that needs nothing else does not link the shell's library.
 2. **Programs never depend on the compositor.** They may use `memrium-de` library modules that are pure logic or
    file formats (`apps`, `mimeapps`, `fsops`, `thumbs` …). A program must keep working on another desktop.
 3. **The shell owns the look.** Programs read it; they do not write `config.toml` or `appearance.toml`.
@@ -249,8 +251,6 @@ link/core, music/core, web/core: no UI; used by the daemon, the programs and And
 
 Places where the code does not yet follow the rules above, in rough order of value:
 
-* **Six programs link `memrium-de` only for `theme::config_dir`** (calc, term, paint, snake, lightsout, web). That pulls
-  the shell library into their split repositories. A `chebrium::paths::config_dir` would remove the dependency.
 * **`src/` mixes shell-only code with reusable modules.** Splitting it into a small `memrium-core` crate (formats and
   logic programs use: `apps`, `mimeapps`, `fsops`, `thumbs`, `files`, `archive` …) and the shell would make rule 2
   checked by the compiler.

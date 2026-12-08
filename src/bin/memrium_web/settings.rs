@@ -75,7 +75,7 @@ impl Default for Prefs {
 
 impl Prefs {
     pub fn path() -> PathBuf {
-        memrium_de::theme::config_dir().join("web.toml")
+        chebrium::paths::config_dir().join("web.toml")
     }
 
     pub fn load(path: &std::path::Path) -> Prefs {

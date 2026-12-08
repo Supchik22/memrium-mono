@@ -11,5 +11,4 @@ name = "memrium_tictactoe"
 path = "src/main.rs"
 
 [dependencies]
-memrium-de = { git = "https://github.com/Supchik22/memrium" }
 chebrium = { git = "https://github.com/Supchik22/chebrium" }
