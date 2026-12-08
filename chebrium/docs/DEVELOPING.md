@@ -126,6 +126,13 @@ Use these instead of drawing your own; they keep the programs alike.
   takes no presses), `.on(b)` puts it on the accent.
 - `widgets::seek_bar(ui, r, &mut v /*0..1*/, alpha, fill) -> Seek { hover, dragging, at }`: a seek line or volume over
   a picture/film; the rail and knob grow under the pointer; `dragging` turning false is the release.
+- `widgets::wave_bar(ui, r, &mut v, alpha, fill, rail, playing) -> Seek`: the same, with the played part a wave that
+  runs while `playing` and lies flat when paused or held (a music player's seek line).
+- `widgets::jelly_button(ui, cx, cy, d, "play", colour /*None: accent*/, alpha) -> pressed`: a program's main round
+  button in coloured jelly (the `Jelly` texture's material, like the Memrium icon plates); swells under the pointer,
+  gives when pressed, whatever texture the rest has.
+- Control textures (`ControlKind`, chosen by the user in Settings › Style): Keys, Flat, Glass, Frost, Soft, Mono, Pearl,
+  Jelly. A program draws controls with `ui.button`, `ui.slider`, `ui.segmented` ... and gets the texture for free.
 - `widgets::fit(ui, text, size, bold, max_w)` / `fit_start(..)`: text cut with an ellipsis at the end / start.
 - `widgets::facts_panel(ui, x, y, w, &[("Name", value)])`: glass card of name/value lines (photo or film details).
 

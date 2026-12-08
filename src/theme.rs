@@ -846,6 +846,8 @@ pub enum ControlLook {
     Mono,
     /// white pearls with the accent where something is on
     Pearl,
+    /// jelly like the icon plates, the accent where something is on
+    Jelly,
 }
 
 /// The idea added to the Mono controls (see `chebrium::style::Flavour`).
@@ -886,6 +888,7 @@ impl ControlLook {
             ControlLook::Soft => K::Soft,
             ControlLook::Mono => K::Mono,
             ControlLook::Pearl => K::Pearl,
+            ControlLook::Jelly => K::Jelly,
         }
     }
 }

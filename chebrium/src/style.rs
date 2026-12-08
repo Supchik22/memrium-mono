@@ -20,10 +20,13 @@ pub enum ControlKind {
     Mono,
     /// between Keys and Mono: white pearls, softly domed, on pale flat grooves; the accent where something is on or chosen
     Pearl,
+    /// jelly, like the plates of the Memrium icons: a body light at the top and deep at the bottom, light coming through
+    /// its lower edge, a soft shadow in its own colour; the accent for what is on or chosen, white jelly for the rest
+    Jelly,
 }
 
 impl ControlKind {
-    pub const ALL: [ControlKind; 7] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Glass, ControlKind::Frost, ControlKind::Soft, ControlKind::Mono, ControlKind::Pearl];
+    pub const ALL: [ControlKind; 8] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Glass, ControlKind::Frost, ControlKind::Soft, ControlKind::Mono, ControlKind::Pearl, ControlKind::Jelly];
 
     /// The name it has in the look file the shell writes (`controls = "glass"`).
     pub fn name(self) -> &'static str {
@@ -35,6 +38,7 @@ impl ControlKind {
             ControlKind::Soft => "soft",
             ControlKind::Mono => "mono",
             ControlKind::Pearl => "pearl",
+            ControlKind::Jelly => "jelly",
         }
     }
 

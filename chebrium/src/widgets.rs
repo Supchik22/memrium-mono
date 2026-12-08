@@ -162,6 +162,36 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     Seek { hover, dragging, at }
 }
 
+/// A round button of coloured jelly, the material of the `Jelly` texture (the plates of the Memrium icons), `d` across and
+/// centred on (`cx`, `cy`), in `colour` (the accent when `None`), with a white `icon` on it: it swells a little under the
+/// pointer and gives when pressed, whatever texture the other controls have. The main button of a program (play, record,
+/// call). Fades with `alpha`; below 0.3 it takes no presses. True when it was pressed.
+pub fn jelly_button(ui: &mut Ui<'_>, cx: f32, cy: f32, d: f32, icon: &str, colour: Option<[f32; 3]>, alpha: f32) -> bool {
+    let r = [cx - d / 2.0, cy - d / 2.0, d, d];
+    let hov = alpha > 0.3 && ui.hit(r);
+    let pressed = hov && ui.held;
+    let key = key_of(r) ^ 0x0400_0000_0000_0000;
+    let k = ui.ease(key, if pressed { 0.90 } else if hov { 1.06 } else { 1.0 }, 16.0);
+    let wash = ui.ease(key + 1, if hov { 1.0 } else { 0.0 }, 14.0);
+    let s = d * k;
+    let body = [cx - s / 2.0, cy - s / 2.0, s, s];
+    let c = colour.unwrap_or(ui.accent);
+    if alpha >= 0.99 {
+        crate::ui::texture::jelly(ui, body, s / 2.0, c, wash);
+    } else {
+        // (the jelly is drawn opaque: fading, it is a plain disc)
+        ui.fill(body, s / 2.0, c, alpha);
+    }
+    let g = d * 0.44 * k;
+    // a play triangle looks centred a little right of the middle
+    let nudge = if icon == "play" { g * 0.08 } else { 0.0 };
+    ui.glyph(cx + nudge, cy, g, icon, [1.0; 3], alpha);
+    if hov {
+        ui.want_cursor(Cursor::Pointer);
+    }
+    hov && ui.click
+}
+
 /// A seek line whose played part is a wave, like a phone's media player: while `playing` the wave stands up and runs
 /// along, paused it lies down into a straight line. The rest of the line is a thin rail in `rail` (white over a film,
 /// the ink on a program's surface); the end of the played part is a short upright pill that grows under the pointer.

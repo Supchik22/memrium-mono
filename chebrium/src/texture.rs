@@ -11,6 +11,7 @@
 //! | `Soft` | clay: the surface's own colour pressed up with a light edge and a dark one; grooves pressed in |
 //! | `Mono` | ink and paper, with the accent for what is on or chosen: rings for knobs, pale beds, outlined fields |
 //! | `Pearl` | between Keys and Mono: white domed pearls on flat pale grooves, the accent for what is on or chosen |
+//! | `Jelly` | the plates of the Memrium icons: light top, deep bottom, light through the lower edge, a shadow in its own colour |
 
 use crate::style::{ControlKind, Flavour};
 use crate::ui::Ui;
@@ -68,7 +69,7 @@ fn shade(dark: bool) -> [f32; 3] {
 
 /// True for the kinds drawn here.
 pub(crate) fn is_textured(kind: ControlKind) -> bool {
-    matches!(kind, ControlKind::Glass | ControlKind::Frost | ControlKind::Soft | ControlKind::Mono | ControlKind::Pearl)
+    matches!(kind, ControlKind::Glass | ControlKind::Frost | ControlKind::Soft | ControlKind::Mono | ControlKind::Pearl | ControlKind::Jelly)
 }
 
 /// The colour of a label that lies on a primary button or an accent-coloured pill.
@@ -329,6 +330,13 @@ pub(crate) fn groove(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, filled: f32) {
                 ui.grad(r, radius, mix(accent, WHITE, 0.14), accent, filled);
             }
         }
+        ControlKind::Jelly => {
+            // a pale bed, a little darker at the top (sunk a hair), and jelly in it where it is filled
+            ui.grad(r, radius, if dark { [0.20, 0.21, 0.26] } else { [0.84, 0.85, 0.89] }, if dark { [0.25, 0.26, 0.31] } else { [0.90, 0.91, 0.94] }, 1.0);
+            if filled > 0.0 {
+                jelly_flat(ui, r, radius, accent, filled);
+            }
+        }
         _ => mono_groove(ui, r, radius, filled, accent),
     }
 }
@@ -341,6 +349,7 @@ pub(crate) fn groove_fill(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
         ControlKind::Frost => ui.fill(r, radius, accent, 1.0),
         ControlKind::Soft => ui.grad(r, radius, mix(accent, BLACK, 0.20), accent, 1.0),
         ControlKind::Pearl => ui.grad(r, radius, mix(accent, WHITE, 0.14), accent, 1.0),
+        ControlKind::Jelly => jelly_flat(ui, r, radius, accent, 1.0),
         _ => mono_accent(ui, r, radius, accent, 1.0),
     }
 }
@@ -361,6 +370,7 @@ pub(crate) fn knob(ui: &mut Ui<'_>, r: [f32; 4], wash: f32) {
         }
         ControlKind::Soft => raised(ui, r, radius, clay(dark), wash, 1.0),
         ControlKind::Pearl => pearl(ui, r, radius, wash),
+        ControlKind::Jelly => jelly(ui, r, radius, jelly_white(ui.dark), wash),
         // Mono: an ink ring round a paper centre
         _ => mono_knob(ui, r, radius, wash),
     }
@@ -380,6 +390,8 @@ pub(crate) fn pill(ui: &mut Ui<'_>, r: [f32; 4], accent_pick: bool) {
                 ui.fill([r[0] + radius * 0.6, r[1] + 0.5, (r[2] - radius * 1.2).max(0.0), ui.dev_px(1.0)], 0.5, WHITE, 0.45);
             }
         }
+        // the chosen segment is accent jelly (its label is white)
+        (ControlKind::Jelly, _) => jelly(ui, r, radius, accent, 0.0),
         (ControlKind::Glass, true) => glass_tinted(ui, r, radius, accent, 0.0, 1.0, 0.6),
         (ControlKind::Frost, true) => {
             shadow(ui, r, radius, 0.0, 1.0, 4.0, mix(accent, BLACK, 0.5), 0.35);
@@ -408,6 +420,51 @@ fn pearl(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, wash: f32) {
     if wash > 0.0 {
         ui.fill(body, (radius - 1.0).max(0.0), ink, 0.05 * wash);
     }
+}
+
+/// The colour of neutral jelly (a knob, a button that is not primary).
+fn jelly_white(dark: bool) -> [f32; 3] {
+    if dark {
+        [0.70, 0.72, 0.78]
+    } else {
+        [0.93, 0.94, 0.96]
+    }
+}
+
+/// Jelly in colour `c`, like the plates of the Memrium icons (`examples/jelly_disc.rs` in the desktop renders one with the
+/// icon renderer): a soft shadow of its own colour, a light rim that is thicker at the bottom (light coming through the
+/// jelly), a body light at the top and deep at the bottom, `wash` (0..1, the
+/// pointer on it) lights it a little.
+pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) {
+    let h = r[3].max(1.0);
+    let k = (h / 30.0).clamp(0.5, 3.0);
+    let lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    // the shadow takes the jelly's colour, darker; neutral jelly casts a cool grey one
+    let cast = if lum > 0.8 { shade(ui.dark) } else { mix(c, BLACK, 0.55) };
+    let strength = if ui.dark { 0.55 } else if lum > 0.8 { 0.16 } else { 0.30 };
+    shadow(ui, r, radius, 0.0, 1.6 * k, 4.5 * k, cast, strength + 0.08 * wash);
+    let lift = 0.06 * wash;
+    // the rim: the whole shape in a light tint; the body over it leaves more of it below than above
+    let e = ui.dev_px(1.0).max(0.6 * k);
+    ui.grad(r, radius, mix(c, WHITE, 0.30), mix(c, WHITE, 0.62), 1.0);
+    let body = [r[0] + e * 0.8, r[1] + e * 0.5, (r[2] - 1.6 * e).max(0.0), (r[3] - 2.3 * e).max(0.0)];
+    let br = (radius - e).max(0.0);
+    let (top, bottom) = if lum > 0.8 { (mix(c, WHITE, 0.7 + lift), mix(c, BLACK, 0.05)) } else { (mix(c, WHITE, 0.30 + lift), mix(c, BLACK, 0.20 - lift)) };
+    ui.grad(body, br, top, bottom, 1.0);
+    // light coming through the lower part: a second gradient from the body's own colour there to a lighter one, so its
+    // upper edge does not show
+    if body[3] > 8.0 && body[2] > 2.0 * br {
+        let from = 0.55;
+        let low = [body[0], body[1] + body[3] * from, body[2], body[3] * (1.0 - from)];
+        if low[3] >= 2.0 * br {
+            ui.grad(low, br, mix(top, bottom, from), mix(bottom, WHITE, if lum > 0.8 { 0.25 } else { 0.18 }), 1.0);
+        }
+    }
+}
+
+/// Jelly lying in a groove (the filled part of a slider): no shadow, the body only.
+fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32) {
+    ui.grad(r, radius, mix(c, WHITE, 0.28), mix(c, BLACK, 0.12), alpha);
 }
 
 /// Clay raised from the surface: a light edge up and to the left, a dark one down and to the right.
@@ -462,6 +519,8 @@ pub(crate) fn button(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, primary: bool, h
                 pearl(ui, r, radius, hov);
             }
         }
+        // (a neutral button in the dark is dark jelly: its label is light)
+        ControlKind::Jelly => jelly(ui, r, radius, if primary { accent } else if dark { [0.29, 0.30, 0.36] } else { jelly_white(false) }, hov),
         // Mono: solid accent, or a pale plate
         _ => mono_button(ui, r, radius, primary, hov, accent),
     }
@@ -490,6 +549,12 @@ pub(crate) fn field(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, lit: bool) {
             // a pale well with a white pearl-coloured floor; lighter when the pointer is on it
             ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.14 } else { 0.09 });
             ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.20, 0.21, 0.26] } else { WHITE }, if dark { 0.86 } else { 0.80 + 0.12 * k });
+        }
+        ControlKind::Jelly => {
+            // a soft well: pale, a shade darker at the top, a light lip along the bottom
+            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.14 } else { 0.10 });
+            let well = inset(r, ui.dev_px(1.0));
+            ui.grad(well, (radius - 1.0).max(0.0), if dark { [0.17, 0.18, 0.22] } else { [0.95, 0.955, 0.97] }, if dark { [0.21, 0.22, 0.27] } else { WHITE }, if dark { 0.9 } else { 0.85 + 0.15 * k });
         }
         _ => mono_field(ui, r, radius, k),
     }
@@ -523,6 +588,11 @@ pub(crate) fn card(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
             ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.17, 0.18, 0.22] } else { WHITE }, if dark { 0.80 } else { 0.78 });
         }
         ControlKind::Mono => mono_card(ui, r, radius),
+        ControlKind::Jelly => {
+            shadow(ui, r, radius, 0.0, 3.0, 12.0, shade(dark), if dark { 0.30 } else { 0.08 });
+            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.12 } else { 0.06 });
+            ui.grad(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.19, 0.20, 0.25] } else { WHITE }, if dark { [0.16, 0.17, 0.21] } else { [0.975, 0.98, 0.99] }, 1.0);
+        }
         _ => ui.fill(r, radius, ink, 0.05),
     }
 }

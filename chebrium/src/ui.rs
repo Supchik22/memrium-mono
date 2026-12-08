@@ -21,7 +21,7 @@ use std::time::Instant;
 
 // (a child of this module so that it can reach what the widgets keep private)
 #[path = "texture.rs"]
-mod texture;
+pub(crate) mod texture;
 
 pub fn inside(p: [f32; 2], r: [f32; 4]) -> bool {
     p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
@@ -1187,7 +1187,7 @@ impl<'a> Ui<'a> {
             let near = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
             let hover = self.ease(base + 1 + i as u64, if hov && !selected { 1.0 } else { 0.0 }, 22.0);
             // on an accent-coloured pill the label is white
-            let on_pill = if matches!(self.controls.kind, crate::style::ControlKind::Mono | crate::style::ControlKind::Pearl) { texture::on_solid(self) } else if accent_pick { [1.0; 3] } else { self.ink };
+            let on_pill = if matches!(self.controls.kind, crate::style::ControlKind::Mono | crate::style::ControlKind::Pearl | crate::style::ControlKind::Jelly) { texture::on_solid(self) } else if accent_pick { [1.0; 3] } else { self.ink };
             let text = [0, 1, 2].map(|c| self.ink[c] + (on_pill[c] - self.ink[c]) * near);
             self.text(sr[0] + sr[2] / 2.0, sr[1] + sr[3] / 2.0 + 4.5, o, 12.0, selected, text, 0.72 + 0.28 * near + 0.1 * hover, Align::Center);
             if self.click && hov && !selected {
