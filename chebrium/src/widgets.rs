@@ -163,7 +163,7 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
 }
 
 /// A round button of coloured jelly, the material of the `Jelly` texture (the plates of the Memrium icons), `d` across and
-/// centred on (`cx`, `cy`), in `colour` (the accent when `None`), with a white `icon` on it: it swells a little under the
+/// centred on (`cx`, `cy`), in `colour` (the accent when `None`), with a white `icon` on it (none when ""): it swells a little under the
 /// pointer and gives when pressed, whatever texture the other controls have. The main button of a program (play, record,
 /// call). Fades with `alpha`; below 0.3 it takes no presses. True when it was pressed.
 pub fn jelly_button(ui: &mut Ui<'_>, cx: f32, cy: f32, d: f32, icon: &str, colour: Option<[f32; 3]>, alpha: f32) -> bool {
@@ -185,7 +185,9 @@ pub fn jelly_button(ui: &mut Ui<'_>, cx: f32, cy: f32, d: f32, icon: &str, colou
     let g = d * 0.44 * k;
     // a play triangle looks centred a little right of the middle
     let nudge = if icon == "play" { g * 0.08 } else { 0.0 };
-    ui.glyph(cx + nudge, cy, g, icon, [1.0; 3], alpha);
+    if !icon.is_empty() {
+        ui.glyph(cx + nudge, cy, g, icon, [1.0; 3], alpha);
+    }
     if hov {
         ui.want_cursor(Cursor::Pointer);
     }

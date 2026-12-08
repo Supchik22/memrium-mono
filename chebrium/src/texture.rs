@@ -431,41 +431,127 @@ fn jelly_white(dark: bool) -> [f32; 3] {
     }
 }
 
-/// Jelly in colour `c`, like the plates of the Memrium icons (`examples/jelly_disc.rs` in the desktop renders one with the
-/// icon renderer), with no shadow at all: a light rim that is thicker at the bottom (light coming through the
-/// jelly), a body light at the top and deep at the bottom, `wash` (0..1, the
-/// pointer on it) lights it a little.
+/// Jelly in colour `c`, measured from the plates of the Memrium icons (`examples/jelly_disc.rs` in the desktop renders one
+/// with the icon renderer, `examples/jelly_compare.rs` here measures how close this is). No shadow. `c` is the colour in
+/// the middle; the plates' rule, from all of their gradients, in OKLCH from top to bottom: lightness falls by 0.224,
+/// chroma grows by 1.15, hue turns 4.3° (Endorphin's own plate). Round it a rim (1.4 pixels and 1 % of its height) that fades into the body, coloured
+/// against the body under it: lighter and paler at the top, deeper at the sides, light coming through at the bottom.
+/// `wash` (0..1, the pointer on it) lights it a little.
 pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) {
     let h = r[3].max(1.0);
-    let k = (h / 30.0).clamp(0.5, 3.0);
-    let lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-    let lift = 0.06 * wash;
-    // with no shadow, pale jelly needs a hairline to stand off a pale page
-    if lum > 0.8 {
-        let o = ui.dev_px(1.0);
-        ui.fill([r[0] - o, r[1] - o, r[2] + 2.0 * o, r[3] + 2.0 * o], radius + o, if ui.dark { BLACK } else { ui.ink }, if ui.dark { 0.35 } else { 0.13 });
+    let (top, bottom) = jelly_body(c, 0.03 * wash);
+    let px = ui.dev_px(1.0);
+    // pale jelly has a hairline round it, as the icons' white plate stands off a white page by its own edge
+    if 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] > 0.8 {
+        ui.fill([r[0] - px, r[1] - px, r[2] + 2.0 * px, r[3] + 2.0 * px], radius + px, if ui.dark { BLACK } else { ui.ink }, if ui.dark { 0.35 } else { 0.16 });
     }
-    // the rim: the whole shape in a light tint; the body over it leaves more of it below than above
-    let e = ui.dev_px(1.0).max(0.6 * k);
-    ui.grad(r, radius, mix(c, WHITE, 0.30), mix(c, WHITE, 0.62), 1.0);
-    let body = [r[0] + e * 0.8, r[1] + e * 0.5, (r[2] - 1.6 * e).max(0.0), (r[3] - 2.3 * e).max(0.0)];
-    let br = (radius - e).max(0.0);
-    let (top, bottom) = if lum > 0.8 { (mix(c, WHITE, 0.7 + lift), mix(c, BLACK, 0.05)) } else { (mix(c, WHITE, 0.30 + lift), mix(c, BLACK, 0.20 - lift)) };
-    ui.grad(body, br, top, bottom, 1.0);
-    // light coming through the lower part: a second gradient from the body's own colour there to a lighter one, so its
-    // upper edge does not show
-    if body[3] > 8.0 && body[2] > 2.0 * br {
-        let from = 0.55;
-        let low = [body[0], body[1] + body[3] * from, body[2], body[3] * (1.0 - from)];
-        if low[3] >= 2.0 * br {
-            ui.grad(low, br, mix(top, bottom, from), mix(bottom, WHITE, if lum > 0.8 { 0.25 } else { 0.18 }), 1.0);
+    // the rim: bands of the shape, each the rim colour at its height, the body over them leaves only the edge
+    // (on the plates it is nearly two pixels on a small icon, nearly four on a big one)
+    let e = 1.4 * px + 0.0102 * h;
+    // (a band every two and a half pixels: the rim turns fast near the top and the bottom)
+    let bands = ((h / px / 2.5) as usize).clamp(4, 64);
+    let snap = |y: f32| (y / px).round() * px;
+    for i in 0..bands {
+        // (the first and the last band reach past the shape: its edge pixels are only partly inside it)
+        let y0 = if i == 0 { r[1] - px } else { snap(r[1] + h * i as f32 / bands as f32) };
+        let y1 = if i + 1 == bands { r[1] + h + px } else { snap(r[1] + h * (i + 1) as f32 / bands as f32) };
+        if y1 <= y0 {
+            continue;
         }
+        let t = (((y0 + y1) / 2.0 - r[1]) / h).clamp(0.0, 1.0);
+        ui.push_clip([r[0] - px, y0, r[2] + 2.0 * px, y1 - y0]);
+        ui.fill(r, radius, jelly_rim(mix(top, bottom, t), t), 1.0);
+        ui.pop_clip();
+    }
+    // the body over it in three steps, so the rim fades into it as on the plate (all of it in the outer half of `e`, 60 %
+    // in the next quarter, 20 % in the last); the body's gradient runs over the whole height, as the plate's does
+    for (step, alpha) in [(0.47, 0.4), (0.735, 0.667), (1.0, 1.0)] {
+        let i = e * step;
+        let (bt, bb) = (mix(top, bottom, i / h), mix(top, bottom, 1.0 - i / h));
+        ui.grad(inset(r, i), (radius - i).max(0.0), bt, bb, alpha);
     }
 }
 
+/// The top and bottom of jelly whose middle is `c` (in sRGB, as a gradient is drawn), `lift` lighter.
+fn jelly_body(c: [f32; 3], lift: f32) -> ([f32; 3], [f32; 3]) {
+    let ends = |m: [f32; 3]| {
+        let [l, ch, hue] = oklch(m);
+        // pale jelly (a knob, a neutral button) is the icons' white plate: a shorter fall, no colour of its own to deepen
+        let span = 0.224 * (1.0 - 0.55 * ((l - 0.75) / 0.2).clamp(0.0, 1.0));
+        let k = 1.15f32.sqrt();
+        let turn = 4.3f32.to_radians() / 2.0;
+        (from_oklch([l + span / 2.0 + lift, ch / k, hue + turn]), from_oklch([l - span / 2.0 + lift, ch * k, hue - turn]))
+    };
+    // the rule holds round the middle in OKLab; find the middle there whose drawn gradient has `c` half way down
+    let want = c.map(|v| (v + lift * 0.8).clamp(0.0, 1.0));
+    let mut m = want;
+    for _ in 0..4 {
+        let (t, b) = ends(m);
+        for i in 0..3 {
+            m[i] = (m[i] + want[i] - (t[i] + b[i]) / 2.0).clamp(0.0, 1.0);
+        }
+    }
+    ends(m)
+}
+
+/// The rim over jelly whose body is `body` at height `t` (0 top .. 1 bottom), as measured on the icon plate.
+fn jelly_rim(body: [f32; 3], t: f32) -> [f32; 3] {
+    // (t, lightness added, chroma times, hue turned in degrees)
+    // (every 15° round Endorphin's round plate)
+    const STOPS: [(f32, f32, f32, f32); 13] = [
+        (0.0, 0.043, 0.85, -3.4),
+        (0.022, 0.045, 0.85, -3.9),
+        (0.072, 0.033, 0.94, -2.3),
+        (0.150, 0.025, 1.04, -0.8),
+        (0.253, 0.006, 1.11, 1.0),
+        (0.372, -0.013, 1.15, 3.1),
+        (0.500, -0.022, 1.14, 4.4),
+        (0.628, -0.012, 1.12, 4.3),
+        (0.747, 0.023, 1.10, 0.8),
+        (0.850, 0.068, 1.10, -3.5),
+        (0.928, 0.094, 1.09, -6.6),
+        (0.978, 0.134, 1.07, -10.7),
+        (1.0, 0.149, 1.05, -12.3),
+    ];
+    let mut s = STOPS[0];
+    for w in STOPS.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if t >= a.0 {
+            let k = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+            s = (t, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k, a.3 + (b.3 - a.3) * k);
+        }
+    }
+    let [l, ch, hue] = oklch(body);
+    from_oklch([l + s.1, ch * s.2, hue + s.3.to_radians()])
+}
+
+/// sRGB to OKLCH (lightness, chroma, hue in radians).
+fn oklch(c: [f32; 3]) -> [f32; 3] {
+    let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let [r, g, b] = c.map(lin);
+    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let lab = [0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s];
+    [lab[0], lab[1].hypot(lab[2]), lab[2].atan2(lab[1])]
+}
+
+/// OKLCH to sRGB, each channel clamped.
+fn from_oklch([l, ch, hue]: [f32; 3]) -> [f32; 3] {
+    let (a, b) = (ch * hue.cos(), ch * hue.sin());
+    let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let lin = [4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_, -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_, -0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_];
+    lin.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    })
+}
 /// Jelly lying in a groove (the filled part of a slider): no shadow, the body only.
 fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32) {
-    ui.grad(r, radius, mix(c, WHITE, 0.28), mix(c, BLACK, 0.12), alpha);
+    let (top, bottom) = jelly_body(c, 0.0);
+    ui.grad(r, radius, top, bottom, alpha);
 }
 
 /// Clay raised from the surface: a light edge up and to the left, a dark one down and to the right.
