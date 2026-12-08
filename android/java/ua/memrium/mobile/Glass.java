@@ -15,8 +15,8 @@ import android.widget.FrameLayout;
 
 /**
  * Liquid glass for the browser's bottom panel (Android 12 and later). The page is recorded once into a render node
- * ({@link Source}); the pane under the panel draws that node a second time, blurred, and from Android 13 bent at the
- * rim of a rounded slab by a shader. Nothing is read back: it all stays on the graphics card.
+ * ({@link Source}) that renders into a layer; the pane under the panel draws that layer a second time, blurred, and
+ * from Android 13 bent at the rim of a rounded slab by a shader. Nothing is read back: it all stays on the graphics card.
  */
 final class Glass {
     static boolean possible() {
@@ -30,6 +30,10 @@ final class Glass {
 
         Source(Context c) {
             super(c);
+            // the page is drawn once a frame, into a layer of its own, and both the window and the glass show that
+            // layer: a WebView draws through a functor of Chromium's, which cannot be drawn twice in one frame (the
+            // second copy lagged or went blank: the page flickered while it scrolled)
+            node.setUseCompositingLayer(true, null);
         }
 
         @Override

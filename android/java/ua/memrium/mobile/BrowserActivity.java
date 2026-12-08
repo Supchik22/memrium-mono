@@ -579,9 +579,11 @@ public class BrowserActivity extends Activity {
     private void updateBar() {
         if (tabs.isEmpty() || current >= tabs.size()) return;
         BrowserTab t = tab();
-        if (!address.hasFocus()) {
+        String says = t.isNew() ? "" : shown(t.url);
+        // only when it changed: a new text lays the whole window out again, and this runs at every step of a load
+        if (!address.hasFocus() && !says.contentEquals(address.getText())) {
             setting = true;
-            address.setText(t.isNew() ? "" : shown(t.url));
+            address.setText(says);
             setting = false;
         }
         tabCount.setText(String.valueOf(Math.min(tabs.size(), 99)));
