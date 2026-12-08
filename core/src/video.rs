@@ -27,7 +27,7 @@ pub fn scan() -> Vec<(String, PathBuf)> {
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let mut v = Vec::new();
-    for d in [PathBuf::from(&home).join("Videos/Wallpapers"), crate::live::user_dir()] {
+    for d in [PathBuf::from(&home).join("Videos/Wallpapers"), crate::wallpapers::user_dir()] {
         if let Ok(rd) = std::fs::read_dir(d) {
             for e in rd.flatten() {
                 let p = e.path();

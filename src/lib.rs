@@ -1,24 +1,19 @@
-pub mod apprules;
-pub mod quickmore;
+// What programs share with the shell lives in `memrium_core` (see docs/ARCHITECTURE.md); it is re-exported here so the
+// shell keeps reaching it as `crate::apps`, `memrium_de::fsops` ...
+pub use memrium_core::{
+    appleicon, apprules, apps, appscope, archive, colour, cutout, files, fsops, gpu, icondoc, iconrender, mimeapps, ocr, quickmore,
+    recent, semsearch, softapps, solid, svgedit, sysmon, thumbcache, thumbs, video, wallpapers,
+};
 pub mod phonerules;
-pub mod softapps;
 pub mod audiotap;
-pub mod apps;
-pub mod appscope;
-pub mod archive;
 pub mod cctiles;
 pub mod controlcenter;
 pub mod cursor;
-pub mod cutout;
-pub mod ocr;
 pub mod cursor_theme;
 pub mod decor;
 pub mod desktop;
 pub mod dockwidget;
 pub mod efficiency;
-pub mod files;
-pub mod fsops;
-pub mod gpu;
 pub mod gtk;
 pub mod gtkcss;
 pub use chebrium::i18n;
@@ -30,21 +25,13 @@ pub mod launch_flight;
 pub mod launchpad;
 pub mod live;
 pub mod menu;
-pub mod mimeapps;
-pub mod recent;
 pub mod pam;
-pub mod appleicon;
-pub mod icondoc;
 pub mod iconstyle;
-pub mod iconrender;
-pub mod colour;
-pub mod svgedit;
 pub mod renderer;
 pub mod scene;
 pub mod settings;
 pub mod sysctl;
 pub mod sysinfo;
-pub mod sysmon;
 pub mod taskwidgets;
 pub mod shots;
 pub mod sound;
@@ -55,12 +42,6 @@ pub mod smartclip;
 pub mod display;
 pub mod deskwidgets;
 pub mod figlet;
-pub mod semsearch;
 pub mod theme;
-pub mod thumbs;
-pub mod thumbcache;
 pub mod tray;
-pub mod video;
-pub mod solid;
-pub mod wallpapers;
 pub mod widget;

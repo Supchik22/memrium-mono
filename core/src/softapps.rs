@@ -5,7 +5,7 @@
 //! that was seen stretched is remembered (`learn`) and starts on X11 next time, where the desktop's Xft.dpi makes it draw
 //! at the screen's own pixels. A program's explicit `x11 = false` rule in app-rules.toml still wins.
 
-use crate::theme::config_dir;
+use chebrium::paths::config_dir;
 use std::path::PathBuf;
 
 fn path() -> PathBuf {

@@ -534,7 +534,7 @@ pub fn folder_colour(dir: &Path) -> Option<[f32; 3]> {
             inside = l == "[Desktop Entry]";
         } else if inside {
             if let Some(v) = l.strip_prefix(COLOUR_KEY) {
-                return crate::theme::from_hex(v.trim());
+                return crate::colour::unit::from_hex(v.trim());
             }
         }
     }
@@ -597,14 +597,14 @@ pub fn set_folder_colour(dir: &Path, c: [f32; 3]) -> std::io::Result<()> {
     let far = |o: &[f32; 3]| (0..3).map(|i| (o[i] - c[i]).powi(2)).sum::<f32>();
     let blue = ("blue", "Blue", FOLDER_BLUE);
     let near = FOLDER_COLOURS.iter().chain([&blue]).min_by(|a, b| far(&a.2).total_cmp(&far(&b.2))).map_or("blue", |f| f.0);
-    let mut extra = vec![format!("{COLOUR_KEY}{}", crate::theme::to_hex(c))];
+    let mut extra = vec![format!("{COLOUR_KEY}{}", crate::colour::unit::to_hex(c))];
     extra.extend(folder_shape(dir).map(|s| format!("{SHAPE_KEY}{s}")));
     write_entry(dir, Some(&format!("folder-{near}")), &extra)
 }
 
 /// A folder picture in colour `to`: what has colour takes it (keeping its shading), paper and white marks stay.
 pub fn recolour_folder(img: &image::RgbaImage, to: [f32; 3]) -> image::RgbaImage {
-    use crate::theme::{hsv_to_rgb, rgb_to_hsv};
+    use crate::colour::unit::{hsv_to_rgb, rgb_to_hsv};
     let hsv = |p: &image::Rgba<u8>| rgb_to_hsv([p.0[0] as f32 / 255.0, p.0[1] as f32 / 255.0, p.0[2] as f32 / 255.0]);
     // the body's hue: the commonest among what is clearly coloured (a mark of another colour on it, a Rust gear or a
     // git logo, is not the body and keeps its colour)
@@ -2006,7 +2006,7 @@ mod tests {
         // a colour of one's own, with the nearest named one for Dolphin; a named one afterwards replaces it
         set_folder_colour(&dir, [0.93, 0.30, 0.30]).unwrap();
         assert_eq!(folder_icon(&dir).as_deref(), Some("folder-red"));
-        assert_eq!(folder_colour(&dir).map(crate::theme::to_hex).as_deref(), Some("#ED4D4D"));
+        assert_eq!(folder_colour(&dir).map(crate::colour::unit::to_hex).as_deref(), Some("#ED4D4D"));
         set_folder_icon(&dir, Some("folder-pink")).unwrap();
         assert_eq!(folder_colour(&dir), None);
         set_folder_icon(&dir, None).unwrap();
@@ -2023,7 +2023,7 @@ mod tests {
         assert_eq!((folder_shape(&dir).as_deref(), folder_tint(&dir)), (Some("folder-music"), Some(FOLDER_COLOURS[0].2)));
         set_folder_colour(&dir, [0.2, 0.3, 0.9]).unwrap();
         assert_eq!(folder_shape(&dir).as_deref(), Some("folder-music"), "a colour of one's own keeps the icon too");
-        assert_eq!(folder_tint(&dir).map(crate::theme::to_hex).as_deref(), Some("#334DE6"));
+        assert_eq!(folder_tint(&dir).map(crate::colour::unit::to_hex).as_deref(), Some("#334DE6"));
         set_folder_paint(&dir, Some("folder-green")).unwrap();
         assert_eq!((folder_colour(&dir), folder_tint(&dir)), (None, Some(FOLDER_COLOURS[3].2)));
         set_folder_paint(&dir, None).unwrap();

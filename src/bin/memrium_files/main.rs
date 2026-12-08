@@ -29,8 +29,8 @@ use chebrium::popmenu::PopMenu;
 use chebrium::spring::Spring;
 use chebrium::ui::Ui;
 use chooser::{Chooser, Mode};
-use memrium_de::files::{cmd, FilesPrefs, ViewMode};
-use memrium_de::fsops::{self, Entry, Fm};
+use memrium_core::files::{cmd, FilesPrefs, ViewMode};
+use memrium_core::fsops::{self, Entry, Fm};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -76,7 +76,7 @@ pub(crate) struct Tab {
 pub(crate) struct Picker {
     pub files: Vec<PathBuf>,
     pub mime: String,
-    pub list: Vec<memrium_de::mimeapps::Handler>,
+    pub list: Vec<memrium_core::mimeapps::Handler>,
     pub chosen: usize,
     pub always: bool,
     pub all: bool,
@@ -168,7 +168,7 @@ pub(crate) struct FilesApp {
     pub band: Option<[f32; 2]>,
     pub band_base: Vec<PathBuf>,
     /// the programs of the last Open With menu (its entries are indices into this)
-    pub open_with: Vec<memrium_de::mimeapps::Handler>,
+    pub open_with: Vec<memrium_core::mimeapps::Handler>,
     pub picker: Option<Picker>,
     pub bookmarks: Vec<places::Bookmark>,
     /// the tags some file has (the Tags of the sidebar)

@@ -19,7 +19,7 @@
 //! when the shell starts it (see [`Rule::launch`]): the Qt style reads them from the environment, a Chromium or Electron
 //! program gets the flag for a dark page, a GTK program a dark theme.
 
-use crate::theme::config_dir;
+use chebrium::paths::config_dir;
 use std::path::PathBuf;
 use std::time::SystemTime;
 

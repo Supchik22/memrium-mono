@@ -32,6 +32,7 @@ pub fn run(mut args: Args) {
     let socket = listener.socket_name().unwrap().to_string_lossy().to_string();
     eprintln!("listening on WAYLAND_DISPLAY={socket}");
     let mut state = State::new(&dh, renderer, (w, h), scale);
+    state.publish_cursor_env();
     crate::nested::nested_layout(&mut state, w, h, scale);
     state.socket = socket.clone();
     state.default_wallpaper = Some(std::path::PathBuf::from(crate::wallpaper_path(&args)));

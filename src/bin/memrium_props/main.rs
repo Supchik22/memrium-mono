@@ -9,7 +9,7 @@ use chebrium::app::{self, App, Config, Host};
 use chebrium::draw::Align;
 use chebrium::ui::Ui;
 use chebrium::widgets;
-use memrium_de::fsops::{self, human_size, Kind};
+use memrium_core::fsops::{self, human_size, Kind};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

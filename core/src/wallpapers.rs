@@ -66,6 +66,11 @@ pub fn named(name: &str) -> Option<(String, PathBuf)> {
 }
 
 /// Candidate wallpapers: (display name, path). Capped so the grid stays manageable.
+/// `~/.config/memrium/wallpapers`: the user's own wallpapers (pictures, videos, live `.wgsl` ones).
+pub fn user_dir() -> PathBuf {
+    chebrium::paths::config_dir().join("wallpapers")
+}
+
 pub fn scan() -> Vec<(String, PathBuf)> {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -260,7 +265,7 @@ pub fn accent_of(img: &image::RgbaImage) -> [f32; 3] {
         for x in (0..w).step_by(step as usize) {
             let p = img.get_pixel(x, y).0;
             let c = [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0];
-            let hsv = crate::theme::rgb_to_hsv(c);
+            let hsv = crate::colour::unit::rgb_to_hsv(c);
             // colourful, not-too-dark pixels decide
             let wgt = hsv[1] * hsv[1] * hsv[2].min(0.9);
             for i in 0..3 {
@@ -273,8 +278,8 @@ pub fn accent_of(img: &image::RgbaImage) -> [f32; 3] {
         return [0.04, 0.52, 1.0];
     }
     let main = [sum[0] / weight, sum[1] / weight, sum[2] / weight];
-    let hsv = crate::theme::rgb_to_hsv(main);
-    crate::theme::hsv_to_rgb(hsv[0], hsv[1].clamp(0.55, 0.95), hsv[2].clamp(0.70, 0.95))
+    let hsv = crate::colour::unit::rgb_to_hsv(main);
+    crate::colour::unit::hsv_to_rgb(hsv[0], hsv[1].clamp(0.55, 0.95), hsv[2].clamp(0.70, 0.95))
 }
 
 /// Is the top strip of the image dark (so light text is needed over it)?

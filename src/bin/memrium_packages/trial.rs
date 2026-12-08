@@ -34,7 +34,7 @@ fn launcher(out: &Path) -> Option<PathBuf> {
     let dir = out.join("share/applications");
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "desktop")).collect();
     files.sort();
-    files.into_iter().find(|f| memrium_de::apps::load_desktop(f).is_some())
+    files.into_iter().find(|f| memrium_core::apps::load_desktop(f).is_some())
 }
 
 /// A terminal that can run a command (`-e`), the first one there: the desktop's own does not take one yet.
@@ -56,7 +56,7 @@ fn absolute_exec(exec: &str, out: &Path) -> String {
     let rest = words.next().unwrap_or_default();
     let bin = out.join("bin").join(first);
     if !first.starts_with('/') && bin.is_file() {
-        format!("{} {rest}", memrium_de::mimeapps::sh_quote(&bin.to_string_lossy())).trim().to_string()
+        format!("{} {rest}", memrium_core::mimeapps::sh_quote(&bin.to_string_lossy())).trim().to_string()
     } else {
         exec.to_string()
     }
@@ -114,9 +114,9 @@ pub fn start(system: String, attr: String, main_program: Option<String>, tx: Sen
         let socket = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
         // a program with a launcher: start it as the menu would
         if let Some((app, desk)) = paths.iter().find_map(|p| launcher(p).map(|d| (p.clone(), d))) {
-            if let Some(mut a) = memrium_de::apps::load_desktop(&desk) {
+            if let Some(mut a) = memrium_core::apps::load_desktop(&desk) {
                 a.exec = absolute_exec(&a.exec, &app);
-                return match memrium_de::apps::launch(&a, &socket) {
+                return match memrium_core::apps::launch(&a, &socket) {
                     Ok(()) => send(Trial::Started(chebrium::i18n::trf("{} started", &[a.name]))),
                     Err(e) => send(Trial::Failed(e.to_string())),
                 };

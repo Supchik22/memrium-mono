@@ -5,7 +5,8 @@ use chebrium::app::Host;
 use chebrium::draw::Align;
 use chebrium::input::Key;
 use chebrium::ui::Ui;
-use memrium_de::{fsops, theme};
+use memrium_core::colour::unit as colour;
+use memrium_core::fsops;
 use std::path::PathBuf;
 
 pub struct NewTag {
@@ -35,11 +36,11 @@ impl ColourPick {
         let c = dirs.first().and_then(|d| {
             fsops::folder_tint(d)
         });
-        ColourPick { hsv: theme::rgb_to_hsv(c.unwrap_or(fsops::FOLDER_BLUE)), dirs, shown: None }
+        ColourPick { hsv: colour::rgb_to_hsv(c.unwrap_or(fsops::FOLDER_BLUE)), dirs, shown: None }
     }
 
     fn rgb(&self) -> [f32; 3] {
-        theme::hsv_to_rgb(self.hsv[0], self.hsv[1], self.hsv[2])
+        colour::hsv_to_rgb(self.hsv[0], self.hsv[1], self.hsv[2])
     }
 }
 
@@ -171,9 +172,9 @@ impl FilesApp {
         let sw = r[2] - 158.0 - 26.0;
         let [h, s, v] = card.hsv;
         let rows: [(&str, Box<dyn Fn(f32) -> [f32; 3]>); 3] = [
-            ("Hue", Box::new(|t| theme::hsv_to_rgb(t * 0.999, 1.0, 1.0))),
-            ("Saturation", Box::new(move |t| theme::hsv_to_rgb(h, t, v.max(0.5)))),
-            ("Brightness", Box::new(move |t| theme::hsv_to_rgb(h, s, t))),
+            ("Hue", Box::new(|t| colour::hsv_to_rgb(t * 0.999, 1.0, 1.0))),
+            ("Saturation", Box::new(move |t| colour::hsv_to_rgb(h, t, v.max(0.5)))),
+            ("Brightness", Box::new(move |t| colour::hsv_to_rgb(h, s, t))),
         ];
         for (i, (name, colour)) in rows.iter().enumerate() {
             let y = r[1] + 62.0 + i as f32 * 46.0;
@@ -191,7 +192,7 @@ impl FilesApp {
             let d = if hov { 28.0 } else { 24.0 };
             ui.fill([cx - d / 2.0, cy - d / 2.0, d, d], d * 0.34, *c, 1.0);
             if hov && ui.click {
-                card.hsv = theme::rgb_to_hsv(*c);
+                card.hsv = colour::rgb_to_hsv(*c);
             }
         }
 
@@ -209,7 +210,7 @@ impl FilesApp {
             }
             None => ui.glyph(fr[0] + 56.0, fr[1] + 56.0, 80.0, "folder", c, 1.0),
         }
-        ui.text_raw(fr[0] + 56.0, fr[1] + 128.0, &theme::to_hex(c), 12.0, false, ink, 0.6, Align::Center);
+        ui.text_raw(fr[0] + 56.0, fr[1] + 128.0, &colour::to_hex(c), 12.0, false, ink, 0.6, Align::Center);
 
         let by = r[1] + r[3] - 52.0;
         let bx = r[0] + r[2] - 16.0;

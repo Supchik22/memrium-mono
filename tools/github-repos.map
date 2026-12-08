@@ -16,6 +16,8 @@ chebrium-qtstyle    qtstyle/                      ./
 memrium-secrets     secrets/                      ./          src/askpass/
 memrium-secrets     src/bin/memrium_askpass/      src/askpass/
 memrium-mobile      android/                      ./
+# what programs share with the shell, without the shell
+memrium-core        core/                         ./
 
 # one repository per program: its folder under src/bin becomes src/
 memrium-archive     src/bin/memrium_archive/      src/
@@ -76,6 +78,7 @@ memrium-widgets     widgets/                      ./
 
 # where each shared crate lives: a path to it from another repository becomes a git dependency on that one
 crate  chebrium          chebrium
+crate  memrium-core      memrium-core
 crate  memrium-de        memrium
 crate  memrium-web-core  memrium-web
 crate  music-core        memrium-music

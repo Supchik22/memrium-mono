@@ -3007,6 +3007,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "bzip2",
+ "chebrium",
+ "flate2",
+ "hayro",
+ "image",
+ "libc",
+ "libloading 0.8.9",
+ "md-5",
+ "ort",
+ "png 0.17.16",
+ "pollster",
+ "resvg",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "tar",
+ "toml 0.8.23",
+ "tract-onnx",
+ "ttf-parser",
+ "wgpu",
+ "xz2",
+ "zip",
+ "zstd",
+]
+
+[[package]]
 name = "memrium-de"
 version = "0.1.0"
 dependencies = [
@@ -3031,6 +3062,7 @@ dependencies = [
  "libloading 0.8.9",
  "libseat",
  "md-5",
+ "memrium-core",
  "memrium-web-core",
  "music-core",
  "openh264",

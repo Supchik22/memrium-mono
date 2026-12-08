@@ -1284,7 +1284,13 @@ impl State {
     pub fn export_cursor_theme(&self) {
         let prefs = &self.config.input.cursor;
         memrium_de::cursor_theme::export(prefs, self.theme.accent, memrium_de::kdecolors::active());
-        for (k, v) in memrium_de::cursor_theme::env(prefs) {
+        self.publish_cursor_env();
+    }
+
+    /// `XCURSOR_THEME` / `XCURSOR_SIZE` in our own environment: every program we start inherits them, and
+    /// `memrium_core::apps::launch` passes them on to a Flatpak, which does not inherit.
+    pub fn publish_cursor_env(&self) {
+        for (k, v) in memrium_de::cursor_theme::env(&self.config.input.cursor) {
             std::env::set_var(k, v);
         }
     }

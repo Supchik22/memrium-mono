@@ -184,7 +184,7 @@ fn tabs_keep_their_own_folder() {
 #[test]
 fn opened_files_show_in_recent() {
     let (dir, mut app) = setup("recent");
-    memrium_de::recent::add(&dir.join("note.txt"), "test", "test %u");
+    memrium_core::recent::add(&dir.join("note.txt"), "test", "test %u");
     app.go(PathBuf::from(places::RECENT));
     assert!(app.recent() && app.pseudo() && app.mixed());
     assert!((0..app.shown_len()).any(|i| app.at(i).path == dir.join("note.txt")));
@@ -199,8 +199,8 @@ fn rotating_turns_the_picture_in_its_file() {
     assert_eq!(fsops::rotate_all(&[p.clone()], true), "Rotated 1 picture");
     assert_eq!(image::image_dimensions(&p).unwrap(), (2, 4));
     // the menu offers it for pictures, and the formats stay three
-    let m = fsops::quick_edit_menu(&[p], memrium_de::files::cmd::CONVERT_BASE).unwrap();
-    assert!(m.sub.iter().any(|i| i.id == memrium_de::files::cmd::ROTATE_LEFT));
+    let m = fsops::quick_edit_menu(&[p], memrium_core::files::cmd::CONVERT_BASE).unwrap();
+    assert!(m.sub.iter().any(|i| i.id == memrium_core::files::cmd::ROTATE_LEFT));
     assert_eq!(m.sub.iter().filter(|i| i.label.starts_with("Convert to")).count(), 2, "own format left out");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -305,7 +305,7 @@ fn the_dolphin_look_draws() {
     let dir = sample("dolphin");
     for dark in [false, true] {
         let mut app = FilesApp::new(dir.clone(), None);
-        app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+        app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
         app.prefs.info_panel = true;
         app.reload();
         app.new_tab(dir.join("Projects"));
@@ -335,7 +335,7 @@ fn the_dolphin_toolbar_adapts() {
     let dir = sample("adapt");
     for (name, w, menu_bar, decor) in [("wide-menu-bar", 1100usize, true, Decor::Mac), ("narrow-no-bar", 640, false, Decor::Mac), ("narrow-menu-bar", 640, true, Decor::Mac), ("narrow-right-buttons", 640, false, Decor::Win11), ("kde-buttons", 900, false, Decor::Kde)] {
         let mut app = FilesApp::new(dir.clone(), None);
-        app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+        app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
         app.reload();
         let mut rig = Rig::new(app, false);
         rig.w = w;
@@ -355,13 +355,13 @@ fn the_dolphin_layout_holds_a_dialog_and_a_search() {
     let args: Vec<String> = ["--choose", "save", "--title", "Save a picture", "--name", "photo.png"].iter().map(|s| s.to_string()).collect();
     let (chooser, _) = Chooser::from_args(&args);
     let mut app = FilesApp::new(dir.clone(), chooser);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     app.reload();
     let mut rig = Rig::new(app, false);
     rig.settle(8);
     rig.shot("dolphin-dialog");
     let mut app = FilesApp::new(dir.clone(), None);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     app.reload();
     app.filter_open = true;
     app.set_query("photo".into());
@@ -378,7 +378,7 @@ fn the_dolphin_layout_holds_a_dialog_and_a_search() {
 fn the_header_holds_the_menus_when_the_desktop_has_no_bar() {
     let dir = sample("strip");
     let mut app = FilesApp::new(dir.clone(), None);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     app.reload();
     let mut rig = Rig::new(app, false);
     rig.settle(6);
@@ -408,7 +408,7 @@ fn the_header_holds_the_menus_when_the_desktop_has_no_bar() {
     assert_eq!(rig.host.strip.open, Some(3), "the pointer over Go switched the menu");
     // a desktop with a menu bar shows no names
     let mut app = FilesApp::new(dir.clone(), None);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     let mut rig = Rig::new(app, false);
     rig.host.menu_bar = true;
     rig.settle(3);
@@ -420,7 +420,7 @@ fn the_header_holds_the_menus_when_the_desktop_has_no_bar() {
 fn the_cards_draw() {
     let dir = sample("cards");
     let mut app = FilesApp::new(dir.clone(), None);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     app.reload();
     let mut rig = Rig::new(app, false);
     rig.settle(5);
@@ -449,7 +449,7 @@ fn the_cards_draw() {
         a.answer(jobs::Answer::Skip, true);
     }
     // the glass look
-    rig.app.prefs = memrium_de::files::FilesPrefs::preset("Icons");
+    rig.app.prefs = memrium_core::files::FilesPrefs::preset("Icons");
     rig.app.new_tab(dir.join("Photos"));
     rig.app.switch_tab(0);
     rig.settle(30);
@@ -524,7 +524,7 @@ fn showcase() {
         let theme = if dark { "Memrium-Icons-Dark" } else { "Memrium-Icons" };
         std::fs::write(env.join("config/kdeglobals"), format!("[Icons]\nTheme={theme}\n")).unwrap();
         let mut app = FilesApp::new(dir.clone(), None);
-        app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+        app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
         app.prefs.view = ViewMode::Icons;
         app.prefs.icon_size = 116.0;
         app.prefs.info_panel = false;
@@ -571,7 +571,7 @@ fn the_gallery_draws_and_selects() {
         std::fs::File::options().write(true).open(&p).unwrap().set_modified(now - age).unwrap();
     }
     let mut app = FilesApp::new(dir.clone(), None);
-    app.prefs = memrium_de::files::FilesPrefs::preset("Dolphin");
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
     app.prefs.view = ViewMode::Gallery;
     app.icons.start_blocking();
     app.reload();

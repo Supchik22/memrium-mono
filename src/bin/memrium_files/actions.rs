@@ -1,13 +1,13 @@
 //! The menus of Files (the shell's menu bar and the right-click menu) and what their entries do. The ids are the ones the
-//! desktop's icons use (`memrium_de::files::cmd`), plus a few of the window's own.
+//! desktop's icons use (`memrium_core::files::cmd`), plus a few of the window's own.
 
 use crate::{FilesApp, Place};
 use chebrium::app::Host;
 use chebrium::appmenu::{Item, Menu};
 use chebrium::popmenu::PopMenu;
-use memrium_de::files::{cmd, FilesPrefs, ViewMode, PRESETS};
-use memrium_de::fsops::{self, SortBy};
-use memrium_de::menu::MenuItem;
+use memrium_core::files::{cmd, FilesPrefs, ViewMode, PRESETS};
+use memrium_core::fsops::{self, SortBy};
+use memrium_core::menu::MenuItem;
 use std::path::PathBuf;
 
 pub const NEW_WINDOW: u32 = 500;
@@ -94,7 +94,7 @@ fn folder_colour_row(sel: &[&fsops::Entry]) -> Item {
 }
 
 /// A program installed twice (two desktop files with one name) is listed once, the better ranked.
-pub fn one_of_each(list: Vec<memrium_de::mimeapps::Handler>) -> Vec<memrium_de::mimeapps::Handler> {
+pub fn one_of_each(list: Vec<memrium_core::mimeapps::Handler>) -> Vec<memrium_core::mimeapps::Handler> {
     let mut seen = std::collections::HashSet::new();
     list.into_iter().filter(|h| seen.insert(h.name.trim().to_lowercase())).collect()
 }
@@ -154,7 +154,7 @@ fn settings_items(a: &FilesApp) -> Vec<Item> {
     let p = &a.prefs;
     vec![
         Item::parent("Preset", PRESETS.iter().enumerate().map(|(i, n)| Item::new(cmd::PRESET_BASE + i as u32, *n).checked(p.preset == *n)).collect()),
-        Item::new(STYLE_DOLPHIN, "Dolphin layout").checked(p.style == memrium_de::files::FilesStyle::Dolphin),
+        Item::new(STYLE_DOLPHIN, "Dolphin layout").checked(p.style == memrium_core::files::FilesStyle::Dolphin),
         Item::sep(),
         Item::parent("Icon size", vec![Item::new(cmd::ICON_SMALL, "Small").checked(p.icon_size < 56.0), Item::new(cmd::ICON_MEDIUM, "Medium").checked((56.0..80.0).contains(&p.icon_size)), Item::new(cmd::ICON_LARGE, "Large").checked(p.icon_size >= 80.0)]),
         Item::parent("Columns", vec![Item::new(cmd::COL_KIND, "Type").checked(p.col_kind), Item::new(cmd::COL_SIZE, "Size").checked(p.col_size), Item::new(cmd::COL_DATE, "Date modified").checked(p.col_date)]),
@@ -162,7 +162,7 @@ fn settings_items(a: &FilesApp) -> Vec<Item> {
         Item::new(cmd::SIDEBAR, "Sidebar").checked(p.sidebar),
         Item::new(cmd::STATUSBAR, "Status bar").checked(p.status_bar),
         Item::new(cmd::LABELS, "Labelled toolbar").checked(p.toolbar_labels),
-        Item::new(cmd::PATH_CRUMBS, "Breadcrumb path").checked(p.path_style == memrium_de::files::PathStyle::Breadcrumb),
+        Item::new(cmd::PATH_CRUMBS, "Breadcrumb path").checked(p.path_style == memrium_core::files::PathStyle::Breadcrumb),
         Item::new(cmd::SEL_ROUNDED, "Rounded selection").checked(!p.selection_row),
     ]
 }
@@ -303,8 +303,8 @@ impl FilesApp {
         let sel = self.selected_entries();
         self.open_with = match sel.first() {
             Some(e) if !e.is_dir => {
-                let mime = memrium_de::mimeapps::mime_of(&e.path);
-                one_of_each(memrium_de::mimeapps::handlers_for(&mime)).into_iter().take(8).collect()
+                let mime = memrium_core::mimeapps::mime_of(&e.path);
+                one_of_each(memrium_core::mimeapps::handlers_for(&mime)).into_iter().take(8).collect()
             }
             _ => Vec::new(),
         };
@@ -314,8 +314,8 @@ impl FilesApp {
     pub fn open_picker(&mut self) {
         let files: Vec<PathBuf> = self.selected_entries().iter().filter(|e| !e.is_dir).map(|e| e.path.clone()).collect();
         let Some(first) = files.first() else { return };
-        let mime = memrium_de::mimeapps::mime_of(first);
-        let list = one_of_each(memrium_de::mimeapps::handlers_for(&mime));
+        let mime = memrium_core::mimeapps::mime_of(first);
+        let list = one_of_each(memrium_core::mimeapps::handlers_for(&mime));
         let all = list.is_empty();
         let mut p = crate::Picker { files, mime, list, chosen: 0, always: false, all, scroll: 0.0 };
         if all {
@@ -329,11 +329,11 @@ impl FilesApp {
         let Some(p) = self.picker.take() else { return };
         let Some(h) = p.list.get(p.chosen) else { return };
         if p.always {
-            if let Err(e) = memrium_de::mimeapps::set_default(&p.mime, &h.id) {
+            if let Err(e) = memrium_core::mimeapps::set_default(&p.mime, &h.id) {
                 self.fm.note = chebrium::i18n::trf("Could not save the choice: {}", &[e.to_string()]);
             }
         }
-        if let Err(e) = memrium_de::mimeapps::open_with(h, &p.files, &crate::socket()) {
+        if let Err(e) = memrium_core::mimeapps::open_with(h, &p.files, &crate::socket()) {
             self.fm.note = chebrium::i18n::trf("{} did not start: {}", &[h.name.clone(), e.to_string()]);
         }
     }
@@ -371,7 +371,7 @@ impl FilesApp {
         if let Some(m) = fsops::quick_edit_menu(&paths, cmd::CONVERT_BASE) {
             v.push(item_of(&m));
         }
-        if one && memrium_de::archive::is_archive(&sel[0].path) {
+        if one && memrium_core::archive::is_archive(&sel[0].path) {
             v.push(mi(cmd::EXTRACT_HERE, "Extract here", "file-archive"));
         }
         if one && self.computer() && fsops::is_network_path(&sel[0].path) {
@@ -552,7 +552,7 @@ impl FilesApp {
             QUICK_LOOK => self.toggle_quick(),
             INFO_PANEL => self.prefs.info_panel = !self.prefs.info_panel,
             STYLE_DOLPHIN => {
-                use memrium_de::files::FilesStyle;
+                use memrium_core::files::FilesStyle;
                 self.prefs.style = if self.prefs.style == FilesStyle::Dolphin { FilesStyle::Glass } else { FilesStyle::Dolphin };
             }
             ADD_BOOKMARK => {
@@ -591,7 +591,7 @@ impl FilesApp {
             n if (OPEN_WITH_BASE..OPEN_WITH_BASE + self.open_with.len() as u32).contains(&n) => {
                 let h = self.open_with[(n - OPEN_WITH_BASE) as usize].clone();
                 let files: Vec<PathBuf> = paths.iter().filter(|p| !p.is_dir()).cloned().collect();
-                if let Err(e) = memrium_de::mimeapps::open_with(&h, &files, &crate::socket()) {
+                if let Err(e) = memrium_core::mimeapps::open_with(&h, &files, &crate::socket()) {
                     self.fm.note = chebrium::i18n::trf("{} did not start: {}", &[h.name.clone(), e.to_string()]);
                 }
                 prefs = false;
@@ -689,7 +689,7 @@ impl FilesApp {
             cmd::STATUSBAR => self.prefs.status_bar = !self.prefs.status_bar,
             cmd::LABELS => self.prefs.toolbar_labels = !self.prefs.toolbar_labels,
             cmd::PATH_CRUMBS => {
-                use memrium_de::files::PathStyle::*;
+                use memrium_core::files::PathStyle::*;
                 self.prefs.path_style = if self.prefs.path_style == Breadcrumb { Address } else { Breadcrumb };
             }
             cmd::SEL_ROUNDED => self.prefs.selection_row = !self.prefs.selection_row,
@@ -718,7 +718,7 @@ impl FilesApp {
         self.entries[k].path.clone()
     }
 
-    fn entry_of(&self, p: &PathBuf) -> Option<memrium_de::fsops::Entry> {
+    fn entry_of(&self, p: &PathBuf) -> Option<memrium_core::fsops::Entry> {
         self.entries.iter().find(|e| &e.path == p).cloned()
     }
 
@@ -756,11 +756,11 @@ impl FilesApp {
 
 /// Every program, for "show all programs" in the Open With picker (the ones without a file type take the files at the
 /// end of their command line).
-pub fn all_programs() -> Vec<memrium_de::mimeapps::Handler> {
-    let mut v: Vec<memrium_de::mimeapps::Handler> = memrium_de::apps::scan()
+pub fn all_programs() -> Vec<memrium_core::mimeapps::Handler> {
+    let mut v: Vec<memrium_core::mimeapps::Handler> = memrium_core::apps::scan()
         .into_iter()
         .filter(|a| !a.exec.is_empty())
-        .map(|a| memrium_de::mimeapps::Handler { id: a.id, name: a.name, icon: a.icon, exec: a.exec, terminal: a.terminal, mimes: Vec::new(), hidden: false })
+        .map(|a| memrium_core::mimeapps::Handler { id: a.id, name: a.name, icon: a.icon, exec: a.exec, terminal: a.terminal, mimes: Vec::new(), hidden: false })
         .collect();
     v.sort_by_key(|h| h.name.to_lowercase());
     v

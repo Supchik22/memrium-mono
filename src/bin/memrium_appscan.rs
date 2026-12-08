@@ -1,6 +1,6 @@
 //! Developer tool: list installed applications and whether their icons resolve.
 
-use memrium_de::apps;
+use memrium_core::apps;
 
 fn main() {
     let t = std::time::Instant::now();

@@ -12,6 +12,8 @@ name = "memrium_preview"
 path = "src/main.rs"
 
 [dependencies]
+# what programs share with the shell; re-exported (memrium_de::apps is memrium_core::apps)
+memrium-core = { git = "https://github.com/Supchik22/memrium-core" }
 # the first page of a PDF for its thumbnail in Files (pure Rust; 0.6 is the last that builds on rustc 1.91, see vendor/vello_*)
 hayro = "=0.6.0"
 # file names of the shared thumbnail cache (~/.cache/thumbnails: the MD5 of the file's URI)

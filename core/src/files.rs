@@ -5,7 +5,6 @@
 
 use crate::fsops::SortBy;
 use crate::menu::MenuItem;
-use crate::renderer::Panel;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -187,7 +186,7 @@ impl FilesPrefs {
 
     /// Where the preferences are kept.
     pub fn path() -> PathBuf {
-        crate::theme::config_dir().join("files.toml")
+        chebrium::paths::config_dir().join("files.toml")
     }
 
     /// The saved preferences (the default preset when there are none or they cannot be read).
@@ -197,7 +196,7 @@ impl FilesPrefs {
 
     pub fn save(&self) {
         let path = Self::path();
-        let _ = std::fs::create_dir_all(crate::theme::config_dir());
+        let _ = std::fs::create_dir_all(chebrium::paths::config_dir());
         match toml::to_string_pretty(self) {
             Ok(text) => {
                 // written whole, then put in place: the program watching it never reads half a file
@@ -245,18 +244,4 @@ pub enum FilesEvent {
     Own(&'static str, Vec<String>),
     /// preferences changed; save the config
     Prefs,
-}
-
-/// A fill of `rc` that is rounded (by `radius`) only at those of its corners that are corners of the window `win`, so a
-/// window's content keeps the window's rounded shape: a rounded box reaching past every side that is not on the window's
-/// edge, cut back to `rc`.
-pub fn window_fill(rc: [f32; 4], win: [f32; 4], radius: f32, color: [f32; 3], alpha: f32) -> Panel {
-    let on = |a: f32, b: f32| (a - b).abs() < 1.0;
-    let g = if radius > 0.0 { 2.0 * radius } else { 0.0 };
-    let x0 = if on(rc[0], win[0]) { rc[0] } else { rc[0] - g };
-    let y0 = if on(rc[1], win[1]) { rc[1] } else { rc[1] - g };
-    let x1 = if on(rc[0] + rc[2], win[0] + win[2]) { rc[0] + rc[2] } else { rc[0] + rc[2] + g };
-    let y1 = if on(rc[1] + rc[3], win[1] + win[3]) { rc[1] + rc[3] } else { rc[1] + rc[3] + g };
-    let p = Panel::solid((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0, radius, color, color).flat().alpha(alpha);
-    if g > 0.0 { p.cut_to(rc) } else { p }
 }

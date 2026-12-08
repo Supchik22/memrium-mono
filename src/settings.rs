@@ -408,7 +408,7 @@ impl Settings {
         // the page itself is opaque; only the sidebar lets the glass show through
         let page = if dark { [0.12, 0.12, 0.12] } else { [0.97, 0.98, 1.0] };
         let (pw, ph) = (win_w - SIDEBAR, win_h);
-        p.push(crate::files::window_fill([x + SIDEBAR, y, pw, ph], [x, y, win_w, win_h], corner, page, 1.0));
+        p.push(window_fill([x + SIDEBAR, y, pw, ph], [x, y, win_w, win_h], corner, page, 1.0));
 
         // animations run on real time; a page that has just opened shows its controls where they belong at once
         let dt = self.ui.begin_frame();
@@ -2291,4 +2291,18 @@ pub fn live_choices() -> Vec<WallItem> {
     .iter()
     .map(|(name, id, a, b)| WallItem { name: name.to_string(), spec: WallpaperSpec { kind: WallKind::Live, path: id.to_string() }, cell: None, colors: Some((*a, *b)) }))
     .collect()
+}
+
+/// A fill of `rc` that is rounded (by `radius`) only at those of its corners that are corners of the window `win`, so a
+/// window's content keeps the window's rounded shape: a rounded box reaching past every side that is not on the window's
+/// edge, cut back to `rc`.
+fn window_fill(rc: [f32; 4], win: [f32; 4], radius: f32, color: [f32; 3], alpha: f32) -> crate::renderer::Panel {
+    let on = |a: f32, b: f32| (a - b).abs() < 1.0;
+    let g = if radius > 0.0 { 2.0 * radius } else { 0.0 };
+    let x0 = if on(rc[0], win[0]) { rc[0] } else { rc[0] - g };
+    let y0 = if on(rc[1], win[1]) { rc[1] } else { rc[1] - g };
+    let x1 = if on(rc[0] + rc[2], win[0] + win[2]) { rc[0] + rc[2] } else { rc[0] + rc[2] + g };
+    let y1 = if on(rc[1] + rc[3], win[1] + win[3]) { rc[1] + rc[3] } else { rc[1] + rc[3] + g };
+    let p = crate::renderer::Panel::solid((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0, radius, color, color).flat().alpha(alpha);
+    if g > 0.0 { p.cut_to(rc) } else { p }
 }

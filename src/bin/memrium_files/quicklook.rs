@@ -7,7 +7,7 @@ use chebrium::draw::Align;
 use chebrium::picture::Pic;
 use chebrium::ui::{inside, Ui};
 use chebrium::widgets::{self, fit, round_button, Round};
-use memrium_de::fsops::{self, Entry, Kind};
+use memrium_core::fsops::{self, Entry, Kind};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -105,7 +105,7 @@ fn duration_of(path: &Path) -> Option<String> {
 }
 
 fn is_text(e: &Entry) -> bool {
-    matches!(e.kind, Kind::Code | Kind::Text) && !e.name.to_lowercase().ends_with(".pdf") && !e.name.to_lowercase().ends_with(".docx") && !e.name.to_lowercase().ends_with(".odt") && !e.name.to_lowercase().ends_with(".doc") && !e.name.to_lowercase().ends_with(".epub") || (e.kind == Kind::Other && memrium_de::mimeapps::mime_of(&e.path).starts_with("text/"))
+    matches!(e.kind, Kind::Code | Kind::Text) && !e.name.to_lowercase().ends_with(".pdf") && !e.name.to_lowercase().ends_with(".docx") && !e.name.to_lowercase().ends_with(".odt") && !e.name.to_lowercase().ends_with(".doc") && !e.name.to_lowercase().ends_with(".epub") || (e.kind == Kind::Other && memrium_core::mimeapps::mime_of(&e.path).starts_with("text/"))
 }
 
 pub fn make(e: &Entry) -> Preview {
@@ -131,22 +131,22 @@ pub fn make(e: &Entry) -> Preview {
     p.facts.push(("Size".into(), fsops::human_size(e.size)));
     match e.kind {
         // a saved icon document: the icon in four looks side by side
-        Kind::Image if memrium_de::thumbs::is_memicon(&e.path) => {
-            use memrium_de::icondoc::Appearance;
-            if let Ok(doc) = memrium_de::icondoc::load(&e.path) {
+        Kind::Image if memrium_core::thumbs::is_memicon(&e.path) => {
+            use memrium_core::icondoc::Appearance;
+            if let Ok(doc) = memrium_core::icondoc::load(&e.path) {
                 p.facts.push(("Icon".into(), doc.name.clone()));
                 p.facts.push(("Layers".into(), doc.nodes.len().to_string()));
             }
             // (only the looks that are the document's own: the clear and tinted ones are drawn over the wallpaper and in the
             // desktop's accent, so on their own they only look washed out)
             let looks = [Appearance::Default, Appearance::Dark];
-            p.pic = memrium_de::thumbs::memicon_looks(&e.path, &looks, 384).map(|i| pic_of(image::DynamicImage::ImageRgba8(i)));
+            p.pic = memrium_core::thumbs::memicon_looks(&e.path, &looks, 384).map(|i| pic_of(image::DynamicImage::ImageRgba8(i)));
         }
         Kind::Image => {
             if let Ok((w, h)) = image::image_dimensions(&e.path) {
                 p.facts.push(("Dimensions".into(), format!("{w} × {h}")));
             }
-            let img = if e.name.to_lowercase().ends_with(".svg") { memrium_de::apps::load_icon_file(&e.path, 1024).map(image::DynamicImage::ImageRgba8) } else { image::open(&e.path).ok() };
+            let img = if e.name.to_lowercase().ends_with(".svg") { memrium_core::apps::load_icon_file(&e.path, 1024).map(image::DynamicImage::ImageRgba8) } else { image::open(&e.path).ok() };
             p.pic = img.map(pic_of);
         }
         Kind::Video | Kind::Audio => {
@@ -161,13 +161,13 @@ pub fn make(e: &Entry) -> Preview {
             });
         }
         _ if e.name.to_lowercase().ends_with(".pdf") => {
-            if let Some((img, pages)) = memrium_de::thumbs::pdf_page(&e.path) {
+            if let Some((img, pages)) = memrium_core::thumbs::pdf_page(&e.path) {
                 p.facts.push(("Pages".into(), pages.to_string()));
                 p.pic = Some(pic_of(image::DynamicImage::ImageRgba8(img)));
             }
         }
-        Kind::Archive if memrium_de::archive::is_archive(&e.path) => {
-            if let Ok(list) = memrium_de::archive::list(&e.path) {
+        Kind::Archive if memrium_core::archive::is_archive(&e.path) => {
+            if let Ok(list) = memrium_core::archive::list(&e.path) {
                 let files = list.iter().filter(|x| !x.is_dir).count();
                 let bytes: u64 = list.iter().map(|x| x.size).sum();
                 p.facts.push(("Contains".into(), chebrium::i18n::trf("{} folders, {} files", &[(list.len() - files).to_string(), files.to_string()])));
@@ -179,20 +179,20 @@ pub fn make(e: &Entry) -> Preview {
                 p.text = Some(lines);
             }
         }
-        _ if memrium_de::quickmore::is_font(&e.path) => {
-            if let Some((img, facts)) = memrium_de::quickmore::font_sample(&e.path) {
+        _ if memrium_core::quickmore::is_font(&e.path) => {
+            if let Some((img, facts)) = memrium_core::quickmore::font_sample(&e.path) {
                 p.facts.extend(facts);
                 p.pic = Some(pic_of(image::DynamicImage::ImageRgba8(img)));
             }
         }
-        _ if memrium_de::quickmore::is_model(&e.path) => {
-            if let Some((img, facts)) = memrium_de::quickmore::model_picture(&e.path) {
+        _ if memrium_core::quickmore::is_model(&e.path) => {
+            if let Some((img, facts)) = memrium_core::quickmore::model_picture(&e.path) {
                 p.facts.extend(facts);
                 p.pic = Some(pic_of(image::DynamicImage::ImageRgba8(img)));
             }
         }
-        _ if memrium_de::quickmore::is_document(&e.path) => {
-            if let Some(mut lines) = memrium_de::quickmore::document_text(&e.path, TEXT_LINES) {
+        _ if memrium_core::quickmore::is_document(&e.path) => {
+            if let Some(mut lines) = memrium_core::quickmore::document_text(&e.path, TEXT_LINES) {
                 if lines.len() >= TEXT_LINES {
                     lines.push("…".into());
                 }
@@ -212,8 +212,8 @@ pub fn make(e: &Entry) -> Preview {
         }
         _ => {}
     }
-    let mime = memrium_de::mimeapps::mime_of(&e.path);
-    let kind = if memrium_de::thumbs::is_memicon(&e.path) { "Icon document".to_string() } else { memrium_de::mimeapps::describe(&mime) };
+    let mime = memrium_core::mimeapps::mime_of(&e.path);
+    let kind = if memrium_core::thumbs::is_memicon(&e.path) { "Icon document".to_string() } else { memrium_core::mimeapps::describe(&mime) };
     p.facts.push(("Type".into(), kind));
     p
 }

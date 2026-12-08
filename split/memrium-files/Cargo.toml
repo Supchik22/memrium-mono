@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 chebrium = { git = "https://github.com/Supchik22/chebrium" }
-memrium-de = { git = "https://github.com/Supchik22/memrium" }
+memrium-core = { git = "https://github.com/Supchik22/memrium-core" }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 libc = "0.2"

@@ -6,7 +6,7 @@
 //! `~/.config/memrium/gpu.toml` holds the preset: `mode = "auto" | "dedicated" | "integrated" | "plugged"` (and `shell = "integrated" | "dedicated"`, read at login). A program's own
 //! `gpu = true|false` in app-rules.toml (see apprules.rs) beats the preset, except under `integrated`.
 
-use crate::theme::config_dir;
+use chebrium::paths::config_dir;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

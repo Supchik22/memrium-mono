@@ -14,8 +14,8 @@ use chebrium::chrome;
 use chebrium::draw::Align;
 use chebrium::ui::{Cursor, Ui};
 use chebrium::widgets::{self, fit};
-use memrium_de::files::{cmd, ViewMode};
-use memrium_de::fsops;
+use memrium_core::files::{cmd, ViewMode};
+use memrium_core::fsops;
 use std::path::PathBuf;
 
 pub const TOOL_H: f32 = 52.0;
@@ -471,7 +471,7 @@ impl FilesApp {
                 y += SIDE_HEAD;
             }
             for d in &self.devices {
-                rows.push((d.label.clone(), memrium_de::fsops::device_glyph(&d.path), d.path.clone(), [x, y, w, row_h + 4.0], true));
+                rows.push((d.label.clone(), memrium_core::fsops::device_glyph(&d.path), d.path.clone(), [x, y, w, row_h + 4.0], true));
                 y += SIDE_STEP + 4.0;
             }
         }
@@ -583,7 +583,7 @@ impl FilesApp {
                 facts.extend(p.facts.clone());
             }
         } else {
-            facts.push(("Type".into(), memrium_de::mimeapps::describe(&memrium_de::mimeapps::mime_of(&e.path))));
+            facts.push(("Type".into(), memrium_core::mimeapps::describe(&memrium_core::mimeapps::mime_of(&e.path))));
             facts.push(("Size".into(), fsops::human_size(e.size)));
             if let Some(p) = &preview {
                 facts.extend(p.facts.iter().filter(|(k, _)| k != "Size" && k != "Type").cloned());

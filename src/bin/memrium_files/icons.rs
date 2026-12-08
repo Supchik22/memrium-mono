@@ -4,9 +4,9 @@
 
 use chebrium::app::Waker;
 use chebrium::picture::Pic;
-use memrium_de::apps::{IconIndex, IconSlot};
-use memrium_de::fsops::{self, Entry, Kind};
-use memrium_de::thumbs;
+use memrium_core::apps::{IconIndex, IconSlot};
+use memrium_core::fsops::{self, Entry, Kind};
+use memrium_core::thumbs;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -85,7 +85,7 @@ fn tile_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
     if !fsops::is_phone(path) && std::fs::metadata(path).map_or(true, |m| m.len() > 40_000_000) {
         return None;
     }
-    use memrium_de::thumbcache;
+    use memrium_core::thumbcache;
     let kept = thumbcache::shared(path, || thumbs::picture(path).map(|i| (i.thumbnail(thumbcache::LARGE, thumbcache::LARGE).to_rgba8(), Vec::new())))?;
     let (w, h) = kept.img.dimensions();
     let side = w.min(h);
@@ -259,7 +259,7 @@ impl Icons {
             if let Some(i) = self.made.get(&key) {
                 return i.clone();
             }
-            let i = memrium_de::apps::load_icon_file(std::path::Path::new(name), PX).map(Icon::new);
+            let i = memrium_core::apps::load_icon_file(std::path::Path::new(name), PX).map(Icon::new);
             self.made.insert(key, i.clone());
             return i;
         }
@@ -355,7 +355,7 @@ impl Icons {
     fn in_colour(&mut self, e: &Entry, key: String, icon: Option<Icon>) -> Option<Icon> {
         let Some(c) = self.tint_of(e) else { return icon };
         let icon = icon?;
-        let key = format!("{key}{}", memrium_de::theme::to_hex(c));
+        let key = format!("{key}{}", memrium_core::colour::unit::to_hex(c));
         if let Some(made) = self.made.get(&key) {
             return made.clone();
         }
@@ -371,7 +371,7 @@ impl Icons {
             return String::new();
         }
         let (key, _) = self.folder_names(e);
-        format!(":{key}{}", self.tint_of(e).map(memrium_de::theme::to_hex).unwrap_or_default())
+        format!(":{key}{}", self.tint_of(e).map(memrium_core::colour::unit::to_hex).unwrap_or_default())
     }
 
     /// The plain folder, to show a colour on (the colour card).

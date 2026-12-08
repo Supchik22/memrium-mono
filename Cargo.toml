@@ -1,5 +1,5 @@
 [workspace]
-members = ["chebrium", "secrets", "widgets"]
+members = ["chebrium", "core", "secrets", "widgets"]
 # `cargo build` at the top builds the secret service and its askpass, and the desktop widgets, next to the compositor
 default-members = [".", "secrets", "widgets"]
 resolver = "2"
@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 chebrium = { path = "chebrium" }
+# what programs share with the shell (apps, files, thumbnails, archives, icons ...), re-exported by the library
+memrium-core = { path = "core" }
 # Memrium Web's records, their merging and the exchange folder the Link daemon shares with the browser
 memrium-web-core = { path = "web/core" }
 # Memrium Music: the library, the listening journal and its rules (also used by the phone)

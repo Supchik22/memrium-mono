@@ -27,7 +27,7 @@ Rules that follow from it:
 2. **Integrate through a contract, not a shortcut.** If two programs need to share something new, define it as a file
    format, a bus interface or a command line in section 5, not as a shared module that one imports from the other.
 3. **Shared code is a library, not a program.** What several programs need (Chebrium, the `core` crates, the format
-   modules of `memrium-de`) has no UI of its own and no knowledge of who calls it.
+   `memrium-core`) has no UI of its own and no knowledge of who calls it.
 
 ## 1. Names
 
@@ -83,7 +83,8 @@ their own heavy dependencies.
 | path | workspace | what lives there |
 |---|---|---|
 | `chebrium/` | root member | the toolkit (≈30 modules: `app`, `ui`, `widgets`, `form`, `popmenu`, `appmenu`, `theme`, `soft`, `canvas`, `spring`, `anim`, `record`, `picture`, `text`, `lucide`, `mobile` …) |
-| `src/lib.rs` + `src/*.rs` | root (`memrium-de` lib) | the shell's library: theme, renderer, scene, widgets, settings, apps, icons, files helpers … |
+| `core/` | root member (`memrium-core`) | what programs share with the shell: apps and launching, file operations, MIME handlers, thumbnails, archives, menu entries, icon documents and their renderer, cut-out and OCR, wallpapers |
+| `src/lib.rs` + `src/*.rs` | root (`memrium-de` lib) | the shell's library: theme, renderer, scene, widgets, settings, cursor, Fettle …; re-exports `memrium-core` (`memrium_de::apps` is `memrium_core::apps`) |
 | `src/bin/memrium_compositor/` | root | the compositor binary: backends, protocol handlers, shell panels, D-Bus services |
 | `src/bin/memrium_<app>/` | root | one folder per program; each becomes its own public repository (section 8) |
 | `src/*.wgsl` | root | shaders: `glass.wgsl` (all shell surfaces), `icons.wgsl`, `reveal.wgsl`, `downscale.wgsl` |
@@ -114,14 +115,15 @@ their own heavy dependencies.
 | `launch.rs`, `hibernate.rs`, `appscope`-related code | starting programs in their own systemd scopes, freezing them |
 | `screencopy.rs`, `ext_capture.rs`, `screenrec.rs`, `record.rs` | screenshots, screen sharing (PipeWire), recording |
 
-Rule of thumb: code that needs `State` (windows, seat, outputs) lives in the compositor folder; code that only needs
-the theme and a painter lives in `src/` so programs and tests can reuse it without a compositor.
+Rule of thumb: code that needs `State` (windows, seat, outputs) lives in the compositor folder; shell code that only
+needs the theme and a painter lives in `src/`; what a program needs too lives in `core/`.
 
 ## 4. Programs
 
-All are Chebrium apps unless noted. "Uses" lists what they take from the `memrium-de` library beyond Chebrium.
+All are Chebrium apps unless noted. "Uses" lists what they take from `memrium-core` beyond Chebrium; only the shell's
+own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memrium_de`.
 
-| binary | what | uses from `memrium_de` |
+| binary | what | uses from `memrium_core` |
 |---|---|---|
 | `memrium_files` | file manager; also the FileChooser dialog | `apps`, `files`, `fsops`, `mimeapps`, `thumbs`, `thumbcache`, `archive`, `quickmore`, `recent`, `icondoc`, `menu` |
 | `memrium_term` | terminal (alacritty_terminal) | — |
@@ -140,7 +142,7 @@ All are Chebrium apps unless noted. "Uses" lists what they take from the `memriu
 | `memrium_snake`, `memrium_chess`, `memrium_tictactoe`, `memrium_lightsout` | games (the last three share `src/games_ui.rs`) | — |
 | `memrium_phone` | a phone app in a desktop window (Link) | — |
 | `memrium_share` | the "what to share" chooser the ScreenCast portal starts | — |
-| `memrium_portal` | xdg-desktop-portal backend (not a window) | `theme::Config`, `gtkcss` |
+| `memrium_portal` | xdg-desktop-portal backend (not a window) | `memrium_de::theme::Config`, `memrium_de::gtkcss` |
 | `memrium_askpass` | passphrase prompt for `memrium_secrets` and `memrium_agent` | — |
 | `memrium_semindex` | background CLIP indexer for search by meaning | `semsearch` |
 | `memrium_preview`, `memrium_testclient`, `memrium_appscan`, `memrium_themecheck`, `memrium_tray_demo`, `memrium_grab`, `memrium_kdetheme` | developer tools | various |
@@ -228,17 +230,19 @@ by opening their own network connections. Formats: `LINK.md`, `MUSIC.md`, `web/W
 Dependencies point one way:
 
 ```
-chebrium  ◄──  memrium-de lib (src/)  ◄──  memrium_compositor
+chebrium  ◄──  memrium-core (core/)  ◄──  memrium-de lib (src/)  ◄──  memrium_compositor
     ▲                 ▲
-    └──── programs ───┘ (only the modules listed in section 4)
+    └──── programs ───┘
 link/core, music/core, web/core: no UI; used by the daemon, the programs and Android
 ```
 
 1. **Chebrium never depends on Memrium.** If a widget needs desktop data, the desktop passes it in (as `appearance.toml`
    or an argument). What every program needs (the config folder `chebrium::paths`, SVG pictures `Pic::from_svg`)
    belongs in Chebrium, so a program that needs nothing else does not link the shell's library.
-2. **Programs never depend on the compositor.** They may use `memrium-de` library modules that are pure logic or
-   file formats (`apps`, `mimeapps`, `fsops`, `thumbs` …). A program must keep working on another desktop.
+2. **Programs never depend on the shell.** They use Chebrium and `memrium-core`, never `memrium-de`. Here the programs
+   are binaries of the `memrium-de` package and could still reach it, but their own repositories have no such
+   dependency, so the `memrium-desktop` workspace build catches a slip. `memrium-core` never uses the shell either: it
+   has no Wayland server, no compositor state, no shell renderer.
 3. **The shell owns the look.** Programs read it; they do not write `config.toml` or `appearance.toml`.
 4. **Data is configuration.** A new look is a theme field with a default, not a code path; Settings edits the field.
 5. **Each shared file or bus name has one writer** (section 5).
@@ -252,7 +256,8 @@ link/core, music/core, web/core: no UI; used by the daemon, the programs and And
 |---|---|
 | a widget, a control texture, an animation, text/icon drawing | `chebrium/` |
 | part of the shell that needs windows, input or outputs | `src/bin/memrium_compositor/` |
-| shell logic or a data format that a program or test also needs | a module in `src/` |
+| shell logic only the shell needs | a module in `src/` |
+| logic or a data format that a program also needs | a module in `core/` (re-exported by `src/lib.rs`) |
 | a new window people open from the Dock | a new program `src/bin/memrium_<name>/` on `chebrium::app` (+ `tools/github-repos.map`) |
 | logic shared with the phone | a `core` crate with no UI |
 | a background service | its own binary, started by the session or the bus, with a D-Bus name under `io.github.supchik22.Memrium` |
@@ -273,12 +278,12 @@ link/core, music/core, web/core: no UI; used by the daemon, the programs and And
 
 Places where the code does not yet follow the rules above, in rough order of value:
 
-* **`src/` mixes shell-only code with reusable modules.** Splitting it into a small `memrium-core` crate (formats and
-  logic programs use: `apps`, `mimeapps`, `fsops`, `thumbs`, `files`, `archive` …) and the shell would make rule 2
-  checked by the compiler.
 * **`state.rs` is 6 800 lines.** Natural pieces: input routing, focus/stacking, interactive move/resize.
 * **Files offers what may not be there.** "Convert to…", "Compress" and "Properties" start `memrium_convert`,
   `memrium_archive` and `memrium_props` without checking they are installed; with the program missing the entry does
   nothing (rule 1 of the principle). Opening a file already falls back to `xdg-open`.
+* **Two colour conventions.** `colour` keeps hue in degrees and lower-case hex (the icon tools), `colour::unit` hue
+  0 .. 1 and upper-case hex (theme files, folder colours). Both are in `memrium-core`; merging them changes what files
+  already hold, so it waits for a reason.
 * **Docs drift.** `README.md` lists only part of the programs, and `CONCEPT.md` (the original concept) has a roadmap
   from the first weeks; this file is the current map.

@@ -246,6 +246,7 @@ impl ApplicationHandler for App {
         eprintln!("listening on WAYLAND_DISPLAY={socket}");
 
         let mut state = State::new(&dh, renderer, (config.width, config.height), sf);
+        state.publish_cursor_env();
         nested_layout(&mut state, config.width, config.height, sf);
         if std::env::var_os("MEMRIUM_FAKE_LEFT").is_some() {
             // lets the Displays page be tried without a second monitor

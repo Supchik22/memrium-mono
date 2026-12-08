@@ -303,7 +303,9 @@ pub fn launch_in(app: &AppEntry, socket: &str, dir: Option<&Path>) -> std::io::R
     }
     launch.env.extend(gpu_env);
     // one pointer for every program (a Flatpak does not inherit the environment: `with_launch` turns these into `--env=`)
-    launch.env.extend(crate::cursor_theme::env(&crate::theme::Config::load().input.cursor));
+    // (the shell keeps XCURSOR_THEME / XCURSOR_SIZE in its own environment, so programs it starts, Files and Packages
+    // included, have them too)
+    launch.env.extend(["XCURSOR_THEME", "XCURSOR_SIZE"].into_iter().filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| (k.to_string(), v))));
     // the window system: GTK 3 programs cannot draw for a fractional scale on Wayland (soft), on X11 they can
     let names = [app.id.as_str(), app.wm_class.as_str(), exe.as_str()];
     // a program with its own HiDPI switch gets it set; one seen stretched before starts on X11

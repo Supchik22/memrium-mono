@@ -6,7 +6,7 @@
 use crate::catalog::{Pkg, Set};
 use chebrium::app::Waker;
 use chebrium::picture::Pic;
-use memrium_de::apps::{IconIndex, IconSlot};
+use memrium_core::apps::{IconIndex, IconSlot};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -285,7 +285,7 @@ pub fn is_gui(hints: &GuiHints, name: &str, pname: &str, desc: &str, set: Set) -
 /// The installed launchers' icons, by launcher id, the last part of a reverse-domain id and the program's name.
 fn launcher_icons() -> HashMap<String, String> {
     let mut m = HashMap::new();
-    for a in memrium_de::apps::scan() {
+    for a in memrium_core::apps::scan() {
         if a.icon.is_empty() || a.icon.starts_with('/') {
             continue;
         }

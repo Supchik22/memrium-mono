@@ -13,8 +13,8 @@ use chebrium::draw::Align;
 use chebrium::popmenu::{self, Outcome};
 use chebrium::ui::{inside, Cursor, Ui};
 use chebrium::widgets::{self, fit, round_button, Round};
-use memrium_de::files::{cmd, FilesStyle, PathStyle, ViewMode};
-use memrium_de::fsops::{self, SortBy};
+use memrium_core::files::{cmd, FilesStyle, PathStyle, ViewMode};
+use memrium_core::fsops::{self, SortBy};
 use std::path::PathBuf;
 
 const SIDE_W: f32 = 190.0;
@@ -249,7 +249,7 @@ impl FilesApp {
             self.draw_colour_pick(ui, size, host);
         } else if let Some(e) = self.props.clone() {
             ui.fill([0.0, 0.0, w, h], 0.0, [0.0; 3], 0.18);
-            let mime = if e.is_dir { String::new() } else { memrium_de::mimeapps::describe(&memrium_de::mimeapps::mime_of(&e.path)) };
+            let mime = if e.is_dir { String::new() } else { memrium_core::mimeapps::describe(&memrium_core::mimeapps::mime_of(&e.path)) };
             let lines = vec![
                 ("Name", e.name.clone()),
                 ("Type", if mime.is_empty() { chebrium::i18n::tr(e.kind.label()).into_owned() } else { mime }),
@@ -1067,7 +1067,7 @@ impl FilesApp {
         }
         // Dolphin names the one thing selected: "photo.png (PNG image, 7.3 MiB)"
         if let ([e], true) = (sel.as_slice(), self.dolphin()) {
-            let kind = if e.is_dir { chebrium::i18n::tr("Folder").into_owned() } else { memrium_de::mimeapps::describe(&memrium_de::mimeapps::mime_of(&e.path)) };
+            let kind = if e.is_dir { chebrium::i18n::tr("Folder").into_owned() } else { memrium_core::mimeapps::describe(&memrium_core::mimeapps::mime_of(&e.path)) };
             return if e.is_dir { chebrium::i18n::trf("{} ({})", &[e.title().to_string(), kind]) } else { chebrium::i18n::trf("{} ({}, {})", &[e.title().to_string(), kind, fsops::human_size(e.size)]) };
         }
         let size: u64 = sel.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
@@ -1396,7 +1396,7 @@ impl FilesApp {
         let first = p.files.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let title = fit(ui, &chebrium::i18n::trf("Open “{}” with", &[first]), 15.0, true, r[2] - 40.0);
         ui.text_raw(r[0] + 20.0, r[1] + 32.0, &title, 15.0, true, ink, 0.95, Align::Left);
-        let kind = memrium_de::mimeapps::describe(&p.mime);
+        let kind = memrium_core::mimeapps::describe(&p.mime);
         let kind = fit(ui, &kind, 12.0, false, r[2] - 40.0);
         ui.text_raw(r[0] + 20.0, r[1] + 52.0, &kind, 12.0, false, ink, 0.55, Align::Left);
         let list = [r[0] + 10.0, r[1] + 66.0, r[2] - 20.0, r[3] - 66.0 - 104.0];

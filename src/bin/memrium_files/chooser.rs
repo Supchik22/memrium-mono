@@ -4,7 +4,7 @@
 //!   memrium_files --choose open|save|dir [--multiple] [--title T] [--accept LABEL] [--name FILE] [--folder DIR]
 //!                 [--filter NAME\x1fg:GLOB\x1fm:MIME ...] [--current-filter N]
 
-use memrium_de::fsops::Entry;
+use memrium_core::fsops::Entry;
 use std::io::Write;
 use std::path::PathBuf;
 

@@ -38,7 +38,7 @@ impl Watch {
     pub fn start(&self, waker: Waker) {
         let me = self.0.clone();
         std::thread::spawn(move || {
-            let prefs = memrium_de::files::FilesPrefs::path();
+            let prefs = memrium_core::files::FilesPrefs::path();
             let (mut dir_seen, mut prefs_seen) = (None::<(PathBuf, Option<SystemTime>)>, stamp(&prefs));
             let mut mounts_seen = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
             loop {

@@ -197,7 +197,7 @@ pub fn is_builtin(id: &str) -> bool {
 }
 
 pub fn user_dir() -> PathBuf {
-    crate::theme::config_dir().join("wallpapers")
+    memrium_core::wallpapers::user_dir()
 }
 
 /// User-provided live wallpapers: (name, path).

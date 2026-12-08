@@ -4,7 +4,7 @@
 //! file goes to the Trash first, so everything a job does can be undone.
 
 use chebrium::app::Waker;
-use memrium_de::fsops::{self, Undo};
+use memrium_core::fsops::{self, Undo};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

@@ -2,8 +2,8 @@
 //! cards on top. The layout is plain arithmetic over the groups of the entries (in the order they are shown), so the
 //! drawing, the rubber band, the arrow keys and the zoom's glide all ask the same rectangles.
 
-use memrium_de::files::ViewMode;
-use memrium_de::fsops::{self, Entry};
+use memrium_core::files::ViewMode;
+use memrium_core::fsops::{self, Entry};
 use std::path::Path;
 
 pub const GAP: f32 = 3.0;

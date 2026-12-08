@@ -3,7 +3,7 @@
 //! and stops at a few thousand matches. A new query or leaving the folder stops the walk.
 
 use chebrium::app::Waker;
-use memrium_de::fsops::Entry;
+use memrium_core::fsops::Entry;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

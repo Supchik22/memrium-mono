@@ -2,7 +2,7 @@
 //! programs and their file dialogs show too), the Recent view (the freedesktop `recently-used.xbel`), and how much room is
 //! left on the disk of a folder (the Dolphin status bar).
 
-use memrium_de::fsops::{self, Entry};
+use memrium_core::fsops::{self, Entry};
 use std::path::{Path, PathBuf};
 
 /// The pseudo folder of recently used files.
@@ -110,13 +110,13 @@ pub fn entry_of(path: &Path) -> Option<Entry> {
     let name = path.file_name()?.to_string_lossy().to_string();
     let kind = fsops::kind_of(&name, md.is_dir());
     let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-    let app = if kind == fsops::Kind::App { memrium_de::apps::load_desktop(path).map(|a| (a.name, a.icon)) } else { None };
+    let app = if kind == fsops::Kind::App { memrium_core::apps::load_desktop(path).map(|a| (a.name, a.icon)) } else { None };
     Some(Entry { hidden: name.starts_with('.'), name, path: path.to_path_buf(), is_dir: md.is_dir(), size: md.len(), modified, kind, app })
 }
 
 /// The Recent view: files used lately, the newest first.
 pub fn recent_entries() -> Vec<Entry> {
-    memrium_de::recent::list(300).iter().filter_map(|(p, _)| entry_of(p)).filter(|e| !e.is_dir).collect()
+    memrium_core::recent::list(300).iter().filter_map(|(p, _)| entry_of(p)).filter(|e| !e.is_dir).collect()
 }
 
 /// (free, total) bytes of the disk a folder is on.
