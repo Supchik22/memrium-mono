@@ -257,6 +257,17 @@ final class Look {
                     c.drawPath(lines(20, 13, 20, 15, 18, 18, 4, 18), paint);
                     if (name.equals("repeat-one")) c.drawLine(12, 10, 12, 14, paint);
                     break;
+                case "tune": {
+                    // three sliders, their knobs at different places
+                    float[] at = {15, 8.5f, 13};
+                    for (int i = 0; i < 3; i++) {
+                        float y = 6.5f + i * 5.5f, k = at[i];
+                        c.drawLine(4, y, k - 2.3f, y, paint);
+                        c.drawLine(k + 2.3f, y, 20, y, paint);
+                        c.drawCircle(k, y, 2.3f, paint);
+                    }
+                    break;
+                }
                 case "music":
                     c.drawPath(lines(9, 18, 9, 5, 20, 3, 20, 16), paint);
                     c.drawCircle(6.5f, 18, 2.5f, paint);

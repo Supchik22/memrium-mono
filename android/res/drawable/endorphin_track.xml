@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No track under Endorphin's fast-scroll thumb: the thin thumb alone shows where the list is. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+    <size android:width="12dp" android:height="52dp" />
+</shape>

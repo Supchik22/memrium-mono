@@ -133,7 +133,7 @@
             android:launchMode="singleTask"
             android:taskAffinity="ua.memrium.mobile.music"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|uiMode|density"
-            android:theme="@style/MemriumWeb">
+            android:theme="@style/Endorphin">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

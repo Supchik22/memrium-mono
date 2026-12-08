@@ -4,6 +4,7 @@ import android.Manifest;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ContentResolver;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -11,6 +12,7 @@ import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -113,6 +115,11 @@ public class MusicActivity extends Activity {
     private String openTitle;
     private List<Song> openSongs;
 
+    private SharedPreferences prefs;
+    /** The player shows a record instead of the cover (Settings). */
+    private boolean vinylLook;
+    private FrameLayout root;
+    private LinearLayout column;
     private LinearLayout tabs;
     private LinearLayout back;
     private TextView backTitle;
@@ -126,6 +133,15 @@ public class MusicActivity extends Activity {
     private TextView barTitle, barArtist;
 
     private LinearLayout now;
+    /** The whole player is up (or on its way up). */
+    private boolean nowOpen;
+    private Vinyl bigVinyl, peek;
+    private android.animation.ValueAnimator peekMove;
+    private FrameLayout settings;
+    private LinearLayout settingsCard;
+    private LinearLayout coverTile, vinylTile;
+    private ImageView tileCover;
+    private Vinyl tileVinyl;
     private ImageView nowCover, nowPlay, nowShuffle, nowRepeat;
     private TextView nowTitle, nowArtist, nowAt, nowLength;
     private Wave nowSeek;
@@ -169,14 +185,21 @@ public class MusicActivity extends Activity {
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             sys.setSystemBarsAppearance(look.dark ? 0 : light, light);
         }
-        FrameLayout root = new FrameLayout(this);
+        prefs = getSharedPreferences("endorphin", MODE_PRIVATE);
+        vinylLook = "vinyl".equals(prefs.getString("look", "cover"));
+        root = new FrameLayout(this);
         root.setBackgroundColor(look.page);
-        LinearLayout column = look.column();
+        column = look.column();
         root.addView(column, new FrameLayout.LayoutParams(-1, -1));
 
+        LinearLayout head = look.row();
         TextView title = look.bold("Endorphin", 30);
-        title.setPadding(look.dp(20), look.dp(18), look.dp(20), look.dp(6));
-        column.addView(title);
+        title.setPadding(look.dp(20), look.dp(18), look.dp(8), look.dp(6));
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(look.dp(48), look.dp(48));
+        gl.setMargins(0, look.dp(12), look.dp(10), 0);
+        head.addView(look.button("tune", "Settings", v -> openSettings()), gl);
+        column.addView(head);
 
         tabs = look.row();
         tabs.setPadding(look.dp(14), look.dp(4), look.dp(14), look.dp(8));
@@ -229,8 +252,30 @@ public class MusicActivity extends Activity {
         content.addView(stats, new FrameLayout.LayoutParams(-1, -1));
 
         column.addView(buildBar());
+        // the record looking out from behind the small player: over the list, under the whole player
+        peek = new Vinyl(this, look, false);
+        peek.peek = true;
+        peek.setOnTouchListener(new View.OnTouchListener() {
+            private final Swipe swipe = new Swipe(MusicActivity.this, opening, MusicActivity.this::openNow);
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                swipe.feed(e, true);
+                return true;
+            }
+        });
+        int disc = Math.round(Math.min(getResources().getDisplayMetrics().widthPixels * 0.4f, look.dp(170)));
+        root.addView(peek, new FrameLayout.LayoutParams(disc + 2 * peek.pad(), disc / 2 + peek.pad() - look.dp(6),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        peek.setVisibility(View.GONE);
         root.addView(buildNow(), new FrameLayout.LayoutParams(-1, -1));
+        root.addView(buildSettings(), new FrameLayout.LayoutParams(-1, -1));
+        root.getViewTreeObserver().addOnPreDrawListener(() -> {
+            placePeek();
+            return true;
+        });
         setContentView(root);
+        applyLook();
         showTab(0);
         load();
     }
@@ -258,7 +303,9 @@ public class MusicActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (now.getVisibility() == View.VISIBLE) {
+        if (settings.getVisibility() == View.VISIBLE) {
+            closeSettings();
+        } else if (nowOpen) {
             closeNow();
         } else if (openSongs != null) {
             closeList();
@@ -406,31 +453,290 @@ public class MusicActivity extends Activity {
                 .start();
     }
 
-    /** The whole player slides up from the small one. */
+    /** The whole player slides up from the small one (or the rest of the way, after a pull). */
     private void openNow() {
-        if (now.getVisibility() == View.VISIBLE) return;
+        if (nowOpen || MusicService.current() == null) return;
+        nowOpen = true;
         now.animate().cancel();
-        now.setVisibility(View.VISIBLE);
-        float h = content.getRootView().getHeight();
-        now.setTranslationY(h * 0.6f);
-        now.setAlpha(0f);
-        now.animate().translationY(0).alpha(1f).setDuration(340).setInterpolator(new DecelerateInterpolator(2.4f)).start();
+        float h = root.getHeight();
+        boolean pulled = now.getVisibility() == View.VISIBLE;
+        if (!pulled) {
+            now.setVisibility(View.VISIBLE);
+            now.setTranslationY(h * 0.6f);
+            now.setAlpha(0f);
+        }
+        long ms = pulled ? 160 + (long) (220 * Math.min(1, now.getTranslationY() / h)) : 340;
+        now.animate().translationY(0).alpha(1f).setDuration(ms).setInterpolator(new DecelerateInterpolator(2.4f)).start();
         nowCoverBox.setScaleX(0.7f);
         nowCoverBox.setScaleY(0.7f);
-        float scale = MusicService.playing() ? 1f : 0.86f;
+        float scale = coverScale(MusicService.playing());
         nowCoverBox.animate().scaleX(scale).scaleY(scale).setStartDelay(60).setDuration(520).setInterpolator(new OvershootInterpolator(1.4f)).start();
+        bigVinyl.settle();
+        peekTo(1, 0, 200, new AccelerateInterpolator(1.5f));
     }
 
     private void closeNow() {
-        if (now.getVisibility() != View.VISIBLE) return;
-        float h = content.getRootView().getHeight();
+        if (!nowOpen) return;
+        nowOpen = false;
+        float h = root.getHeight(), from = now.getTranslationY();
         now.animate().cancel();
-        now.animate().translationY(h * 0.6f).alpha(0f).setDuration(240).setInterpolator(new AccelerateInterpolator(1.8f))
+        now.animate().translationY(Math.max(h * 0.6f, from + h * 0.25f)).alpha(0f).setDuration(240)
+                .setInterpolator(new AccelerateInterpolator(1.8f))
                 .withEndAction(() -> {
+                    if (nowOpen) return;
                     now.setVisibility(View.GONE);
                     now.setTranslationY(0);
                     now.setAlpha(1f);
                 }).start();
+        // the record comes back up from behind the small player
+        peekTo(0, 140, 560, new OvershootInterpolator(1.3f));
+    }
+
+    /** The cover stands up while the song plays and steps back when it is paused; a record just turns or stops. */
+    private float coverScale(boolean playing) {
+        return vinylLook || playing ? 1f : 0.86f;
+    }
+
+    /** Pulling the small player (or its record) up brings the whole player up under the finger. */
+    private final Swipe.Pull opening = new Swipe.Pull() {
+        @Override
+        public boolean wants(float dy) {
+            return dy < 0 && !nowOpen && MusicService.current() != null;
+        }
+
+        @Override
+        public void moved(float dy) {
+            float h = root.getHeight();
+            if (now.getVisibility() != View.VISIBLE) {
+                now.animate().cancel();
+                now.setVisibility(View.VISIBLE);
+                now.setAlpha(1f);
+                bigVinyl.settle();
+            }
+            now.setTranslationY(Math.max(0, Math.min(h, h + dy * 1.4f)));
+            if (peekMove != null) peekMove.cancel();
+            peek.drop = 1 - now.getTranslationY() / h;
+            peek.invalidate();
+        }
+
+        @Override
+        public void ended(float dy, float speed) {
+            float h = root.getHeight(), density = getResources().getDisplayMetrics().density;
+            if (dy < -h * 0.12f || speed < -0.5f * density) {
+                openNow();
+                return;
+            }
+            now.animate().cancel();
+            now.animate().translationY(h).setDuration(220).setInterpolator(new AccelerateInterpolator(1.5f))
+                    .withEndAction(() -> {
+                        if (nowOpen) return;
+                        now.setVisibility(View.GONE);
+                        now.setTranslationY(0);
+                    }).start();
+            peekTo(0, 60, 460, new OvershootInterpolator(1.3f));
+        }
+    };
+
+    /** Pulling the whole player down puts it away. */
+    private final Swipe.Pull closing = new Swipe.Pull() {
+        @Override
+        public boolean wants(float dy) {
+            return dy > 0 && nowOpen;
+        }
+
+        @Override
+        public void moved(float dy) {
+            now.animate().cancel();
+            now.setTranslationY(Math.max(0, dy));
+            if (peekMove != null) peekMove.cancel();
+            peek.drop = 1 - 0.6f * Math.min(1, Math.max(0, dy) / root.getHeight());
+            peek.invalidate();
+        }
+
+        @Override
+        public void ended(float dy, float speed) {
+            float density = getResources().getDisplayMetrics().density;
+            if (dy > now.getHeight() * 0.18f || speed > 0.5f * density) {
+                closeNow();
+                return;
+            }
+            now.animate().translationY(0).setDuration(320).setInterpolator(new OvershootInterpolator(1.1f)).start();
+            peekTo(1, 0, 200, new DecelerateInterpolator());
+        }
+    };
+
+    /** Sinks the peeking record behind the small player (1) or brings it up (0). */
+    private void peekTo(float drop, long delay, long ms, android.animation.TimeInterpolator how) {
+        if (peekMove != null) peekMove.cancel();
+        peekMove = android.animation.ValueAnimator.ofFloat(peek.drop, drop);
+        peekMove.setStartDelay(delay);
+        peekMove.setDuration(ms);
+        peekMove.setInterpolator(how);
+        peekMove.addUpdateListener(a -> {
+            peek.drop = (float) a.getAnimatedValue();
+            peek.invalidate();
+        });
+        peekMove.start();
+    }
+
+    /** Keeps the peeking record standing on the small player's top edge, wherever the bar is. */
+    private void placePeek() {
+        if (peek.getVisibility() != View.VISIBLE) return;
+        float top = column.getTop() + bar.getTop() + bar.getTranslationY();
+        peek.setTranslationY(top - peek.getHeight());
+        peek.setAlpha(bar.getAlpha());
+    }
+
+    /** Cover or record, as Settings says. */
+    private void applyLook() {
+        nowCover.setVisibility(vinylLook ? View.GONE : View.VISIBLE);
+        bigVinyl.setVisibility(vinylLook ? View.VISIBLE : View.GONE);
+        boolean peeking = vinylLook && bar.getVisibility() == View.VISIBLE;
+        if (peeking && peek.getVisibility() != View.VISIBLE) {
+            peek.drop = 1;
+            peek.setVisibility(View.VISIBLE);
+            if (!nowOpen) peekTo(0, 120, 600, new OvershootInterpolator(1.3f));
+        }
+        if (!peeking) peek.setVisibility(View.GONE);
+        // the end of the list can scroll up past the record
+        int under = peeking ? peek.getLayoutParams().height - peek.pad() : 0;
+        list.setClipToPadding(false);
+        list.setPadding(0, 0, 0, under);
+        stats.setClipToPadding(false);
+        stats.setPadding(0, 0, 0, under);
+        float scale = coverScale(MusicService.playing());
+        nowCoverBox.setScaleX(scale);
+        nowCoverBox.setScaleY(scale);
+    }
+
+    // ---- Settings ----
+
+    private View buildSettings() {
+        settings = new FrameLayout(this);
+        settings.setBackgroundColor(0x66000000);
+        settings.setOnClickListener(v -> closeSettings());
+        Swipe.Layout card = new Swipe.Layout(this, LinearLayout.VERTICAL);
+        settingsCard = card;
+        card.swipe = new Swipe(this, new Swipe.Pull() {
+            @Override
+            public boolean wants(float dy) {
+                return dy > 0;
+            }
+
+            @Override
+            public void moved(float dy) {
+                card.setTranslationY(Math.max(0, dy));
+            }
+
+            @Override
+            public void ended(float dy, float speed) {
+                if (dy > card.getHeight() * 0.25f || speed > 0.5f * getResources().getDisplayMetrics().density) closeSettings();
+                else card.animate().translationY(0).setDuration(260).setInterpolator(new OvershootInterpolator(1.1f)).start();
+            }
+        }, null);
+        card.setClickable(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(look.page);
+        float r = look.dp(26);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        card.setBackground(bg);
+        card.setPadding(look.dp(18), look.dp(10), look.dp(18), look.dp(28));
+        View grab = new View(this);
+        grab.setBackground(look.shape(look.dark ? 0x40FFFFFF : 0x30000000, 3));
+        LinearLayout.LayoutParams grl = new LinearLayout.LayoutParams(look.dp(38), look.dp(5));
+        grl.gravity = Gravity.CENTER_HORIZONTAL;
+        grl.bottomMargin = look.dp(12);
+        card.addView(grab, grl);
+        TextView title = look.bold("Settings", 22);
+        title.setPadding(look.dp(4), 0, 0, 0);
+        card.addView(title);
+        TextView what = look.text("The player shows", 14, look.dim);
+        what.setPadding(look.dp(4), look.dp(16), 0, look.dp(10));
+        card.addView(what);
+        LinearLayout pair = look.row();
+        coverTile = lookTile(false);
+        vinylTile = lookTile(true);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1);
+        tl.setMargins(look.dp(4), 0, look.dp(4), 0);
+        pair.addView(coverTile, tl);
+        pair.addView(vinylTile, new LinearLayout.LayoutParams(tl));
+        card.addView(pair);
+        settings.addView(card, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        settings.setVisibility(View.GONE);
+        return settings;
+    }
+
+    /** One way the player can look: a little picture of it (with the song that plays) and its name. */
+    private LinearLayout lookTile(boolean vinyl) {
+        LinearLayout tile = look.column();
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        tile.setPadding(look.dp(10), look.dp(16), look.dp(10), look.dp(14));
+        View pic;
+        if (vinyl) {
+            tileVinyl = new Vinyl(this, look, true);
+            tileVinyl.playing = true;
+            tileVinyl.progress = 0.3f;
+            pic = tileVinyl;
+        } else {
+            tileCover = new ImageView(this);
+            rounded(tileCover, 12);
+            pic = tileCover;
+        }
+        int side = look.dp(vinyl ? 118 : 100);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(side, side);
+        if (!vinyl) pl.setMargins(0, look.dp(9), 0, look.dp(9));
+        tile.addView(pic, pl);
+        TextView name = look.text(vinyl ? "Vinyl" : "Cover", 16, look.ink);
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, look.dp(10), 0, look.dp(2));
+        tile.addView(name);
+        TextView about = look.text(vinyl ? "A record that turns while it plays" : "The album's cover, large", 12, look.dim);
+        about.setGravity(Gravity.CENTER);
+        tile.addView(about);
+        tile.setOnClickListener(v -> {
+            bounce(pic);
+            chooseLook(vinyl);
+        });
+        return tile;
+    }
+
+    private void markTiles() {
+        for (LinearLayout t : new LinearLayout[]{coverTile, vinylTile}) {
+            boolean on = (t == vinylTile) == vinylLook;
+            GradientDrawable d = look.shape(on ? (look.accent & 0x00FFFFFF) | 0x1F000000 : look.bar, 20);
+            if (on) d.setStroke(look.dp(2), look.accent);
+            t.setBackground(look.pressable(d, 20));
+        }
+    }
+
+    private void chooseLook(boolean vinyl) {
+        if (vinyl == vinylLook) return;
+        vinylLook = vinyl;
+        prefs.edit().putString("look", vinyl ? "vinyl" : "cover").apply();
+        markTiles();
+        applyLook();
+    }
+
+    private void openSettings() {
+        Song s = MusicService.current();
+        if (s == null && !songs.isEmpty()) s = songs.get(0);
+        showCover(tileCover, s, 100);
+        tileVinyl.setCover(s == null ? null : covers.get(s.albumId));
+        markTiles();
+        settings.setVisibility(View.VISIBLE);
+        settings.setAlpha(0f);
+        settings.animate().alpha(1f).setDuration(200).start();
+        settingsCard.setTranslationY(look.dp(320));
+        settingsCard.animate().translationY(0).setDuration(380).setInterpolator(new DecelerateInterpolator(2.4f)).start();
+    }
+
+    private void closeSettings() {
+        settingsCard.animate().translationY(settingsCard.getHeight() + look.dp(20)).setDuration(220)
+                .setInterpolator(new AccelerateInterpolator(1.6f)).start();
+        settings.animate().alpha(0f).setDuration(240).withEndAction(() -> {
+            settings.setVisibility(View.GONE);
+            settingsCard.setTranslationY(0);
+        }).start();
     }
 
     private void openList(String title, List<Song> of) {
@@ -736,7 +1042,10 @@ public class MusicActivity extends Activity {
     // ---- the player under the list ----
 
     private View buildBar() {
-        bar = look.row();
+        Swipe.Layout pulled = new Swipe.Layout(this, LinearLayout.HORIZONTAL);
+        pulled.setGravity(Gravity.CENTER_VERTICAL);
+        pulled.swipe = new Swipe(this, opening, null);
+        bar = pulled;
         bar.setPadding(look.dp(10), look.dp(8), look.dp(6), look.dp(8));
         bar.setBackground(look.pressable(look.shape(look.bar, 18), 18));
         barCover = new ImageView(this);
@@ -767,7 +1076,9 @@ public class MusicActivity extends Activity {
     }
 
     private View buildNow() {
-        now = look.column();
+        Swipe.Layout sheet = new Swipe.Layout(this, LinearLayout.VERTICAL);
+        sheet.swipe = new Swipe(this, closing, null);
+        now = sheet;
         now.setBackgroundColor(look.page);
         now.setClickable(true);
         now.setPadding(look.dp(24), look.dp(8), look.dp(24), look.dp(24));
@@ -787,6 +1098,10 @@ public class MusicActivity extends Activity {
             }
         };
         coverBox.addView(nowCover, new FrameLayout.LayoutParams(-1, -1));
+        bigVinyl = new Vinyl(this, look, true);
+        bigVinyl.setOnClickListener(v -> MusicService.toggle());
+        bigVinyl.setContentDescription("Play or pause");
+        coverBox.addView(bigVinyl, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, -2);
         cl.gravity = Gravity.CENTER_HORIZONTAL;
         cl.topMargin = look.dp(16);
@@ -864,17 +1179,20 @@ public class MusicActivity extends Activity {
             bar.setTranslationY(look.dp(90));
             bar.setAlpha(0f);
             bar.animate().translationY(0).alpha(1f).setDuration(420).setInterpolator(new OvershootInterpolator(1.1f)).start();
-        } else if (s == null) {
+            applyLook();
+        } else if (s == null && bar.getVisibility() == View.VISIBLE) {
             bar.setVisibility(View.GONE);
+            applyLook();
         }
         if (s == null) {
             now.setVisibility(View.GONE);
+            nowOpen = false;
             return;
         }
         boolean on = MusicService.playing();
         if (on != shownPlaying || s.id != shownSong) {
             // the cover stands up while it plays and steps back when paused
-            float scale = on ? 1f : 0.86f;
+            float scale = coverScale(on);
             nowCoverBox.animate().scaleX(scale).scaleY(scale).setStartDelay(0).setDuration(480)
                     .setInterpolator(new OvershootInterpolator(on ? 1.6f : 0.8f)).start();
         }
@@ -901,6 +1219,15 @@ public class MusicActivity extends Activity {
         }
         showCover(barCover, s, 44);
         showCover(nowCover, s, 300);
+        Bitmap art = covers.get(s.albumId);
+        bigVinyl.setCover(art);
+        peek.setCover(art);
+        float played = MusicService.position() / (float) Math.max(1, s.duration);
+        for (Vinyl v : new Vinyl[]{bigVinyl, peek}) {
+            if (v.playing != on) v.invalidate();
+            v.playing = on;
+            v.progress = played;
+        }
         int on1 = look.accent, off = look.dim;
         nowShuffle.setImageDrawable(new Look.Glyph("shuffle", MusicService.shuffled() ? on1 : off, look.dp(22)));
         int r = MusicService.repeating();

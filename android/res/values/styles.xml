@@ -14,4 +14,9 @@
     </style>
     <!-- the browser: ordinary Android views, light or dark with the system (values-night) -->
     <style name="MemriumWeb" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+    <!-- Endorphin: the browser's look (light or dark with the system), with a fast-scroll thumb that stays thin until held -->
+    <style name="Endorphin" parent="MemriumWeb">
+        <item name="android:fastScrollThumbDrawable">@drawable/endorphin_thumb</item>
+        <item name="android:fastScrollTrackDrawable">@drawable/endorphin_track</item>
+    </style>
 </resources>
