@@ -2,7 +2,9 @@
 //! a segmented picker, sliders, text / password / number fields, a list with selection and a scroll bar.
 //!   cargo run -p chebrium --release --example widgets_demo -- out_dir     # widgets-light.png, widgets-dark.png
 //! With no folder given it opens as a real window (run it inside the session or a nested compositor).
-//! `DEMO_SCALE=2` renders at twice the resolution; `DEMO_ACCENT=0.95,0.45,0.15` picks the accent.
+//! `DEMO_SCALE=2` renders at twice the resolution; `DEMO_ACCENT=0.95,0.45,0.15` picks the accent; `DEMO_CONTROLS=jelly`
+//! picks the control texture (`keys`, `glass`, `mono`, `pearl`, `jelly` ...); `DEMO_MENU=1` draws the context menu open,
+//! with the pointer on its second row.
 
 use chebrium::app::{self, App, Config, Host, Modifiers, PointerEvt, PointerKind};
 use chebrium::appmenu::{Item, Menu};
@@ -112,7 +114,7 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     // the selection is one accent bar that glides from row to row (and moves with the scrolling)
     let top = ui.ease(0x11A7, 2.0 + v.row as f32 * ROW_H, 20.0);
     let accent = ui.accent;
-    ui.fill([list[0] + 6.0, sc.y(top), list[2] - 6.0 - chebrium::widgets::BAR_ZONE, ROW_H - 2.0], 8.0, accent, 0.92);
+    chebrium::widgets::selection_bar(ui, [list[0] + 6.0, sc.y(top), list[2] - 6.0 - chebrium::widgets::BAR_ZONE, ROW_H - 2.0], 8.0, accent, 1.0);
     for (i, n) in names.iter().enumerate().take(sc.rows(ROW_H, names.len()).end).skip(sc.rows(ROW_H, names.len()).start) {
         let r = [list[0] + 6.0, sc.y(2.0 + i as f32 * ROW_H), list[2] - 6.0 - chebrium::widgets::BAR_ZONE, ROW_H - 2.0];
         // the label turns white as the bar arrives under it
@@ -260,9 +262,17 @@ fn main() {
         })
         .unwrap_or([0.23, 0.55, 1.0]);
     let scale: f32 = std::env::var("DEMO_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    let kind = chebrium::style::ControlKind::parse(&std::env::var("DEMO_CONTROLS").unwrap_or_default());
+    let show_menu = std::env::var_os("DEMO_MENU").is_some();
     for (dark, tag) in [(false, "light"), (true, "dark")] {
         let (mut st, mut gfx) = (State::default(), Gfx::new());
         let mut v = values();
+        let menu_at = [470.0, 190.0];
+        let mut menu = show_menu.then(|| PopMenu::new(menu_at, context_items()));
+        if show_menu {
+            // on "Open in new tab": the menu's rows start a little below where it opens
+            st.pointer_move([menu_at[0] + 60.0, menu_at[1] + 46.0]);
+        }
         let (pw, ph) = ((W as f32 * scale) as usize, (H as f32 * scale) as usize);
         let mut buf = vec![0u8; pw * ph * 4];
         // the eased parts (switches, ticks, knobs) need a moment to arrive
@@ -272,9 +282,14 @@ fn main() {
                 let mut canvas = Canvas::new(&mut buf, pw, ph);
                 let mut painter = SoftDraw::new(&mut canvas, &mut gfx).scaled(scale);
                 let dt = st.begin_frame();
-                let mut ui = Ui::new(&mut painter, &mut st, Style::new(dark, accent), dt);
+                let style = Style::new(dark, accent).with_controls(chebrium::style::Controls { kind, ..Default::default() });
+                let mut ui = Ui::new(&mut painter, &mut st, style, dt);
                 backdrop(&mut ui, dark);
                 window(&mut ui, &mut v);
+                if let Some(m) = menu.as_mut() {
+                    let held = popmenu::shield(&mut ui);
+                    m.draw(&mut ui, held, [W as f32, H as f32]);
+                }
                 let seen = ui.edit_seen;
                 st.end_frame(seen);
             }

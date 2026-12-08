@@ -11,7 +11,7 @@
 //! it keeps), the widgets only remember small things for their motion, keyed by where they are.
 
 use crate::draw::Align;
-use crate::ui::{inside, Cursor, Ui};
+use crate::ui::{inside, texture, Cursor, Ui};
 use std::ops::Range;
 
 // ------------------------------------------------------------------------------------------------------------ text
@@ -104,7 +104,7 @@ pub fn round_button(ui: &mut Ui<'_>, cx: f32, cy: f32, icon: &str, look: Round) 
     let wash = ui.ease(key, if hov { 1.0 } else { 0.0 }, 22.0);
     let colour = look.colour.unwrap_or(ui.ink);
     if look.on {
-        ui.fill(r, d / 2.0, ui.accent, 0.32 * look.alpha);
+        on_plate(ui, r, d / 2.0, 0.32, look.alpha);
     }
     if wash > 0.004 {
         ui.fill(r, d / 2.0, colour, look.wash * wash * look.alpha);
@@ -112,6 +112,29 @@ pub fn round_button(ui: &mut Ui<'_>, cx: f32, cy: f32, icon: &str, look: Round) 
     let glyph_a = if look.enabled { (0.85 + 0.15 * wash) * look.alpha } else { 0.28 * look.alpha };
     ui.glyph(cx, cy, look.glyph, icon, colour, glyph_a);
     ui.click && hov
+}
+
+// ------------------------------------------------------------------------------------------- on and chosen plates
+
+/// The plate under something that is switched on (a toolbar button, a mode, a chosen tile) that keeps its ink label: a
+/// wash of the accent `strength` strong, or pale accent jelly in the `Jelly` texture. Fades with `alpha`.
+pub fn on_plate(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, strength: f32, alpha: f32) {
+    if ui.is_jelly() {
+        let c = texture::jelly_pale(ui.dark, ui.accent, if ui.dark { 0.5 } else { 0.62 });
+        texture::jelly_or_fill(ui, r, radius, c, 0.0, alpha);
+    } else {
+        ui.fill(r, radius, ui.accent, strength * alpha);
+    }
+}
+
+/// The solid bar under the chosen row whose label turns white on it (a menu's highlight, a list's gliding selection), in
+/// `colour` (the accent, or red for a destructive entry): jelly in the `Jelly` texture. Fades with `alpha`.
+pub fn selection_bar(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, colour: [f32; 3], alpha: f32) {
+    if ui.is_jelly() {
+        texture::jelly_or_fill(ui, r, radius, colour, 0.0, alpha);
+    } else {
+        ui.fill(r, radius, colour, 0.92 * alpha);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------ seek bars
@@ -151,13 +174,25 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     let y = cy - h / 2.0;
     ui.fill([r[0], y, r[2], h], h / 2.0, [1.0; 3], 0.24 * alpha);
     let fw = (r[2] * value.clamp(0.0, 1.0)).max(0.0);
+    // jelly while the bar shows whole; over a film, fading with the other controls, it is flat
+    let jelly = ui.is_jelly() && alpha >= 0.98;
     if fw > 0.5 {
-        ui.fill([r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 0.98 * alpha);
+        if jelly {
+            texture::jelly_flat(ui, [r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 1.0);
+        } else {
+            ui.fill([r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 0.98 * alpha);
+        }
     }
     if grown > 0.05 {
         let d = r[3] * 2.0 + 2.0;
         let kx = r[0] + fw;
-        ui.fill([kx - d / 2.0, cy - d / 2.0, d, d], d / 2.0, [1.0; 3], grown * alpha);
+        if jelly {
+            // the jelly knob swells in instead of fading in
+            let s = d * (0.45 + 0.55 * grown);
+            texture::jelly(ui, [kx - s / 2.0, cy - s / 2.0, s, s], s / 2.0, texture::jelly_white(ui.dark), 0.0);
+        } else {
+            ui.fill([kx - d / 2.0, cy - d / 2.0, d, d], d / 2.0, [1.0; 3], grown * alpha);
+        }
     }
     Seek { hover, dragging, at }
 }
@@ -255,7 +290,11 @@ pub fn wave_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
 /// `hovered` is whether the pointer is on it (for a row in a [`scroll_area`], ask [`Scrolled::hit`]).
 pub fn list_row(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, key: u64, hovered: bool, selected: bool) {
     let wash = ui.ease(key, if hovered { 1.0 } else { 0.0 }, 22.0);
-    if selected {
+    if selected && ui.is_jelly() {
+        // pale accent jelly: the row's text stays in ink
+        let c = texture::jelly_pale(ui.dark, ui.accent, if ui.dark { 0.55 } else { 0.68 });
+        texture::jelly(ui, r, radius, c, wash);
+    } else if selected {
         ui.fill(r, radius, ui.accent, 0.28);
     } else if wash > 0.01 {
         ui.fill(r, radius, ui.ink, 0.07 * wash);

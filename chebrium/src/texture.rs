@@ -423,11 +423,27 @@ fn pearl(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, wash: f32) {
 }
 
 /// The colour of neutral jelly (a knob, a button that is not primary).
-fn jelly_white(dark: bool) -> [f32; 3] {
+pub(crate) fn jelly_white(dark: bool) -> [f32; 3] {
     if dark {
         [0.70, 0.72, 0.78]
     } else {
         [0.93, 0.94, 0.96]
+    }
+}
+
+/// `c` thinned towards the surface jelly lies on (white, or the dark page): jelly a label in ink stays readable on, as a
+/// selected row or a button that is on. `k` 0 is `c`, 1 the surface.
+pub(crate) fn jelly_pale(dark: bool, c: [f32; 3], k: f32) -> [f32; 3] {
+    mix(c, if dark { [0.17, 0.18, 0.22] } else { WHITE }, k)
+}
+
+/// Jelly when it shows whole (`alpha` near 1); while it fades in or out, a plain fill of the same colour (jelly is drawn
+/// opaque: its rim and body would show through each other).
+pub(crate) fn jelly_or_fill(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32, alpha: f32) {
+    if alpha >= 0.98 {
+        jelly(ui, r, radius, c, wash);
+    } else if alpha > 0.0 {
+        ui.fill(r, radius, c, alpha);
     }
 }
 
@@ -549,7 +565,7 @@ fn from_oklch([l, ch, hue]: [f32; 3]) -> [f32; 3] {
     })
 }
 /// Jelly lying in a groove (the filled part of a slider): no shadow, the body only.
-fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32) {
+pub(crate) fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32) {
     let (top, bottom) = jelly_body(c, 0.0);
     ui.grad(r, radius, top, bottom, alpha);
 }

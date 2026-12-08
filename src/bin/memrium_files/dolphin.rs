@@ -74,7 +74,7 @@ fn tool(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, enabled: bool, on: bool, key:
     let hov = enabled && ui.hit(r);
     let wash = ui.ease(key, if hov { 1.0 } else { 0.0 }, 24.0);
     if on {
-        ui.fill(r, r[3] / 2.0, accent, 0.22);
+        widgets::on_plate(ui, r, r[3] / 2.0, 0.22, 1.0);
     } else if wash > 0.01 {
         ui.fill(r, r[3] / 2.0, ink, 0.08 * wash);
     }

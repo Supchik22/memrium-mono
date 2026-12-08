@@ -1,7 +1,8 @@
 //! The control textures side by side, with no window: one card per `ControlKind` (buttons, switches, a segmented picker, sliders, a field)
 //! over a wallpaper-like backdrop, in light and dark.
 //!   cargo run -p chebrium --release --example controls_gallery -- out_dir     # controls-light.png, controls-dark.png
-//! Every card has the same layout: the shapes never change between textures, only what they are made of.
+//! Every card has the same layout: the shapes never change between textures, only what they are made of. Below the
+//! controls: check boxes, radio buttons, list rows (one selected), round buttons (one on), a seek bar and a colour slider.
 //!
 //! `GALLERY_ONLY=pearl` renders just the card with that title (a part of it: `pearl` finds "Pearl", `mono - squircle` the squircle one) and
 //! `GALLERY_SCALE=4` renders at four times the resolution: controls-light-pearl.png, controls-dark-pearl.png.
@@ -16,7 +17,7 @@ use chebrium::ui::{State, Ui};
 use std::time::Duration;
 
 const CARD_W: f32 = 360.0;
-const CARD_H: f32 = 352.0;
+const CARD_H: f32 = 560.0;
 const GAP: f32 = 28.0;
 const COLS: usize = 3;
 
@@ -89,11 +90,15 @@ struct Values {
     low: f32,
     high: f32,
     text: String,
+    checks: [bool; 2],
+    radio: usize,
+    seek: f32,
+    hue: f32,
 }
 
 impl Values {
     fn new() -> Values {
-        Values { on: true, off: false, seg: 1, low: 35.0, high: 80.0, text: "Search".into() }
+        Values { on: true, off: false, seg: 1, low: 35.0, high: 80.0, text: "Search".into(), checks: [true, false], radio: 1, seek: 0.42, hue: 0.62 }
     }
 }
 
@@ -121,7 +126,39 @@ fn card(ui: &mut Ui<'_>, x: f32, y: f32, title: &str, note: &str, v: &mut Values
     ui.slider([x + 20.0, r3 + 36.0, 258.0, 20.0], &mut v.high, 0.0, 100.0, "%");
 
     ui.text_field([x + 20.0, r3 + 80.0, CARD_W - 40.0, 32.0], "search", &mut v.text);
-    ui.text_raw(x + 20.0, r3 + 140.0, "Hover and press feel the same in every texture.", 11.0, false, ink, 0.5, Align::Left);
+
+    let r4 = r3 + 132.0;
+    ui.checkbox(x + 20.0, r4, "Sync", &mut v.checks[0]);
+    ui.checkbox(x + 100.0, r4, "Share", &mut v.checks[1]);
+    for (i, l) in ["Day", "Night"].iter().enumerate() {
+        let mut sel = v.radio;
+        ui.radio(x + 190.0 + i as f32 * 80.0, r4, l, &mut sel, i);
+        v.radio = sel;
+    }
+
+    let r5 = r4 + 38.0;
+    for (i, name) in ["Documents", "Pictures", "Music"].iter().enumerate() {
+        let row = [x + 14.0, r5 + i as f32 * 30.0, 180.0, 28.0];
+        chebrium::widgets::list_row(ui, row, 8.0, 40_000 + i as u64, false, i == 1);
+        ui.glyph(row[0] + 18.0, row[1] + 14.0, 15.0, ["folder", "image", "music"][i], ink, 0.85);
+        ui.text_raw(row[0] + 34.0, row[1] + 18.5, name, 12.5, false, ink, 0.92, Align::Left);
+    }
+    use chebrium::widgets::{round_button, Round};
+    for (i, icon) in ["shuffle", "repeat", "heart"].iter().enumerate() {
+        round_button(ui, x + 230.0 + i as f32 * 42.0, r5 + 30.0, icon, Round::ink(34.0).on(i == 1));
+    }
+
+    let r6 = r5 + 106.0;
+    chebrium::widgets::seek_bar(ui, [x + 20.0, r6, CARD_W - 40.0, 4.0], &mut v.seek, 1.0, None);
+    // a rainbow: hue t, full saturation and value
+    ui.gradient_slider([x + 20.0, r6 + 22.0, CARD_W - 40.0, 14.0], &mut v.hue, &|t| {
+        let f = |n: f32| {
+            let k = (n + t * 6.0) % 6.0;
+            1.0 - k.min(4.0 - k).clamp(0.0, 1.0)
+        };
+        [f(5.0), f(3.0), f(1.0)]
+    });
+    ui.text_raw(x + 20.0, r6 + 64.0, "Hover and press feel the same in every texture.", 11.0, false, ink, 0.5, Align::Left);
 }
 
 /// Draw `cards` (index in `NOTES`, cell column, cell row) on a `w` x `h` logical backdrop at `scale`, and save it.

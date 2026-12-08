@@ -616,7 +616,7 @@ impl FilesApp {
             if look.drop {
                 ui.fill(r, 10.0, accent, 0.4);
             } else if look.selected {
-                ui.fill(r, 10.0, accent, 0.24);
+                widgets::on_plate(ui, r, 10.0, 0.24, 1.0);
             } else {
                 ui.fill(r, 10.0, ink, if look.hov { 0.1 } else { 0.055 });
             }

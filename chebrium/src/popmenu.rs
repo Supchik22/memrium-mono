@@ -433,7 +433,7 @@ impl PopMenu {
         let (hy, ha) = (g.y.x, g.a.x.clamp(0.0, 1.0));
         let danger = target.is_some_and(|(_, d)| d);
         if ha > 0.01 {
-            ui.fill([r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS, if danger { DANGER } else { accent }, 0.92 * ha * fade);
+            crate::widgets::selection_bar(ui, [r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS, if danger { DANGER } else { accent }, ha * fade);
         }
         for (i, it) in items.iter().enumerate() {
             let row = rows[i];
@@ -463,7 +463,7 @@ impl PopMenu {
                         }
                     } else {
                         if here {
-                            ui.fill([b[0], cy - ROW / 2.0, b[2], ROW], HL_RADIUS, accent, 0.92 * fade);
+                            crate::widgets::selection_bar(ui, [b[0], cy - ROW / 2.0, b[2], ROW], HL_RADIUS, accent, fade);
                         }
                         ui.text(cx, cy + 4.5, &c.label, FONT, false, if here { [1.0; 3] } else { ink }, 0.95 * fade, Align::Center);
                     }

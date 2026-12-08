@@ -464,6 +464,12 @@ impl<'a> Ui<'a> {
         self.d.glass(r, radius, strength, self.dark);
     }
 
+    /// The controls are the `Jelly` texture: the widgets that draw themselves (a checkbox, a radio, a menu's highlight, a
+    /// selected row ...) are jelly too.
+    pub fn is_jelly(&self) -> bool {
+        self.controls.kind == crate::style::ControlKind::Jelly
+    }
+
     /// Clip what follows to `r` until `pop_clip` (clips nest).
     pub fn push_clip(&mut self, r: [f32; 4]) {
         self.d.push_clip(r);
@@ -736,7 +742,12 @@ impl<'a> Ui<'a> {
         let kx = r[0] + r[2] * v.clamp(0.0, 1.0);
         let cy = r[1] + r[3] / 2.0;
         self.fill([kx - 11.0, cy - 11.0, 22.0, 22.0], 11.0, [0.0; 3], 0.20);
-        self.fill([kx - 10.0, cy - 10.0, 20.0, 20.0], 10.0, [1.0; 3], 1.0);
+        if self.is_jelly() {
+            let white = texture::jelly_white(self.dark);
+            texture::jelly(self, [kx - 10.0, cy - 10.0, 20.0, 20.0], 10.0, white, 0.0);
+        } else {
+            self.fill([kx - 10.0, cy - 10.0, 20.0, 20.0], 10.0, [1.0; 3], 1.0);
+        }
         self.fill([kx - 7.0, cy - 7.0, 14.0, 14.0], 7.0, colour(*v), 1.0);
     }
 
@@ -895,7 +906,13 @@ impl<'a> Ui<'a> {
         self.fill([r[0] + 1.0, r[1] + 1.0, 16.0, 16.0], 4.0, if self.dark { [0.13, 0.13, 0.17] } else { [1.0; 3] }, 1.0 - t);
         if t > 0.01 {
             let grow = 18.0 * (0.55 + 0.45 * t);
-            self.fill([r[0] + (18.0 - grow) / 2.0, r[1] + (18.0 - grow) / 2.0, grow, grow], 5.0 * grow / 18.0, accent, t);
+            let g = [r[0] + (18.0 - grow) / 2.0, r[1] + (18.0 - grow) / 2.0, grow, grow];
+            if self.is_jelly() {
+                // a square of accent jelly that swells in
+                texture::jelly(self, g, 5.0 * grow / 18.0, accent, if hov { 1.0 } else { 0.0 });
+            } else {
+                self.fill(g, 5.0 * grow / 18.0, accent, t);
+            }
             self.glyph(r[0] + 9.0, r[1] + 9.0, 13.0 * (0.6 + 0.4 * t), "check", [1.0; 3], t);
         }
         self.text(x + 28.0, y + 14.5, label, 13.0, false, ink, 0.92, Align::Left);
@@ -919,7 +936,12 @@ impl<'a> Ui<'a> {
         self.fill([x, y + 1.0, 18.0, 18.0], 9.0, ink, if hov { 0.20 } else { 0.13 });
         self.fill([x + 1.0, y + 2.0, 16.0, 16.0], 8.0, if self.dark { [0.13, 0.13, 0.17] } else { [1.0; 3] }, 1.0 - t);
         if t > 0.01 {
-            self.fill([x, y + 1.0, 18.0, 18.0], 9.0, accent, t);
+            if self.is_jelly() {
+                let g = 18.0 * (0.55 + 0.45 * t);
+                texture::jelly(self, [x + 9.0 - g / 2.0, y + 10.0 - g / 2.0, g, g], g / 2.0, accent, if hov { 1.0 } else { 0.0 });
+            } else {
+                self.fill([x, y + 1.0, 18.0, 18.0], 9.0, accent, t);
+            }
             let d = 7.0 * t;
             self.fill([x + 9.0 - d / 2.0, y + 10.0 - d / 2.0, d, d], d / 2.0, [1.0; 3], t);
         }
