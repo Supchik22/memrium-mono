@@ -2047,3 +2047,97 @@ mod colour_tests {
         assert_eq!((own.theme.as_str(), own.plate), ("auto", Plate::Tile));
     }
 }
+
+#[cfg(test)]
+mod appearance_contract {
+    use super::*;
+
+    /// `appearance.toml` is the contract between the shell and every program: the shell writes it (`appearance_text`),
+    /// Chebrium reads it (`chebrium::theme::Appearance::parse`), the Qt style (`qtstyle/chebrium-style.cpp`) reads it too.
+    /// Whatever the shell writes must come back the same on the other side, for every template and every choice.
+    #[test]
+    fn appearance_file_reads_back_as_written() {
+        use chebrium::theme::{Appearance, Decor};
+        // the keys someone reads: Chebrium's `Appearance::parse` and `Chrome::parse`, and two only the Qt style reads
+        const READ_BY_CHEBRIUM: [&str; 30] = [
+            "dark", "accent", "radius", "titlebar", "decoration", "opacity", "language", "glass_tint", "glass_border", "glass_look",
+            "glass_drop", "controls", "controls_depth", "controls_round", "controls_accent", "controls_multi", "controls_thickness",
+            "controls_flavour", "menubar", "corners", "chrome", "chrome_side", "chrome_order", "chrome_shape", "chrome_colors",
+            "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap",
+        ];
+        const READ_BY_QT_STYLE_ONLY: [&str; 2] = ["popup_opacity", "slide"];
+        let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Glass, ControlLook::Frost, ControlLook::Soft, ControlLook::Mono, ControlLook::Pearl, ControlLook::Jelly];
+        let flavours = [ControlFlavour::Plain, ControlFlavour::Halo, ControlFlavour::Edge, ControlFlavour::Aurora, ControlFlavour::Line, ControlFlavour::Tint];
+        // every control texture Chebrium has can be chosen in the shell
+        for k in chebrium::style::ControlKind::ALL {
+            assert!(looks.iter().any(|l| l.kind() == k), "{k:?} has no ControlLook");
+        }
+        for f in chebrium::style::Flavour::ALL {
+            assert!(flavours.iter().any(|c| c.flavour() == f), "{f:?} has no ControlFlavour");
+        }
+        let decos = [DecoKind::Mac, DecoKind::Win11, DecoKind::Aero, DecoKind::Gnome, DecoKind::Minimal, DecoKind::Custom, DecoKind::Strip];
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let all_close = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| close(*x, *y));
+        let mut checked = 0;
+        for (id, _) in PRESETS {
+            let base = preset(id).unwrap_or_else(|| panic!("template {id} does not parse"));
+            for dark in [false, true] {
+                for (i, deco) in decos.into_iter().enumerate() {
+                    for (j, look) in looks.into_iter().enumerate() {
+                        let mut t = base.clone();
+                        t.dark = dark;
+                        t.window.decoration = deco;
+                        t.ui.controls.look = look;
+                        t.ui.controls.flavour = flavours[(i + j) % flavours.len()];
+                        t.ui.controls.accent_pick = j % 2 == 0;
+                        t.ui.controls.multi = (i + j) % 3 == 0;
+                        let text = appearance_text(&t, "uk");
+                        let what = format!("{id}, dark {dark}, {deco:?}, {look:?}");
+                        for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+                            let key = line.split('=').next().unwrap().trim();
+                            assert!(READ_BY_CHEBRIUM.contains(&key) || READ_BY_QT_STYLE_ONLY.contains(&key), "{what}: `{key}` is written but nobody reads it");
+                        }
+                        assert!(text.parse::<toml::Table>().is_ok(), "{what}: not TOML:\n{text}");
+                        let a = Appearance::parse(&text);
+                        assert_eq!(a.dark, dark, "{what}");
+                        assert!(all_close(&a.accent, &t.accent), "{what}: accent {:?} vs {:?}", a.accent, t.accent);
+                        assert!(close(a.radius, t.window.radius) && close(a.titlebar, t.window.titlebar), "{what}: window shape");
+                        assert!(close(a.opacity, t.window.client_opacity.clamp(0.0, 1.0)), "{what}: opacity");
+                        assert!(close(a.corners, t.ui.corners.clamp(0.0, 1.0)), "{what}: corners");
+                        let decor = match deco {
+                            DecoKind::Win11 => Decor::Win11,
+                            DecoKind::Aero => Decor::Aero,
+                            DecoKind::Gnome => Decor::Gnome,
+                            DecoKind::Minimal | DecoKind::Strip => Decor::Minimal,
+                            DecoKind::Mac | DecoKind::Custom => Decor::Mac,
+                        };
+                        assert_eq!(a.decor, decor, "{what}");
+                        assert_eq!(a.language, "uk", "{what}");
+                        let g = &t.glass;
+                        assert!(all_close(&a.glass_tint, &g.tint) && all_close(&a.glass_border, &g.border), "{what}: glass colours");
+                        let look_numbers = [g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation];
+                        assert!(all_close(&a.glass_look, &look_numbers), "{what}: glass {:?} vs {:?}", a.glass_look, look_numbers);
+                        if g.mode == GlassMode::Liquid {
+                            let [p, q, r] = g.drop.uniforms();
+                            let drop: Vec<f32> = p.iter().chain(&q).chain(&r).chain(&[g.contour, g.shade, g.sides]).copied().collect();
+                            assert!(a.glass_drop.is_some_and(|d| all_close(&d, &drop)), "{what}: droplet glass");
+                        } else {
+                            assert_eq!(a.glass_drop, None, "{what}: a style that is no droplet");
+                        }
+                        let c = &t.ui.controls;
+                        assert_eq!((a.controls.kind, a.controls.flavour), (look.kind(), c.flavour.flavour()), "{what}");
+                        assert_eq!((a.controls.accent_pick, a.controls.multi), (c.accent_pick, c.multi), "{what}");
+                        assert!(close(a.controls.depth, c.depth.clamp(0.0, 1.5)) && close(a.controls.round, c.round.clamp(0.0, 1.0)), "{what}: controls");
+                        assert!(close(a.controls.thickness, c.thickness.clamp(0.0, 1.0)), "{what}: thickness");
+                        let menu_bar = t.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu"));
+                        assert_eq!(a.menubar, menu_bar, "{what}");
+                        // the window buttons: written means read whole (one key the reader cannot take drops all of them)
+                        assert_eq!(a.chrome.is_some(), text.contains("\nchrome = true\n"), "{what}: window buttons");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, PRESETS.len() * 2 * 7 * 8);
+    }
+}

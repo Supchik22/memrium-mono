@@ -7,6 +7,28 @@ code goes. `README.md` says what Memrium does and how to run it; `chebrium/docs/
 Keep it true: when a change adds a process, a file other programs read, a D-Bus name or a crate, update the matching
 section here in the same commit.
 
+## The principle: independent, yet integrated
+
+Every Memrium program stands on its own: it builds from its own repository, runs on any Wayland desktop, and no program
+links another one or the compositor. Yet together they behave like one system: a theme switch reaches every window,
+Files is everyone's open/save dialog, a picture opens in View and a song in Endorphin, a program's menus sit in the
+shell's menu bar. Both halves hold because programs meet only through **contracts** (section 5), never through code:
+
+| how they meet | examples |
+|---|---|
+| **starting each other** by binary name with plain arguments (`fsops::own_program`: next to the running executable, else `PATH`) | Files → View, Endorphin, Archive, Convert, Properties; the portal → Files as a dialog, Share |
+| **freedesktop standards** first | `.desktop` + `mimeapps.list` (Open With), `FileManager1`, portals, StatusNotifierItem, MPRIS, notifications, the thumbnail cache, MIME types in drag-and-drop and the clipboard |
+| **Memrium's own contracts** where no standard exists, each documented and with one writer | `appearance.toml` (the look), the AppMenu bus name (menus), app ids `memrium_<name>` (the Dock knows its own), Link exchange folders (phone sync) |
+
+Rules that follow from it:
+
+1. **A partner may be missing.** Every integration has a fallback or hides itself: a file opens with `xdg-open` when
+   View is not installed; a program off Memrium keeps its own menus and default look.
+2. **Integrate through a contract, not a shortcut.** If two programs need to share something new, define it as a file
+   format, a bus interface or a command line in section 5, not as a shared module that one imports from the other.
+3. **Shared code is a library, not a program.** What several programs need (Chebrium, the `core` crates, the format
+   modules of `memrium-de`) has no UI of its own and no knowledge of who calls it.
+
 ## 1. Names
 
 | name | what it is |
@@ -125,8 +147,8 @@ All are Chebrium apps unless noted. "Uses" lists what they take from the `memriu
 
 ## 5. Contracts between parts
 
-Programs never link into each other. They meet through four kinds of contract, and each contract has one owner who
-writes it and documents its format.
+Programs never link into each other (see the principle above). They meet through four kinds of contract, and each
+contract has one owner who writes it and documents its format.
 
 ### 5.1 Files
 
@@ -137,7 +159,7 @@ owner of each file:
 |---|---|---|
 | `config.toml` | shell (Settings) | shell; `memrium_portal` |
 | `themes/*.toml` | user / Settings | shell |
-| `appearance.toml` | shell, written on every look change | every Chebrium program (`chebrium::theme::Appearance`, watched live); `CHEBRIUM_APPEARANCE` overrides the path |
+| `appearance.toml` | shell, written on every look change (`theme::appearance_text`) | every Chebrium program (`chebrium::theme::Appearance`, watched live; `CHEBRIUM_APPEARANCE` overrides the path), the Qt style; the test `theme::appearance_contract` checks every template reads back as written and every key has a reader |
 | `gtk-memrium.css` | shell (`src/gtkcss.rs`) | GTK programs |
 | `files.toml` | `memrium_files` | `memrium_files` (watched live), the shell's desktop icons |
 | `app-rules.toml`, `soft-apps.txt` | shell | shell (per-app rules, fractional-scale fixes) |
@@ -255,8 +277,8 @@ Places where the code does not yet follow the rules above, in rough order of val
   logic programs use: `apps`, `mimeapps`, `fsops`, `thumbs`, `files`, `archive` …) and the shell would make rule 2
   checked by the compiler.
 * **`state.rs` is 6 800 lines.** Natural pieces: input routing, focus/stacking, interactive move/resize.
-* **Two theme readers.** `memrium_de::theme` (the full theme) and `chebrium::theme` (the exported appearance) must agree
-  on `appearance.toml` (`theme::appearance_text` writes it, `chebrium::theme::Appearance::load` reads it); no test writes
-  with one and reads with the other.
+* **Files offers what may not be there.** "Convert to…", "Compress" and "Properties" start `memrium_convert`,
+  `memrium_archive` and `memrium_props` without checking they are installed; with the program missing the entry does
+  nothing (rule 1 of the principle). Opening a file already falls back to `xdg-open`.
 * **Docs drift.** `README.md` lists only part of the programs, and `CONCEPT.md` (the original concept) has a roadmap
   from the first weeks; this file is the current map.
