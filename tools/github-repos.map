@@ -34,6 +34,7 @@ filter  memrium-paint  src/main.rs  /^#\[path = "\.\.\/memrium_term\/fonts\.rs"\
 # the shell and the library every program shares: the rest of src/, without the programs that live elsewhere
 memrium  src/  src/  bin/memrium_archive/ bin/memrium_calc/ bin/memrium_convert/ bin/memrium_files/ bin/memrium_icons/ bin/memrium_monitor/ bin/memrium_paint/ bin/memrium_snake/ bin/memrium_term/ bin/memrium_view/ bin/memrium_askpass/ bin/memrium_blink/ bin/memrium_chess/ bin/memrium_endorphin/ bin/memrium_legramium/ bin/memrium_lightsout/ bin/memrium_maps/ bin/memrium_notes/ bin/memrium_packages/ bin/memrium_phone/ bin/memrium_tictactoe/ bin/memrium_web/
 memrium  examples/   examples/
+memrium  docs/       docs/
 memrium  session/    session/
 memrium  tools/      tools/
 memrium  themes/     themes/
