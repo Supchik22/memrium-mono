@@ -432,18 +432,19 @@ fn jelly_white(dark: bool) -> [f32; 3] {
 }
 
 /// Jelly in colour `c`, like the plates of the Memrium icons (`examples/jelly_disc.rs` in the desktop renders one with the
-/// icon renderer): a soft shadow of its own colour, a light rim that is thicker at the bottom (light coming through the
+/// icon renderer), with no shadow at all: a light rim that is thicker at the bottom (light coming through the
 /// jelly), a body light at the top and deep at the bottom, `wash` (0..1, the
 /// pointer on it) lights it a little.
 pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) {
     let h = r[3].max(1.0);
     let k = (h / 30.0).clamp(0.5, 3.0);
     let lum = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-    // the shadow takes the jelly's colour, darker; neutral jelly casts a cool grey one
-    let cast = if lum > 0.8 { shade(ui.dark) } else { mix(c, BLACK, 0.55) };
-    let strength = if ui.dark { 0.55 } else if lum > 0.8 { 0.16 } else { 0.30 };
-    shadow(ui, r, radius, 0.0, 1.6 * k, 4.5 * k, cast, strength + 0.08 * wash);
     let lift = 0.06 * wash;
+    // with no shadow, pale jelly needs a hairline to stand off a pale page
+    if lum > 0.8 {
+        let o = ui.dev_px(1.0);
+        ui.fill([r[0] - o, r[1] - o, r[2] + 2.0 * o, r[3] + 2.0 * o], radius + o, if ui.dark { BLACK } else { ui.ink }, if ui.dark { 0.35 } else { 0.13 });
+    }
     // the rim: the whole shape in a light tint; the body over it leaves more of it below than above
     let e = ui.dev_px(1.0).max(0.6 * k);
     ui.grad(r, radius, mix(c, WHITE, 0.30), mix(c, WHITE, 0.62), 1.0);
