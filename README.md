@@ -12,8 +12,10 @@ icons, wallpapers) is data you can change live from the Settings window. See `to
 nix-shell --run 'cargo build --release'
 ```
 
-The workspace has two crates: **`chebrium`**, the UI/UX toolkit shared by every program (below), and
-**`memrium-de`**, the desktop itself (compositor, shell, apps) built on top of it.
+The two main crates are **`chebrium`**, the UI/UX toolkit shared by every program (below), and **`memrium-de`**, the
+desktop itself (compositor, shell, apps) built on top of it; the secret service, desk widgets, Link, Music and the phone
+app are crates of their own. **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** is the map: processes, crates, the files
+and D-Bus names programs share, and where new code goes.
 
 Binaries in `target/release/`:
 
