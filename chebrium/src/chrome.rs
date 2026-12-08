@@ -144,6 +144,20 @@ pub fn button_room(host: &Host) -> [f32; 2] {
     }
 }
 
+/// How far in from the window's right edge the middle of the outermost button there is (0 when they sit at the left): a
+/// list that runs up to the edge puts its scroll bar under it, so the two stand in one line.
+pub fn edge_button_inset(host: &Host) -> f32 {
+    if let Some(c) = &host.appearance.chrome {
+        return if c.right { c.margin + c.hit[0] / 2.0 } else { 0.0 };
+    }
+    match host.appearance.decor {
+        Decor::Mac => 0.0,
+        Decor::Gnome => 24.0,
+        Decor::Kde => 21.0,
+        _ => 23.0,
+    }
+}
+
 /// The buttons of the window in the desktop's style, laid out from the window's `x0..x1` and centred on `cy`. `alpha` fades
 /// them (an overlay that hides). Returns true when a press was on one of them.
 pub fn controls(ui: &mut Ui<'_>, host: &mut Host, x0: f32, x1: f32, cy: f32, alpha: f32) -> bool {
