@@ -121,7 +121,7 @@ impl Web {
         if marks {
             self.marks_bar(ui, [8.0, tall - 3.0, w - 16.0, 28.0], host);
         }
-        ui.fill([0.0, bottom - 1.0, w, 1.0], 0.0, ink, 0.1);
+        chebrium::widgets::hline(ui, [0.0, bottom - 1.0, w, 1.0]);
         if t.loading {
             let accent = ui.accent;
             ui.fill([0.0, bottom - 2.0, w * t.progress.clamp(0.05, 1.0), 2.0], 0.0, accent, 1.0);
@@ -173,7 +173,7 @@ impl Web {
         if marks {
             self.marks_bar(ui, [8.0, STRIP + TOOL - 3.0, w - 16.0, 28.0], host);
         }
-        ui.fill([0.0, bottom - 1.0, w, 1.0], 0.0, ink, 0.1);
+        chebrium::widgets::hline(ui, [0.0, bottom - 1.0, w, 1.0]);
         if t.loading {
             let accent = ui.accent;
             ui.fill([0.0, bottom - 2.0, w * t.progress.clamp(0.05, 1.0), 2.0], 0.0, accent, 1.0);

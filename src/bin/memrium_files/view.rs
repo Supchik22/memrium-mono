@@ -671,7 +671,7 @@ impl FilesApp {
         let head = l.head;
         let dol = self.dolphin();
         let (size_x, date_x, kind_x, _) = self.columns(l.list);
-        ui.fill([head[0] + 8.0, head[1] + head[3] - 1.0, head[2] - 16.0, 1.0], 0.0, ink, 0.10);
+        chebrium::widgets::hline(ui, [head[0] + 8.0, head[1] + head[3] - 1.0, head[2] - 16.0, 1.0]);
         let mut sort_to = None;
         let (sort, desc) = (self.prefs.sort, self.prefs.sort_desc);
         let top_h = head[1];
@@ -727,7 +727,7 @@ impl FilesApp {
         let tw = ((r[2] - 16.0 - plus_w) / n as f32).min(240.0);
         self.tab_rects.clear();
         if dol {
-            ui.fill([r[0], r[1] + r[3] - 1.0, r[2], 1.0], 0.0, ink, 0.12);
+            chebrium::widgets::hline(ui, [r[0], r[1] + r[3] - 1.0, r[2], 1.0]);
         }
         let mut go = None;
         let mut close = None;
@@ -880,7 +880,7 @@ impl FilesApp {
         // ---- the labelled action row: New, Cut, Copy, Paste, Rename, Delete (the Explorer look)
         let act = l.top - TOP_H;
         if act > 0.0 {
-            ui.fill([side_w + 8.0, TOP_H + act - 1.0, w - side_w - 16.0, 1.0], 0.0, ink, 0.07);
+            chebrium::widgets::hline(ui, [side_w + 8.0, TOP_H + act - 1.0, w - side_w - 16.0, 1.0]);
             let (one, some) = (sel_n == 1, sel_n > 0);
             let acts: [(&str, &str, bool, u32); 6] = [
                 ("folder-plus", "New", !computer, cmd::NEW_FOLDER),
@@ -1081,7 +1081,7 @@ impl FilesApp {
     fn dialog_bar(&mut self, ui: &mut Ui<'_>, bar: [f32; 4], host: &mut Host) {
         let (ink, foot) = (ui.ink, bar[3]);
         let can = self.can_accept();
-        ui.fill([bar[0], bar[1], bar[2], 1.0], 0.0, ink, 0.10);
+        chebrium::widgets::hline(ui, [bar[0], bar[1], bar[2], 1.0]);
         let by = bar[1] + (foot - 32.0) / 2.0;
         let mut x = bar[0] + bar[2] - 16.0;
         let (mut cancel, mut ok, mut cycle) = (false, false, false);
@@ -1400,7 +1400,7 @@ impl FilesApp {
         let kind = fit(ui, &kind, 12.0, false, r[2] - 40.0);
         ui.text_raw(r[0] + 20.0, r[1] + 52.0, &kind, 12.0, false, ink, 0.55, Align::Left);
         let list = [r[0] + 10.0, r[1] + 66.0, r[2] - 20.0, r[3] - 66.0 - 104.0];
-        ui.fill([list[0], list[1] - 1.0, list[2], 1.0], 0.0, ink, 0.08);
+        chebrium::widgets::hline(ui, [list[0], list[1] - 1.0, list[2], 1.0]);
         let n = p.list.len();
         let row_h = 42.0;
         let mut scroll = p.scroll;

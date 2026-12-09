@@ -197,6 +197,13 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     Seek { hover, dragging, at }
 }
 
+/// A hairline across `r` (its height is the line): a divider between a header and a list, or two groups. The same faint
+/// ink in every program, a little stronger in the dark.
+pub fn hline(ui: &mut Ui<'_>, r: [f32; 4]) {
+    let (ink, a) = (ui.ink, if ui.dark { 0.12 } else { 0.085 });
+    ui.fill(r, 0.0, ink, a);
+}
+
 /// A pale well behind a group of controls (a toolbar pill, a search box): in the `Jelly` texture a flat well with jelly's
 /// chromatic rim, in the others a faint wash of ink.
 pub fn well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {

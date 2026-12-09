@@ -297,7 +297,7 @@ impl Web {
         let (mut site_on, mut all_on) = (on_here, everywhere);
         f.toggle(ui, "Block on this site", &mut site_on);
         f.toggle(ui, "Block on all sites", &mut all_on);
-        ui.fill([r[0] + 16.0, r[1] + 145.0, width - 32.0, 1.0], 0.0, ink, 0.1);
+        chebrium::widgets::hline(ui, [r[0] + 16.0, r[1] + 145.0, width - 32.0, 1.0]);
         let status = fit(ui, &self.shield.status(), 11.5, false, width - 130.0);
         ui.text_raw(r[0] + 16.0, r[1] + 177.0, &status, 11.5, false, ink, 0.6, Align::Left);
         if !self.shield.busy() && ui.button([r[0] + width - 96.0, r[1] + 158.0, 80.0, 28.0], "Update", false) {

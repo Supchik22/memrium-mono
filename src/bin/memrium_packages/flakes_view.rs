@@ -391,7 +391,7 @@ impl PackagesApp {
                             let target = flakes::installable(&f, &system, n);
                             let have = self.flakes.installed(&f, &system, n).map(|e| e.name.clone());
                             let confirm = self.flakes.confirm.as_deref() == Some(target.as_str());
-                            ui.fill([x, area.y(y), cw, 1.0], 0.0, ink, 0.08);
+                            chebrium::widgets::hline(ui, [x, area.y(y), cw, 1.0]);
                             let name = fit(ui, n, 13.0, have.is_some(), cw - 96.0);
                             ui.text_raw(x, area.y(y + 23.0), &name, 13.0, have.is_some(), ink, 0.92, Align::Left);
                             let b = [x + cw - 86.0, area.y(y + 5.0), 86.0, 26.0];

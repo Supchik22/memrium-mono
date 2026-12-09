@@ -838,7 +838,7 @@ impl PackagesApp {
             y += 40.0 + 6.0;
         }
         y += 12.0;
-        ui.fill([x, y - 6.0, cw, 1.0], 0.0, ink, 0.08);
+        chebrium::widgets::hline(ui, [x, y - 6.0, cw, 1.0]);
         y += 12.0;
 
         // the facts
@@ -1178,7 +1178,7 @@ impl PackagesApp {
         }
         // the line with all the ticked ones
         let fy = card[1] + card[3] - foot_h;
-        ui.fill([x, fy - 4.0, cw, 1.0], 0.0, ink, 0.08);
+        chebrium::widgets::hline(ui, [x, fy - 4.0, cw, 1.0]);
         let what = if self.picked.is_empty() { "Your plugins in configuration.nix" } else { "configuration.nix with the ones picked" };
         ui.text(x + 2.0, fy + 13.0, what, 11.0, true, ink, 0.5, Align::Left);
         let r = [x, fy + 20.0, cw, 72.0];

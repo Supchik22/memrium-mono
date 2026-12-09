@@ -184,7 +184,7 @@ impl App for PropsApp {
             None => std::fs::metadata(&self.path).map(|m| format!("{} · {}", kind.label(), human_size(m.len()))).unwrap_or_default(),
         };
         ui.text(PAD + 62.0, 56.0, &sub, 12.5, false, ink, 0.6, Align::Left);
-        ui.fill([0.0, HEAD_H - 1.0, w, 1.0], 0.0, ink, 0.09);
+        chebrium::widgets::hline(ui, [0.0, HEAD_H - 1.0, w, 1.0]);
 
         let view = [0.0, HEAD_H, w, h - HEAD_H];
         let rows: usize = self.sections.iter().map(|(_, r)| r.len()).sum();

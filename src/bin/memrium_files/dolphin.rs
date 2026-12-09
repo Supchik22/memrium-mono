@@ -44,7 +44,7 @@ pub fn backgrounds(ui: &mut Ui<'_>, l: &Lay) {
     // the header bar is a band of its own over the paper, with a hairline under it
     if l.header[3] > 0.0 {
         ui.fill(l.header, 0.0, ink, if dark { 0.05 } else { 0.035 });
-        ui.fill([l.header[0], l.header[1] + l.header[3] - 1.0, l.header[2], 1.0], 0.0, ink, 0.08);
+        chebrium::widgets::hline(ui, [l.header[0], l.header[1] + l.header[3] - 1.0, l.header[2], 1.0]);
     }
     if l.info[2] > 0.0 {
         ui.fill([l.info[0], l.info[1] + 12.0, 1.0, l.info[3] - 24.0], 0.0, ink, 0.08);
@@ -360,7 +360,7 @@ impl FilesApp {
     pub fn dolphin_find(&mut self, ui: &mut Ui<'_>, l: &Lay) {
         let ink = ui.ink;
         let r = l.find;
-        ui.fill([r[0], r[1] + r[3] - 1.0, r[2], 1.0], 0.0, ink, 0.08);
+        chebrium::widgets::hline(ui, [r[0], r[1] + r[3] - 1.0, r[2], 1.0]);
         let fw = (r[2] - 240.0).clamp(160.0, 520.0);
         let fr = [r[0] + 12.0, r[1] + 7.0, fw, r[3] - 14.0];
         self.query_field(ui, fr);
