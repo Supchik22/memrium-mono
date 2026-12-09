@@ -3,7 +3,7 @@
 //!   cargo run -p chebrium --release --example widgets_demo -- out_dir     # widgets-light.png, widgets-dark.png
 //! With no folder given it opens as a real window (run it inside the session or a nested compositor).
 //! `DEMO_SCALE=2` renders at twice the resolution; `DEMO_ACCENT=0.95,0.45,0.15` picks the accent; `DEMO_CONTROLS=jelly`
-//! picks the control texture, `DEMO_SWITCH=handle` the switch look (both can also be picked in the window) (`keys`, `glass`, `mono`, `pearl`, `jelly` ...); `DEMO_MENU=1` draws the context menu open,
+//! picks the control texture, `DEMO_SWITCH=handle` the switch look, `DEMO_BACKDROP=ocean` the sky, `DEMO_DARK=1` the dark look (both can also be picked in the window) (`keys`, `glass`, `mono`, `pearl`, `jelly` ...); `DEMO_MENU=1` draws the context menu open,
 //! with the pointer on its second row.
 
 use chebrium::app::{self, App, Config, Host, Modifiers, PointerEvt, PointerKind};
@@ -43,20 +43,36 @@ struct Values {
     /// the texture and the switch look being shown (the pickers at the top)
     tex: usize,
     sw: usize,
+    /// the backdrop behind the window, and light (0) or dark (1)
+    bg: usize,
+    night: usize,
 }
+
+const BACKDROPS: [&str; 5] = ["Sunset", "Ocean", "Forest", "Paper", "Night"];
 
 const TEXTURES: [&str; 6] = ["Keys", "Glass", "Soft", "Mono", "Pearl", "Jelly"];
 const SWITCHES: [&str; 5] = ["Texture", "Classic", "Handle", "Ring", "Tick"];
 
-fn backdrop(ui: &mut Ui<'_>, dark: bool) {
-    let (top, bottom) = if dark { ([0.10, 0.10, 0.24], [0.33, 0.14, 0.34]) } else { ([1.0, 0.72, 0.52], [0.98, 0.55, 0.62]) };
+fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
+    // (top, bottom, the sun / moon, the hill): a few skies to see the glass and the translucent parts over
+    let (top, bottom, orb, hill) = match which {
+        0 if dark => ([0.10, 0.10, 0.24], [0.33, 0.14, 0.34], [0.75, 0.80, 1.0], [0.18, 0.12, 0.36]),
+        0 => ([1.0, 0.72, 0.52], [0.98, 0.55, 0.62], [1.0, 0.93, 0.55], [0.45, 0.32, 0.62]),
+        1 => ([0.55, 0.85, 0.98], [0.10, 0.45, 0.78], [1.0, 1.0, 0.85], [0.05, 0.25, 0.50]),
+        2 => ([0.78, 0.92, 0.62], [0.16, 0.50, 0.38], [1.0, 0.97, 0.72], [0.07, 0.30, 0.24]),
+        3 => ([0.96, 0.95, 0.92], [0.88, 0.86, 0.82], [0.99, 0.98, 0.95], [0.80, 0.78, 0.74]),
+        _ => ([0.02, 0.02, 0.05], [0.07, 0.07, 0.14], [0.55, 0.60, 0.75], [0.04, 0.04, 0.09]),
+    };
     ui.grad([0.0, 0.0, W as f32, H as f32], 0.0, top, bottom, 1.0);
-    ui.fill([W as f32 - 220.0, 20.0, 150.0, 150.0], 75.0, if dark { [0.75, 0.80, 1.0] } else { [1.0, 0.93, 0.55] }, 0.9);
-    ui.fill([-100.0, H as f32 - 120.0, W as f32 * 0.7, 320.0], 160.0, if dark { [0.18, 0.12, 0.36] } else { [0.45, 0.32, 0.62] }, 0.9);
+    ui.fill([W as f32 - 220.0, 20.0, 150.0, 150.0], 75.0, orb, 0.9);
+    ui.fill([-100.0, H as f32 - 120.0, W as f32 * 0.7, 320.0], 160.0, hill, 0.9);
 }
 
 fn window(ui: &mut Ui<'_>, v: &mut Values) {
     let (x0, y0, w, h) = (30.0, 30.0, W as f32 - 60.0, H as f32 - 60.0);
+    // light or dark is the picker's, not the desktop's
+    ui.dark = v.night == 1;
+    ui.ink = if ui.dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
     let ink = ui.ink;
     // what is shown is what the pickers say (the desktop's own look is not used in this window)
     ui.controls.kind = chebrium::style::ControlKind::parse(&TEXTURES[v.tex].to_lowercase());
@@ -67,10 +83,13 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
     let cw = w / 2.0 - 44.0;
     // the pickers: the look of every control below, and of the switches alone
-    ui.text(x0 + w - 28.0 - 372.0, y0 + 30.0, "Texture", 11.0, true, ink, 0.5, Align::Left);
-    ui.segmented([x0 + w - 28.0 - 300.0, y0 + 16.0, 300.0, 26.0], &TEXTURES, &mut v.tex);
-    ui.text(x0 + w - 28.0 - 372.0, y0 + 64.0, "Switch", 11.0, true, ink, 0.5, Align::Left);
-    ui.segmented([x0 + w - 28.0 - 300.0, y0 + 50.0, 300.0, 26.0], &SWITCHES, &mut v.sw);
+    let px = x0 + w - 28.0 - 300.0;
+    for (i, (label, names, sel)) in [("Texture", &TEXTURES[..], &mut v.tex), ("Switch", &SWITCHES[..], &mut v.sw), ("Background", &BACKDROPS[..], &mut v.bg)].into_iter().enumerate() {
+        let y = y0 + 10.0 + i as f32 * 28.0;
+        ui.text(px - 12.0, y + 15.0, label, 11.0, true, ink, 0.5, Align::Right);
+        ui.segmented([px, y, 300.0, 22.0], names, sel);
+    }
+    ui.segmented([c1 + 130.0, y0 + 24.0, 130.0, 24.0], &["Light", "Dark"], &mut v.night);
 
     // ---- left column
     ui.section(c1, y0 + 100.0, "BUTTONS");
@@ -203,10 +222,10 @@ impl Demo {
 
 impl App for Demo {
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
-        let dark = ui.dark;
+        let dark = self.v.night == 1;
         // an open menu is over everything: the widgets under it do not see the pointer
         let held = self.menu.as_ref().map(|_| popmenu::shield(ui));
-        backdrop(ui, dark);
+        backdrop(ui, dark, self.v.bg);
         window(ui, &mut self.v);
         if held.is_none() && self.v.drop_clicked {
             let r = self.v.drop_rect;
@@ -261,7 +280,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 5), sw: pick(&SWITCHES, "DEMO_SWITCH", 0) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 5), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize }
 }
 
 fn main() {
@@ -302,7 +321,8 @@ fn main() {
                 let dt = st.begin_frame();
                 let style = Style::new(dark, accent).with_controls(chebrium::style::Controls::default());
                 let mut ui = Ui::new(&mut painter, &mut st, style, dt);
-                backdrop(&mut ui, dark);
+                v.night = dark as usize;
+                backdrop(&mut ui, dark, v.bg);
                 window(&mut ui, &mut v);
                 if let Some(m) = menu.as_mut() {
                     let held = popmenu::shield(&mut ui);
