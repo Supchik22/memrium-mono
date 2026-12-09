@@ -834,12 +834,6 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// A round domed knob with a pale ring and a shadow, like the keys of the calculator (`c` its centre, `d` its width);
-    /// a flat disc when the controls are flat.
-    fn knob(&mut self, c: [f32; 2], d: f32, wash: f32) {
-        self.knob_wh(c, d, d, wash);
-    }
-
     /// A knob `w` wide and `h` tall: a disc when they are equal, a squashed pill when it is wider (slim controls).
     fn knob_wh(&mut self, c: [f32; 2], w: f32, h: f32, wash: f32) {
         let r = [c[0] - w / 2.0, c[1] - h / 2.0, w, h];
@@ -1473,7 +1467,7 @@ impl<'a> Ui<'a> {
             let near = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
             let hover = self.ease(base + 1 + i as u64, if hov && !selected { 1.0 } else { 0.0 }, 22.0);
             // on an accent-coloured pill the label is white
-            let on_pill = if matches!(self.controls.kind, crate::style::ControlKind::Mono | crate::style::ControlKind::Pearl | crate::style::ControlKind::Jelly) { texture::on_solid(self) } else if accent_pick { [1.0; 3] } else { self.ink };
+            let on_pill = if matches!(self.controls.kind, crate::style::ControlKind::Mono | crate::style::ControlKind::Jelly) { texture::on_solid(self) } else if accent_pick { [1.0; 3] } else { self.ink };
             let text = [0, 1, 2].map(|c| self.ink[c] + (on_pill[c] - self.ink[c]) * near);
             self.text(sr[0] + sr[2] / 2.0, sr[1] + sr[3] / 2.0 + 4.5, o, 12.0, selected, text, 0.72 + 0.28 * near + 0.1 * hover, Align::Center);
             if self.click && hov && !selected {

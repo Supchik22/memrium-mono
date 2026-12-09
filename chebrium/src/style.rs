@@ -9,41 +9,34 @@ pub enum ControlKind {
     Keys,
     /// flat fills
     Flat,
-    /// clear glass: a pale gradient, a bright rim and a highlight on top, like the shell's Liquid Glass
-    Glass,
     /// frosted plates: even, matte, a hairline rim and a wide soft shadow, nothing glossy
     Frost,
-    /// clay: the same stuff as the surface, pressed up from it with a light edge and a dark one
-    Soft,
     /// ink and paper: ring knobs, pale beds, outlined fields and cards; the accent for what is on or chosen (with a graphite accent it is
     /// plain black and white)
     Mono,
-    /// between Keys and Mono: white pearls, softly domed, on pale flat grooves; the accent where something is on or chosen
-    Pearl,
     /// jelly, like the plates of the Memrium icons: a body light at the top and deep at the bottom, light coming through
     /// its lower edge, a soft shadow in its own colour; the accent for what is on or chosen, white jelly for the rest
     Jelly,
 }
 
 impl ControlKind {
-    pub const ALL: [ControlKind; 8] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Glass, ControlKind::Frost, ControlKind::Soft, ControlKind::Mono, ControlKind::Pearl, ControlKind::Jelly];
+    pub const ALL: [ControlKind; 5] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Frost, ControlKind::Mono, ControlKind::Jelly];
 
     /// The name it has in the look file the shell writes (`controls = "glass"`).
     pub fn name(self) -> &'static str {
         match self {
             ControlKind::Keys => "keys",
             ControlKind::Flat => "flat",
-            ControlKind::Glass => "glass",
             ControlKind::Frost => "frost",
-            ControlKind::Soft => "soft",
             ControlKind::Mono => "mono",
-            ControlKind::Pearl => "pearl",
             ControlKind::Jelly => "jelly",
         }
     }
 
     /// The kind a name stands for; an unknown one is `Keys`.
     pub fn parse(s: &str) -> ControlKind {
+        // (the removed textures become Jelly, the look they were most often swapped for)
+        let s = if matches!(s, "glass" | "soft" | "pearl") { "jelly" } else { s };
         ControlKind::ALL.into_iter().find(|k| k.name() == s).unwrap_or_default()
     }
 }

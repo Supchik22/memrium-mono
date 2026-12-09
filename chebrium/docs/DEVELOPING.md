@@ -131,7 +131,7 @@ Use these instead of drawing your own; they keep the programs alike.
 - `widgets::jelly_button(ui, cx, cy, d, "play", colour /*None: accent*/, alpha) -> pressed`: a program's main round
   button in coloured jelly (the `Jelly` texture's material, like the Memrium icon plates); swells under the pointer,
   gives when pressed, whatever texture the rest has.
-- Control textures (`ControlKind`, chosen by the user in Settings › Style): Keys, Flat, Glass, Frost, Soft, Mono, Pearl,
+- Control textures (`ControlKind`, chosen by the user in Settings › Style): Keys, Flat, Frost, Mono,
   Jelly. A program draws controls with `ui.button`, `ui.slider`, `ui.segmented` ... and gets the texture for free.
 - `widgets::fit(ui, text, size, bold, max_w)` / `fit_start(..)`: text cut with an ellipsis at the end / start.
 - `widgets::facts_panel(ui, x, y, w, &[("Name", value)])`: glass card of name/value lines (photo or film details).

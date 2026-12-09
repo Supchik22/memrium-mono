@@ -844,17 +844,12 @@ pub enum ControlLook {
     #[default]
     Keys,
     Flat,
-    /// clear glass with a bright rim
-    Glass,
     /// matte frosted plates with a soft shadow
     Frost,
-    /// clay pressed up from the surface
-    Soft,
     /// ink and paper
     Mono,
-    /// white pearls with the accent where something is on
-    Pearl,
-    /// jelly like the icon plates, the accent where something is on
+    /// jelly like the icon plates, the accent where something is on (the removed Glass, Soft and Pearl read as this)
+    #[serde(alias = "glass", alias = "soft", alias = "pearl")]
     Jelly,
 }
 
@@ -921,11 +916,8 @@ impl ControlLook {
         match self {
             ControlLook::Keys => K::Keys,
             ControlLook::Flat => K::Flat,
-            ControlLook::Glass => K::Glass,
             ControlLook::Frost => K::Frost,
-            ControlLook::Soft => K::Soft,
             ControlLook::Mono => K::Mono,
-            ControlLook::Pearl => K::Pearl,
             ControlLook::Jelly => K::Jelly,
         }
     }
@@ -2062,7 +2054,7 @@ mod appearance_contract {
             "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap", "chrome_jelly", "controls_slider", "controls_check", "controls_radio", "controls_button", "controls_field",
         ];
         const READ_BY_QT_STYLE_ONLY: [&str; 2] = ["popup_opacity", "slide"];
-        let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Glass, ControlLook::Frost, ControlLook::Soft, ControlLook::Mono, ControlLook::Pearl, ControlLook::Jelly];
+        let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Frost, ControlLook::Mono, ControlLook::Jelly];
         let flavours = [ControlFlavour::Plain, ControlFlavour::Halo, ControlFlavour::Edge, ControlFlavour::Aurora, ControlFlavour::Line, ControlFlavour::Tint];
         // every control texture Chebrium has can be chosen in the shell
         for k in chebrium::style::ControlKind::ALL {
@@ -2134,6 +2126,6 @@ mod appearance_contract {
                 }
             }
         }
-        assert_eq!(checked, PRESETS.len() * 2 * 7 * 8);
+        assert_eq!(checked, PRESETS.len() * 2 * 7 * looks.len());
     }
 }

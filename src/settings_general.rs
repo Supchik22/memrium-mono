@@ -275,7 +275,7 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
     ui.section(px, cy + 26.0, "CONTROLS");
     let c = &mut ctx.theme.ui.controls;
     let mut f = Form::new(px, cy + 60.0, pw, 46.0);
-    f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Glass, "Glass"), (ControlLook::Frost, "Frost"), (ControlLook::Soft, "Soft"), (ControlLook::Mono, "Mono"), (ControlLook::Pearl, "Pearl"), (ControlLook::Jelly, "Jelly")]);
+    f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Frost, "Frost"), (ControlLook::Mono, "Mono"), (ControlLook::Jelly, "Jelly")]);
     // the shape is a preset of the two sliders below and of the corner smoothing of the whole desktop: a squircle is a rounded square whose
     // corners bend in gradually (not a circle's arc)
     let corners = &mut ctx.theme.ui.corners;

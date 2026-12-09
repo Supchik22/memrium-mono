@@ -54,7 +54,7 @@ struct Values {
 
 const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
 
-const TEXTURES: [&str; 6] = ["Keys", "Glass", "Soft", "Mono", "Pearl", "Jelly"];
+const TEXTURES: [&str; 5] = ["Keys", "Flat", "Frost", "Mono", "Jelly"];
 const SWITCHES: [&str; 5] = ["Texture", "Classic", "Handle", "Ring", "Tick"];
 
 fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {

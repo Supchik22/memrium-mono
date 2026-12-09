@@ -22,19 +22,14 @@ const GAP: f32 = 28.0;
 const COLS: usize = 3;
 
 /// (texture, title, note, roundness, corner smoothing): the last two are the shape; 1.0 / 0.0 is the pill the controls have had.
-const NOTES: [(ControlKind, &str, &str, f32, f32); 12] = [
+const NOTES: [(ControlKind, &str, &str, f32, f32); 7] = [
     (ControlKind::Keys, "Keys", "domed keys, sunk grooves (as it was)", 1.0, 0.0),
     (ControlKind::Flat, "Flat", "plain fills", 1.0, 0.0),
-    (ControlKind::Glass, "Glass", "clear glass, bright rim, highlight", 1.0, 0.0),
     (ControlKind::Frost, "Frost", "matte plates, hairline, soft shadow", 1.0, 0.0),
-    (ControlKind::Soft, "Soft", "clay pressed up from the surface", 1.0, 0.0),
     (ControlKind::Mono, "Mono", "ink and paper, the accent where it is on", 1.0, 0.0),
-    (ControlKind::Pearl, "Pearl", "between Keys and Mono: white pearls, accent", 1.0, 0.0),
     (ControlKind::Keys, "Keys - squircle", "the same keys, corners bent in smoothly", 0.55, 1.0),
     (ControlKind::Mono, "Mono - squircle", "ink, paper and accent in a squircle", 0.55, 1.0),
-    (ControlKind::Pearl, "Pearl - squircle", "pearls in a squircle", 0.55, 1.0),
     (ControlKind::Jelly, "Jelly", "the icon plates' jelly: accent and white", 1.0, 0.0),
-    (ControlKind::Glass, "Glass - squircle", "clear glass in a squircle", 0.55, 1.0),
 ];
 
 /// What one card shows: a texture (and a Mono flavour), its words and its shape.
