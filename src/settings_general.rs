@@ -286,6 +286,10 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
         *corners = smooth;
     }
     f.pick(ui, "Mono flavour", &mut c.flavour, &[(ControlFlavour::Plain, "Plain"), (ControlFlavour::Halo, "Halo"), (ControlFlavour::Edge, "Edge"), (ControlFlavour::Aurora, "Aurora"), (ControlFlavour::Line, "Line"), (ControlFlavour::Tint, "Tint")]);
+    for (i, p) in chebrium::style::PARTS.iter().enumerate() {
+        let looks: Vec<(u8, &str)> = p.2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
+        f.pick(ui, p.1, &mut c.parts[i], &looks);
+    }
     f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick")]);
     f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
     f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");

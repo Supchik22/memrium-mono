@@ -16,7 +16,9 @@ use chebrium::soft::{Gfx, SoftDraw};
 use chebrium::style::Style;
 use chebrium::ui::{State, Ui};
 
-const W: usize = 860;
+const W: usize = 1260;
+/// the width of the side panel with the pickers
+const PANEL: f32 = 390.0;
 const H: usize = 560;
 
 struct Values {
@@ -46,6 +48,8 @@ struct Values {
     /// the backdrop behind the window, and light (0) or dark (1)
     bg: usize,
     night: usize,
+    /// the look chosen for each of `chebrium::style::PARTS`
+    parts: [usize; 5],
 }
 
 const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
@@ -71,8 +75,32 @@ fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
     ui.fill([-100.0, H as f32 - 120.0, W as f32 * 0.7, 320.0], 160.0, hill, 0.9);
 }
 
+/// The side panel: one picker for each thing a theme is made of.
+fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
+    let ink = ui.ink;
+    ui.fill([x, y, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
+    ui.text(x + 20.0, y + 34.0, "Theme", 17.0, true, ink, 0.95, Align::Left);
+    let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Texture".into(), TEXTURES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
+    for (i, p) in chebrium::style::PARTS.iter().enumerate() {
+        rows.push((p.1.to_string(), p.2.iter().map(|l| l.1.to_string()).collect(), v.parts[i]));
+    }
+    let step = (h - 60.0) / rows.len() as f32;
+    for (i, (title, names, mut sel)) in rows.into_iter().enumerate() {
+        let ry = y + 52.0 + i as f32 * step;
+        ui.text(x + 20.0, ry + 8.0, &title, 11.0, true, ink, 0.55, Align::Left);
+        let labels: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        ui.segmented([x + 14.0, ry + 14.0, w - 28.0, 24.0], &labels, &mut sel);
+        match i {
+            0 => v.tex = sel,
+            1 => v.sw = sel,
+            2 => v.bg = sel,
+            n => v.parts[n - 3] = sel,
+        }
+    }
+}
+
 fn window(ui: &mut Ui<'_>, v: &mut Values) {
-    let (x0, y0, w, h) = (30.0, 30.0, W as f32 - 60.0, H as f32 - 60.0);
+    let (x0, y0, w, h) = (30.0, 30.0, W as f32 - 60.0 - PANEL, H as f32 - 60.0);
     // light or dark is the picker's, not the desktop's
     ui.dark = v.night == 1;
     ui.ink = if ui.dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
@@ -80,20 +108,15 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     // what is shown is what the pickers say (the desktop's own look is not used in this window)
     ui.controls.kind = chebrium::style::ControlKind::parse(&TEXTURES[v.tex].to_lowercase());
     ui.controls.switch = chebrium::style::SwitchLook::parse(&SWITCHES[v.sw].to_lowercase());
+    for i in 0..5 {
+        ui.controls.parts[i] = v.parts[i] as u8;
+    }
     ui.fill([x0, y0, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
     ui.text(x0 + 28.0, y0 + 42.0, "Widgets", 22.0, true, ink, 0.97, Align::Left);
     ui.text(x0 + 28.0, y0 + 62.0, "Everything chebrium draws, in one place", 12.0, false, ink, 0.55, Align::Left);
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
     let cw = w / 2.0 - 44.0;
-    // the pickers: the look of every control below, and of the switches alone
-    let px = x0 + w - 28.0 - 300.0;
-    for (i, (label, names, sel)) in [("Texture", &TEXTURES[..], &mut v.tex), ("Switch", &SWITCHES[..], &mut v.sw), ("Background", &BACKDROPS[..], &mut v.bg)].into_iter().enumerate() {
-        let y = y0 + 10.0 + i as f32 * 28.0;
-        ui.text(px - 12.0, y + 15.0, label, 11.0, true, ink, 0.5, Align::Right);
-        ui.segmented([px, y, 300.0, 22.0], names, sel);
-    }
     ui.segmented([c1 + 130.0, y0 + 24.0, 130.0, 24.0], &["Light", "Dark"], &mut v.night);
-
     // ---- left column
     ui.section(c1, y0 + 100.0, "BUTTONS");
     ui.button([c1, y0 + 112.0, 96.0, 32.0], "Apply", true);
@@ -163,6 +186,7 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
         }
     }
     sc.end(ui);
+    panel(ui, v, x0 + w + 16.0, y0, PANEL - 16.0, h);
     ui.text(x0 + 28.0, y0 + h - 8.0, &format!("Last menu choice: {}", v.status), 12.0, false, ink, 0.6, Align::Left);
 }
 
@@ -283,7 +307,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 5), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 5), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
 }
 
 fn main() {

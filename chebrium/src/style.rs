@@ -118,6 +118,21 @@ impl SwitchLook {
     }
 }
 
+/// The parts of a theme that can be drawn in more than one look, apart from the texture: (key, title, the looks as
+/// (name, label)). Look 0 of each is "as the texture draws it". `Controls::parts` holds the chosen look of each, in this order.
+pub const PARTS: [(&str, &str, &[(&str, &str)]); 5] = [
+    ("slider", "Sliders", &[("texture", "Texture"), ("handle", "Handle"), ("hairline", "Hairline"), ("volume", "Volume"), ("bead", "Bead"), ("glow", "Glow")]),
+    ("check", "Check boxes", &[("texture", "Texture"), ("square", "Square"), ("round", "Round"), ("tick", "Tick"), ("soft", "Soft")]),
+    ("radio", "Radio buttons", &[("texture", "Texture"), ("dot", "Dot"), ("ring", "Ring"), ("solid", "Solid")]),
+    ("button", "Buttons", &[("texture", "Texture"), ("flat", "Flat"), ("outline", "Outline"), ("tint", "Tint"), ("lift", "Lift")]),
+    ("field", "Text fields", &[("texture", "Texture"), ("underline", "Underline"), ("outline", "Outline"), ("filled", "Filled")]),
+];
+
+/// The index of the look called `name` for part `part` of [`PARTS`] (0, the texture's, when there is none).
+pub fn part_look(part: usize, name: &str) -> u8 {
+    PARTS.get(part).and_then(|p| p.2.iter().position(|l| l.0 == name)).unwrap_or(0) as u8
+}
+
 /// What a colour is for. With a single accent they are all the accent; with several, each has a colour of its own and
 /// only `Primary` follows the accent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,11 +191,13 @@ pub struct Controls {
     pub flavour: Flavour,
     /// how switches are drawn
     pub switch: SwitchLook,
+    /// the look chosen for each of [`PARTS`]
+    pub parts: [u8; 5],
 }
 
 impl Default for Controls {
     fn default() -> Controls {
-        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Texture }
+        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Texture, parts: [0; 5] }
     }
 }
 

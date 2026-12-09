@@ -295,6 +295,11 @@ impl Appearance {
         if let Some(v) = t.get("controls_flavour").and_then(|v| v.as_str()) {
             a.controls.flavour = crate::style::Flavour::parse(v);
         }
+        for (i, p) in crate::style::PARTS.iter().enumerate() {
+            if let Some(v) = t.get(&format!("controls_{}", p.0)).and_then(|v| v.as_str()) {
+                a.controls.parts[i] = crate::style::part_look(i, v);
+            }
+        }
         if let Some(v) = t.get("controls_switch").and_then(|v| v.as_str()) {
             a.controls.switch = crate::style::SwitchLook::parse(v);
         }
