@@ -80,7 +80,7 @@ fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
 /// The side panel: one picker for each thing a theme is made of.
 fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
     let ink = ui.ink;
-    ui.fill([x, y, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
+    ui.glass([x, y, w, h], 22.0, 1.0);
     ui.text(x + 20.0, y + 34.0, "Theme", 17.0, true, ink, 0.95, Align::Left);
     ui.segmented([x + w - 20.0 - 190.0, y + 16.0, 190.0, 26.0], &["Custom", "Design"], &mut v.design);
     let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Texture".into(), TEXTURES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
@@ -107,7 +107,6 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     // light or dark is the picker's, not the desktop's
     ui.dark = v.night == 1;
     ui.ink = if ui.dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
-    let ink = ui.ink;
     // what is shown is what the pickers say (the desktop's own look is not used in this window)
     ui.controls.kind = chebrium::style::ControlKind::parse(&TEXTURES[v.tex].to_lowercase());
     let tonal = chebrium::design::Tonal::new(ui.accent, ui.dark);
@@ -121,11 +120,8 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
         ui.ink = tonal.on_surface;
     }
     let ink = ui.ink;
-    if v.design == 1 {
-        ui.fill([x0, y0, w, h], chebrium::design::radius::L, tonal.surface, 1.0);
-    } else {
-        ui.fill([x0, y0, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
-    }
+    // the plate between the backdrop and the widgets is glass: it blurs and bends what is behind it
+    ui.glass([x0, y0, w, h], if v.design == 1 { chebrium::design::radius::L } else { 22.0 }, 1.0);
     ui.text(x0 + 28.0, y0 + 42.0, "Widgets", 22.0, true, ink, 0.97, Align::Left);
     ui.text(x0 + 28.0, y0 + 62.0, "Everything chebrium draws, in one place", 12.0, false, ink, 0.55, Align::Left);
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
