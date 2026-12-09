@@ -488,7 +488,7 @@ fn jelly_rim(body: [f32; 3], t: f32) -> [f32; 3] {
 }
 
 /// sRGB to OKLCH (lightness, chroma, hue in radians).
-fn oklch(c: [f32; 3]) -> [f32; 3] {
+pub(crate) fn oklch(c: [f32; 3]) -> [f32; 3] {
     let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     let [r, g, b] = c.map(lin);
     let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
@@ -499,7 +499,7 @@ fn oklch(c: [f32; 3]) -> [f32; 3] {
 }
 
 /// OKLCH to sRGB, each channel clamped.
-fn from_oklch([l, ch, hue]: [f32; 3]) -> [f32; 3] {
+pub(crate) fn from_oklch([l, ch, hue]: [f32; 3]) -> [f32; 3] {
     let (a, b) = (ch * hue.cos(), ch * hue.sin());
     let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);

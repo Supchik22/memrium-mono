@@ -275,6 +275,11 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
     ui.section(px, cy + 26.0, "CONTROLS");
     let c = &mut ctx.theme.ui.controls;
     let mut f = Form::new(px, cy + 60.0, pw, 46.0);
+    // a whole look in one go: the controls of Memrium Design (flat tonal fills, a handle slider, pill buttons, filled fields)
+    let mut preset = 0u8;
+    if f.pick(ui, "Preset", &mut preset, &[(0, "Custom"), (1, "Memrium Design")]) && preset == 1 {
+        *c = crate::theme::ControlStyle::memrium_design();
+    }
     f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Mono, "Mono"), (ControlLook::Jelly, "Jelly")]);
     // the shape is a preset of the two sliders below and of the corner smoothing of the whole desktop: a squircle is a rounded square whose
     // corners bend in gradually (not a circle's arc)

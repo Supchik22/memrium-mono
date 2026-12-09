@@ -50,6 +50,8 @@ struct Values {
     night: usize,
     /// the look chosen for each of `chebrium::style::PARTS`
     parts: [usize; 5],
+    /// Memrium Design: its controls and its tonal colours instead of the picked ones
+    design: usize,
 }
 
 const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
@@ -80,11 +82,12 @@ fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
     let ink = ui.ink;
     ui.fill([x, y, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
     ui.text(x + 20.0, y + 34.0, "Theme", 17.0, true, ink, 0.95, Align::Left);
+    ui.segmented([x + w - 20.0 - 190.0, y + 16.0, 190.0, 26.0], &["Custom", "Design"], &mut v.design);
     let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Texture".into(), TEXTURES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
     for (i, p) in chebrium::style::PARTS.iter().enumerate() {
         rows.push((p.1.to_string(), p.2.iter().map(|l| l.1.to_string()).collect(), v.parts[i]));
     }
-    let step = (h - 60.0) / rows.len() as f32;
+    let step = (h - 66.0) / rows.len() as f32;
     for (i, (title, names, mut sel)) in rows.into_iter().enumerate() {
         let ry = y + 52.0 + i as f32 * step;
         ui.text(x + 20.0, ry + 8.0, &title, 11.0, true, ink, 0.55, Align::Left);
@@ -107,11 +110,22 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     let ink = ui.ink;
     // what is shown is what the pickers say (the desktop's own look is not used in this window)
     ui.controls.kind = chebrium::style::ControlKind::parse(&TEXTURES[v.tex].to_lowercase());
+    let tonal = chebrium::design::Tonal::new(ui.accent, ui.dark);
     ui.controls.switch = chebrium::style::SwitchLook::parse(&SWITCHES[v.sw].to_lowercase());
     for i in 0..5 {
         ui.controls.parts[i] = v.parts[i] as u8;
     }
-    ui.fill([x0, y0, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
+    if v.design == 1 {
+        let d = chebrium::design::controls();
+        ui.controls = d;
+        ui.ink = tonal.on_surface;
+    }
+    let ink = ui.ink;
+    if v.design == 1 {
+        ui.fill([x0, y0, w, h], chebrium::design::radius::L, tonal.surface, 1.0);
+    } else {
+        ui.fill([x0, y0, w, h], 22.0, if ui.dark { [0.12, 0.12, 0.16] } else { [1.0; 3] }, if ui.dark { 0.66 } else { 0.78 });
+    }
     ui.text(x0 + 28.0, y0 + 42.0, "Widgets", 22.0, true, ink, 0.97, Align::Left);
     ui.text(x0 + 28.0, y0 + 62.0, "Everything chebrium draws, in one place", 12.0, false, ink, 0.55, Align::Left);
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
@@ -307,7 +321,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, design: std::env::var_os("DEMO_DESIGN").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
 }
 
 fn main() {

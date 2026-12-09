@@ -950,6 +950,19 @@ impl Default for ControlStyle {
 }
 
 impl ControlStyle {
+    /// The controls of Memrium Design (`chebrium::design`).
+    pub fn memrium_design() -> ControlStyle {
+        let d = chebrium::design::controls();
+        let switch = match d.switch {
+            chebrium::style::SwitchLook::Classic => ControlSwitch::Classic,
+            chebrium::style::SwitchLook::Handle => ControlSwitch::Handle,
+            chebrium::style::SwitchLook::Ring => ControlSwitch::Ring,
+            chebrium::style::SwitchLook::Tick => ControlSwitch::Tick,
+            chebrium::style::SwitchLook::Texture => ControlSwitch::Texture,
+        };
+        ControlStyle { look: ControlLook::Flat, depth: d.depth, round: d.round, accent_pick: d.accent_pick, multi: d.multi, thickness: d.thickness, flavour: ControlFlavour::Plain, switch, parts: d.parts }
+    }
+
     pub fn to_chebrium(&self) -> chebrium::style::Controls {
         chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look(), parts: self.parts }
     }
