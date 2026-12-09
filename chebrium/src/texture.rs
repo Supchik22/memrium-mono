@@ -7,7 +7,6 @@
 //! | kind | the idea |
 //! |---|---|
 //! | `Glass` | clear glass: a pale gradient, a bright rim, a highlight along the top, a cool shadow |
-//! | `Frost` | frosted plates: one even tone, a hairline rim, a wide soft shadow, nothing glossy |
 //! | `Soft` | clay: the surface's own colour pressed up with a light edge and a dark one; grooves pressed in |
 //! | `Mono` | ink and paper, with the accent for what is on or chosen: rings for knobs, pale beds, outlined fields |
 //! | `Pearl` | between Keys and Mono: white domed pearls on flat pale grooves, the accent for what is on or chosen |
@@ -60,7 +59,7 @@ fn shade(dark: bool) -> [f32; 3] {
 
 /// True for the kinds drawn here.
 pub(crate) fn is_textured(kind: ControlKind) -> bool {
-    matches!(kind, ControlKind::Frost | ControlKind::Mono | ControlKind::Jelly)
+    matches!(kind, ControlKind::Mono | ControlKind::Jelly)
 }
 
 /// The colour of a label that lies on a primary button or an accent-coloured pill.
@@ -255,15 +254,9 @@ fn mono_card(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
 
 /// A groove (a switch's track, a slider's rail, the bed of a segmented control) with the accent over it as far as `filled`.
 pub(crate) fn groove(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, filled: f32) {
-    let (dark, ink) = (ui.dark, ui.ink);
+    let dark = ui.dark;
     let accent = ui.accent_now();
     match ui.controls.kind {
-        ControlKind::Frost => {
-            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.14 } else { 0.085 });
-            if filled > 0.0 {
-                ui.fill(r, radius, accent, filled);
-            }
-        }
         ControlKind::Jelly => {
             // a pale bed, a little darker at the top (sunk a hair), and jelly in it where it is filled
             jelly_well(ui, r, radius, if dark { [0.20, 0.21, 0.26] } else { [0.90, 0.91, 0.94] }, 0.0);
@@ -279,7 +272,6 @@ pub(crate) fn groove(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, filled: f32) {
 pub(crate) fn groove_fill(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
     let accent = ui.accent_now();
     match ui.controls.kind {
-        ControlKind::Frost => ui.fill(r, radius, accent, 1.0),
         ControlKind::Jelly => jelly_flat(ui, r, radius, accent, 1.0),
         _ => mono_accent(ui, r, radius, accent, 1.0),
     }
@@ -287,17 +279,9 @@ pub(crate) fn groove_fill(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
 
 /// A knob (a switch's, a slider's) or the chosen pill of a segmented control, in `r`.
 pub(crate) fn knob(ui: &mut Ui<'_>, r: [f32; 4], wash: f32) {
-    let (dark, ink) = (ui.dark, ui.ink);
+    let _ = ui.dark;
     let radius = r[2].min(r[3]) / 2.0 * (0.28 + 0.72 * ui.controls.round.clamp(0.0, 1.0));
     match ui.controls.kind {
-        ControlKind::Frost => {
-            shadow(ui, r, radius, 0.0, 1.0, 4.0, shade(dark), if dark { 0.55 } else { 0.30 });
-            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.30 } else { 0.07 });
-            ui.fill(inset(r, ui.dev_px(1.0)), radius, if dark { [0.92, 0.93, 0.97] } else { WHITE }, 1.0);
-            if wash > 0.0 {
-                ui.fill(r, radius, if dark { WHITE } else { ink }, 0.06 * wash);
-            }
-        }
         ControlKind::Jelly => jelly(ui, r, radius, jelly_white(ui.dark), wash),
         // Mono: an ink ring round a paper centre
         _ => mono_knob(ui, r, radius, wash),
@@ -313,16 +297,6 @@ pub(crate) fn pill(ui: &mut Ui<'_>, r: [f32; 4], accent_pick: bool) {
         // the chosen segment is the accent, with a pearl's light on it
         // the chosen segment is accent jelly (its label is white)
         (ControlKind::Jelly, _) => jelly(ui, r, radius, accent, 0.0),
-        (ControlKind::Frost, true) => {
-            shadow(ui, r, radius, 0.0, 1.0, 4.0, mix(accent, BLACK, 0.5), 0.35);
-            ui.fill(r, radius, accent, 1.0);
-        }
-        (ControlKind::Frost, false) if ui.dark => {
-            // (the label on it is light: the plate is a mid grey, not the white of a knob)
-            shadow(ui, r, radius, 0.0, 1.0, 4.0, BLACK, 0.45);
-            ui.fill(r, radius, [0.55, 0.58, 0.68], 0.55);
-            ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), [0.42, 0.44, 0.53], 1.0);
-        }
         _ => knob(ui, r, 0.0),
     }
 }
@@ -543,20 +517,9 @@ pub(crate) fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3],
 
 /// A push button's body (`hov` 0..1 eased): neutral, or the accent when `primary`.
 pub(crate) fn button(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, primary: bool, hov: f32) {
-    let (dark, ink) = (ui.dark, ui.ink);
+    let dark = ui.dark;
     let accent = ui.accent;
     match ui.controls.kind {
-        ControlKind::Frost => {
-            if primary {
-                shadow(ui, r, radius, 0.0, 2.0, 7.0, mix(accent, BLACK, 0.55), 0.30 + 0.10 * hov);
-                ui.fill(r, radius, mix(accent, WHITE, 0.10 * hov), 1.0);
-            } else {
-                shadow(ui, r, radius, 0.0, 2.0, 8.0, shade(dark), (if dark { 0.30 } else { 0.10 }) * (1.0 + 0.5 * hov));
-                // a hairline (the plate a little smaller on top of a pale edge), then the plate
-                ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.16 } else { 0.10 });
-                ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.30, 0.31, 0.36] } else { WHITE }, if dark { 0.80 } else { 0.78 + 0.12 * hov });
-            }
-        }
         // (a neutral button in the dark is dark jelly: its label is light)
         ControlKind::Jelly => jelly(ui, r, radius, if primary { accent } else if dark { [0.29, 0.30, 0.36] } else { jelly_white(false) }, hov),
         // Mono: solid accent, or a pale plate
@@ -569,10 +532,6 @@ pub(crate) fn field(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, lit: bool) {
     let (dark, ink) = (ui.dark, ui.ink);
     let k = if lit { 1.0 } else { 0.0 };
     match ui.controls.kind {
-        ControlKind::Frost => {
-            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.16 } else { 0.10 });
-            ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.24, 0.25, 0.30] } else { WHITE }, if dark { 0.85 } else { 0.72 + 0.16 * k });
-        }
         ControlKind::Jelly => {
             // a flat pale well with jelly's chromatic rim; a little lighter while the pointer is on it
             let _ = ink;
@@ -586,11 +545,6 @@ pub(crate) fn field(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, lit: bool) {
 pub(crate) fn card(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
     let (dark, ink) = (ui.dark, ui.ink);
     match ui.controls.kind {
-        ControlKind::Frost => {
-            shadow(ui, r, radius, 0.0, 3.0, 12.0, shade(dark), if dark { 0.28 } else { 0.09 });
-            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.14 } else { 0.08 });
-            ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.18, 0.19, 0.23] } else { WHITE }, if dark { 0.80 } else { 0.70 });
-        }
         ControlKind::Mono => mono_card(ui, r, radius),
         ControlKind::Jelly => {
             shadow(ui, r, radius, 0.0, 3.0, 12.0, shade(dark), if dark { 0.30 } else { 0.08 });

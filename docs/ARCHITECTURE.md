@@ -223,7 +223,7 @@ by opening their own network connections. Formats: `LINK.md`, `MUSIC.md`, `web/W
   damage tracking skips unchanged frames.
 * Programs: `chebrium::app` redraws only after input or while a spring is moving; `chebrium::record` repaints only the
   changed boxes. An idle program uses no CPU, an idle desktop does not redraw (`tools/idle-cpu.sh` checks this).
-* Control textures (Keys, Flat, Frost, Mono, Jelly; Glass, Soft and Pearl were removed and read as Jelly) are a Chebrium style choice the shell passes to programs in
+* Control textures (Keys, Flat, Mono, Jelly; Glass, Soft, Pearl and Frost were removed and read as Jelly) are a Chebrium style choice the shell passes to programs in
   `appearance.toml`.
 
 ## 7. Layering rules

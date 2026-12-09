@@ -844,12 +844,10 @@ pub enum ControlLook {
     #[default]
     Keys,
     Flat,
-    /// matte frosted plates with a soft shadow
-    Frost,
     /// ink and paper
     Mono,
     /// jelly like the icon plates, the accent where something is on (the removed Glass, Soft and Pearl read as this)
-    #[serde(alias = "glass", alias = "soft", alias = "pearl")]
+    #[serde(alias = "glass", alias = "soft", alias = "pearl", alias = "frost")]
     Jelly,
 }
 
@@ -916,7 +914,6 @@ impl ControlLook {
         match self {
             ControlLook::Keys => K::Keys,
             ControlLook::Flat => K::Flat,
-            ControlLook::Frost => K::Frost,
             ControlLook::Mono => K::Mono,
             ControlLook::Jelly => K::Jelly,
         }
@@ -2054,7 +2051,7 @@ mod appearance_contract {
             "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap", "chrome_jelly", "controls_slider", "controls_check", "controls_radio", "controls_button", "controls_field",
         ];
         const READ_BY_QT_STYLE_ONLY: [&str; 2] = ["popup_opacity", "slide"];
-        let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Frost, ControlLook::Mono, ControlLook::Jelly];
+        let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Mono, ControlLook::Jelly];
         let flavours = [ControlFlavour::Plain, ControlFlavour::Halo, ControlFlavour::Edge, ControlFlavour::Aurora, ControlFlavour::Line, ControlFlavour::Tint];
         // every control texture Chebrium has can be chosen in the shell
         for k in chebrium::style::ControlKind::ALL {

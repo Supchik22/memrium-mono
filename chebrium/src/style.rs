@@ -9,8 +9,6 @@ pub enum ControlKind {
     Keys,
     /// flat fills
     Flat,
-    /// frosted plates: even, matte, a hairline rim and a wide soft shadow, nothing glossy
-    Frost,
     /// ink and paper: ring knobs, pale beds, outlined fields and cards; the accent for what is on or chosen (with a graphite accent it is
     /// plain black and white)
     Mono,
@@ -20,14 +18,13 @@ pub enum ControlKind {
 }
 
 impl ControlKind {
-    pub const ALL: [ControlKind; 5] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Frost, ControlKind::Mono, ControlKind::Jelly];
+    pub const ALL: [ControlKind; 4] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Mono, ControlKind::Jelly];
 
     /// The name it has in the look file the shell writes (`controls = "glass"`).
     pub fn name(self) -> &'static str {
         match self {
             ControlKind::Keys => "keys",
             ControlKind::Flat => "flat",
-            ControlKind::Frost => "frost",
             ControlKind::Mono => "mono",
             ControlKind::Jelly => "jelly",
         }
@@ -36,7 +33,7 @@ impl ControlKind {
     /// The kind a name stands for; an unknown one is `Keys`.
     pub fn parse(s: &str) -> ControlKind {
         // (the removed textures become Jelly, the look they were most often swapped for)
-        let s = if matches!(s, "glass" | "soft" | "pearl") { "jelly" } else { s };
+        let s = if matches!(s, "glass" | "soft" | "pearl" | "frost") { "jelly" } else { s };
         ControlKind::ALL.into_iter().find(|k| k.name() == s).unwrap_or_default()
     }
 }
