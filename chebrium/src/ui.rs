@@ -1443,7 +1443,8 @@ impl<'a> Ui<'a> {
             ring = face.map(|v| v + (1.0 - v) * 0.16);
         }
         if flat {
-            let rad = self.controls.radius(6.0);
+            // the same roundness as the groove it sits in: a squarer pill in a round groove reads as a mistake
+            let rad = self.controls.radius((pill[3] / 2.0).min(14.0));
             self.fill(pill, rad, if accent_pick { self.accent_now() } else { [1.0; 3] }, if accent_pick { 1.0 } else if self.dark { 0.20 } else { 0.95 });
         } else if texture::is_textured(self.controls.kind) {
             texture::pill(self, pill, accent_pick);
