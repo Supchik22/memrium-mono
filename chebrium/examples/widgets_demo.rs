@@ -52,6 +52,8 @@ struct Values {
     parts: [usize; 5],
     /// Memrium Design: its controls and its tonal colours instead of the picked ones
     design: usize,
+    /// how solid the glass plates are (0 clear .. 100 nearly opaque)
+    plate: f32,
 }
 
 const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
@@ -120,6 +122,12 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
         ui.ink = tonal.on_surface;
     }
     let ink = ui.ink;
+    // how solid the glass is: the theme's tint, made denser
+    let mut gl = chebrium::canvas::glass_look();
+    let a = 0.10 + 0.82 * (v.plate / 100.0);
+    gl.tint = if ui.dark { [0.10, 0.105, 0.13, a] } else { [0.97, 0.975, 0.99, a] };
+    gl.dark = ui.dark;
+    chebrium::canvas::set_glass_look(gl);
     // the plate between the backdrop and the widgets is glass: it blurs and bends what is behind it
     ui.glass([x0, y0, w, h], if v.design == 1 { chebrium::design::radius::L } else { 22.0 }, 1.0);
     ui.text(x0 + 28.0, y0 + 42.0, "Widgets", 22.0, true, ink, 0.97, Align::Left);
@@ -127,6 +135,8 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
     let cw = w / 2.0 - 44.0;
     ui.segmented([c1 + 130.0, y0 + 24.0, 130.0, 24.0], &["Light", "Dark"], &mut v.night);
+    ui.text(c1 + 290.0, y0 + 40.0, "Glass", 11.0, true, ink, 0.5, Align::Left);
+    ui.slider([c1 + 330.0, y0 + 26.0, 160.0, 20.0], &mut v.plate, 0.0, 100.0, "%");
     // ---- left column
     ui.section(c1, y0 + 100.0, "BUTTONS");
     ui.button([c1, y0 + 112.0, 96.0, 32.0], "Apply", true);
@@ -317,7 +327,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, design: std::env::var_os("DEMO_DESIGN").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, plate: std::env::var("DEMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0), design: std::env::var_os("DEMO_DESIGN").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
 }
 
 fn main() {
