@@ -83,6 +83,8 @@ pub struct Chrome {
     pub shape: ChromeShape,
     pub colors: ChromeColors,
     pub glyphs: ChromeGlyphs,
+    /// the plates are jelly, like the icons' (the desktop's "Jelly buttons")
+    pub jelly: bool,
     /// the clickable rectangle of one button (a `Bar` one is as tall as the header whatever the height says)
     pub hit: [f32; 2],
     /// the drawn size of a round / square button inside it
@@ -136,6 +138,7 @@ impl Chrome {
                 "never" => ChromeGlyphs::Never,
                 _ => ChromeGlyphs::Hover,
             },
+            jelly: t.get("chrome_jelly").and_then(|v| v.as_bool()).unwrap_or(false),
             hit: t.get("chrome_hit").and_then(floats::<2>)?,
             dot: num("chrome_dot")?,
             margin: num("chrome_margin")?,

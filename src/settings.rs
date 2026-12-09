@@ -1776,6 +1776,7 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
     if before != w.decoration && w.decoration == DecoKind::Custom && before != DecoKind::Custom {
         w.frame = FrameStyle::from_kind(before);
     }
+    f.toggle(ui, "Jelly buttons", &mut w.jelly_buttons);
     if w.decoration == DecoKind::Custom {
         // ---- the constructor
         ui.row(f.x, f.y, "Start from");

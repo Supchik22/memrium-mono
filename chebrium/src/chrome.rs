@@ -189,6 +189,7 @@ pub fn controls(ui: &mut Ui<'_>, host: &mut Host, x0: f32, x1: f32, cy: f32, alp
         }
     };
     let any_hover = buttons.iter().any(|(_, r)| ui.hit(*r)) && alpha > 0.3;
+    let jelly = ui.is_jelly() || themed.is_some_and(|c| c.jelly);
     // (dots grow into buttons while the pointer is over any of them)
     let grow_key = ui.id() * 64 + 63;
     let grow = ui.ease(grow_key, if any_hover { 1.0 } else { 0.0 }, 22.0);
@@ -258,7 +259,10 @@ pub fn controls(ui: &mut Ui<'_>, host: &mut Host, x0: f32, x1: f32, cy: f32, alp
             };
             let rad = if c.shape == ChromeShape::Dot { pw / 2.0 } else { rad };
             let plate_r = [mx - pw / 2.0, my - ph / 2.0, pw, ph];
-            if plate_always {
+            // jelly controls make opaque plates jelly too (a faint one stays a wash)
+            if plate_always && jelly && pa >= 0.99 && alpha >= 0.98 {
+                crate::ui::texture::jelly(ui, plate_r, rad, plate, wash);
+            } else if plate_always {
                 ui.fill(plate_r, rad, plate, pa * alpha);
                 if wash > 0.01 {
                     ui.fill(plate_r, rad, [1.0; 3], 0.18 * wash * alpha);
@@ -286,7 +290,11 @@ pub fn controls(ui: &mut Ui<'_>, host: &mut Host, x0: f32, x1: f32, cy: f32, alp
                     Button::Minimize => [1.0, 0.75, 0.18],
                     Button::Maximize => [0.16, 0.80, 0.26],
                 };
-                ui.fill([mx - 6.5, my - 6.5, 13.0, 13.0], 6.5, c, alpha);
+                if jelly && alpha >= 0.98 {
+                    crate::ui::texture::jelly(ui, [mx - 6.5, my - 6.5, 13.0, 13.0], 6.5, c, wash);
+                } else {
+                    ui.fill([mx - 6.5, my - 6.5, 13.0, 13.0], 6.5, c, alpha);
+                }
                 if any_hover {
                     ui.glyph(mx, my, 9.0, icon, [0.25, 0.08, 0.06], 0.7 * alpha);
                 }

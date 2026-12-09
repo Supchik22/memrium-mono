@@ -66,6 +66,8 @@ pub mod text;
 pub mod theme;
 pub mod ui;
 pub mod widgets;
+/// Jelly as layers, for a renderer that is not a [`ui::Ui`] (the desktop draws its window buttons with it).
+pub use ui::texture::{jelly_layers, JellyLayer};
 
 /// Tests that measure the process's memory, and tests that open a graphics card (whose driver takes a lot of it), do
 /// not run at the same time.

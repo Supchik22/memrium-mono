@@ -2,7 +2,7 @@
 //! titlebar, Aero glass frame. Pure functions: geometry, hit rectangles and panels.
 
 use crate::renderer::{Align, Label, Panel};
-use crate::theme::{BarMaterial, BodyTone, ButtonColors, ButtonOrder, ButtonShape, ButtonSide, DecoKind, FrameStyle, GlyphShow, MarkSet, MaxControls, Theme, TitleAlign};
+use crate::theme::{ControlLook, BarMaterial, BodyTone, ButtonColors, ButtonOrder, ButtonShape, ButtonSide, DecoKind, FrameStyle, GlyphShow, MarkSet, MaxControls, Theme, TitleAlign};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Btn {
@@ -236,9 +236,13 @@ pub fn mark_panels(theme: &Theme, frame: [f32; 4], focused: bool, hover: Option<
             ButtonShape::Rounded => pw.min(ph) * 0.28,
             ButtonShape::Square => (pw.min(ph) * 0.12).min(2.0),
         };
-        let hi = [plate[0] * 0.8 + 0.2, plate[1] * 0.8 + 0.2, plate[2] * 0.8 + 0.2];
-        out.push(Panel::solid(cx, cy, pw, ph, rad, hi, plate).flat().alpha(alpha));
-        if is_h {
+        if jelly_on(theme) && alpha >= 0.99 {
+            jelly_plate(&mut out, [cx - pw / 2.0, cy - ph / 2.0, pw, ph], rad, plate, if is_h { 1.0 } else { 0.0 }, theme.dark);
+        } else {
+            let hi = [plate[0] * 0.8 + 0.2, plate[1] * 0.8 + 0.2, plate[2] * 0.8 + 0.2];
+            out.push(Panel::solid(cx, cy, pw, ph, rad, hi, plate).flat().alpha(alpha));
+        }
+        if is_h && !(jelly_on(theme) && alpha >= 0.99) {
             out.push(Panel::solid(cx, cy, pw, ph, rad, [1.0; 3], [1.0; 3]).flat().alpha(0.18 * alpha));
         }
         if show_glyphs && !dot && mm.shape != ButtonShape::Bar && ph >= 8.5 {
@@ -368,11 +372,12 @@ pub fn chrome_text(theme: &Theme) -> String {
         GlyphShow::Never => "never",
     };
     format!(
-        "chrome = true\nchrome_side = \"{}\"\nchrome_order = [\"{}\", \"{}\", \"{}\"]\nchrome_shape = \"{shape}\"\nchrome_colors = \"{colors}\"\nchrome_glyphs = \"{glyphs}\"\nchrome_hit = [{:.2}, {:.2}]\nchrome_dot = {:.2}\nchrome_margin = {:.2}\nchrome_gap = {:.2}\n",
+        "chrome = true\nchrome_side = \"{}\"\nchrome_order = [\"{}\", \"{}\", \"{}\"]\nchrome_shape = \"{shape}\"\nchrome_colors = \"{colors}\"\nchrome_glyphs = \"{glyphs}\"\nchrome_jelly = {}\nchrome_hit = [{:.2}, {:.2}]\nchrome_dot = {:.2}\nchrome_margin = {:.2}\nchrome_gap = {:.2}\n",
         if right { "right" } else { "left" },
         name(bs[0].0),
         name(bs[1].0),
         name(bs[2].0),
+        jelly_on(theme),
         hit[2],
         hit[3],
         fs.button.min(hit[2].max(hit[3])),
@@ -793,7 +798,9 @@ fn custom_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bool,
                 }
             }
         };
-        if plate_always {
+        if plate_always && jelly_on(theme) && alpha >= 0.99 {
+            jelly_plate(out, rect, rad, plate, if is_h { 1.0 } else { 0.0 }, body_dark(fs, theme.dark));
+        } else if plate_always {
             out.push(Panel::solid(bx, by, rect[2], rect[3], rad, plate, plate).flat().alpha(alpha));
             if is_h {
                 out.push(Panel::solid(bx, by, rect[2], rect[3], rad, [1.0; 3], [1.0; 3]).flat().alpha(0.18));
@@ -825,6 +832,24 @@ fn custom_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bool,
             let size = (rect[2].min(rect[3]) * 0.6).clamp(8.0, 12.0);
             out.push(Panel::glyph(bx, by, size, name, hover_glyph, if focused { 0.9 } else { 0.5 }));
         }
+    }
+}
+
+/// The window buttons are jelly when asked for (Settings → Windows) or when the desktop's controls are.
+fn jelly_on(theme: &Theme) -> bool {
+    theme.window.jelly_buttons || theme.ui.controls.look == ControlLook::Jelly
+}
+
+/// A jelly plate in `r` (x, y, w, h), the same jelly the programs' controls are, in a few layers (panels are counted).
+fn jelly_plate(out: &mut Vec<Panel>, r: [f32; 4], radius: f32, colour: [f32; 3], wash: f32, dark: bool) {
+    let ink = if dark { [1.0; 3] } else { [0.0; 3] };
+    for l in chebrium::jelly_layers(r, radius, colour, wash, 1.0, dark, ink, 4) {
+        let [x, y, w, h] = l.rect;
+        let mut p = Panel::solid(x + w / 2.0, y + h / 2.0, w, h, l.radius, l.top, l.bottom).flat().alpha(l.alpha);
+        if let Some([y0, y1]) = l.band {
+            p = p.cut_to([x - 1.0, y0, w + 2.0, y1 - y0]);
+        }
+        out.push(p);
     }
 }
 

@@ -454,18 +454,50 @@ pub(crate) fn jelly_or_fill(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 
 /// against the body under it: lighter and paler at the top, deeper at the sides, light coming through at the bottom.
 /// `wash` (0..1, the pointer on it) lights it a little.
 pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) {
+    let px = ui.dev_px(1.0);
+    for l in jelly_layers(r, radius, c, wash, px, ui.dark, ui.ink, 64) {
+        if let Some([y0, y1]) = l.band {
+            ui.push_clip([r[0] - px, y0, r[2] + 2.0 * px, y1 - y0]);
+        }
+        if l.top == l.bottom {
+            ui.fill(l.rect, l.radius, l.top, l.alpha);
+        } else {
+            ui.grad(l.rect, l.radius, l.top, l.bottom, l.alpha);
+        }
+        if l.band.is_some() {
+            ui.pop_clip();
+        }
+    }
+}
+
+/// One layer of jelly for a renderer of its own (the desktop's window buttons): a rounded rectangle with a gradient from
+/// top to bottom, drawn in order; `band` cuts it to the rows from `band[0]` to `band[1]`.
+#[derive(Clone, Copy, Debug)]
+pub struct JellyLayer {
+    pub rect: [f32; 4],
+    pub radius: f32,
+    pub top: [f32; 3],
+    pub bottom: [f32; 3],
+    pub alpha: f32,
+    pub band: Option<[f32; 2]>,
+}
+
+/// What [`jelly`] draws, as layers: `px` is one device pixel in the units of `r`, `dark` and `ink` the page it lies on,
+/// `max_bands` how finely the rim follows its colour round (64 for a program; a few where layers are dear).
+pub fn jelly_layers(r: [f32; 4], radius: f32, c: [f32; 3], wash: f32, px: f32, dark: bool, ink: [f32; 3], max_bands: usize) -> Vec<JellyLayer> {
+    let mut out = Vec::new();
     let h = r[3].max(1.0);
     let (top, bottom) = jelly_body(c, 0.03 * wash);
-    let px = ui.dev_px(1.0);
     // pale jelly has a hairline round it, as the icons' white plate stands off a white page by its own edge
     if 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] > 0.8 {
-        ui.fill([r[0] - px, r[1] - px, r[2] + 2.0 * px, r[3] + 2.0 * px], radius + px, if ui.dark { BLACK } else { ui.ink }, if ui.dark { 0.35 } else { 0.16 });
+        let line = if dark { BLACK } else { ink };
+        out.push(JellyLayer { rect: [r[0] - px, r[1] - px, r[2] + 2.0 * px, r[3] + 2.0 * px], radius: radius + px, top: line, bottom: line, alpha: if dark { 0.35 } else { 0.16 }, band: None });
     }
     // the rim: bands of the shape, each the rim colour at its height, the body over them leaves only the edge
     // (on the plates it is nearly two pixels on a small icon, nearly four on a big one)
     let e = 1.4 * px + 0.0102 * h;
     // (a band every two and a half pixels: the rim turns fast near the top and the bottom)
-    let bands = ((h / px / 2.5) as usize).clamp(4, 64);
+    let bands = ((h / px / 2.5) as usize).clamp(4, max_bands.max(2));
     let snap = |y: f32| (y / px).round() * px;
     for i in 0..bands {
         // (the first and the last band reach past the shape: its edge pixels are only partly inside it)
@@ -475,17 +507,17 @@ pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) 
             continue;
         }
         let t = (((y0 + y1) / 2.0 - r[1]) / h).clamp(0.0, 1.0);
-        ui.push_clip([r[0] - px, y0, r[2] + 2.0 * px, y1 - y0]);
-        ui.fill(r, radius, jelly_rim(mix(top, bottom, t), t), 1.0);
-        ui.pop_clip();
+        let rim = jelly_rim(mix(top, bottom, t), t);
+        out.push(JellyLayer { rect: r, radius, top: rim, bottom: rim, alpha: 1.0, band: Some([y0, y1]) });
     }
     // the body over it in three steps, so the rim fades into it as on the plate (all of it in the outer half of `e`, 60 %
     // in the next quarter, 20 % in the last); the body's gradient runs over the whole height, as the plate's does
     for (step, alpha) in [(0.47, 0.4), (0.735, 0.667), (1.0, 1.0)] {
         let i = e * step;
         let (bt, bb) = (mix(top, bottom, i / h), mix(top, bottom, 1.0 - i / h));
-        ui.grad(inset(r, i), (radius - i).max(0.0), bt, bb, alpha);
+        out.push(JellyLayer { rect: inset(r, i), radius: (radius - i).max(0.0), top: bt, bottom: bb, alpha, band: None });
     }
+    out
 }
 
 /// The top and bottom of jelly whose middle is `c` (in sRGB, as a gradient is drawn), `lift` lighter.
