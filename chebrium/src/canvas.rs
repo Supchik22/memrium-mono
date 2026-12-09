@@ -764,9 +764,12 @@ impl<'a> Canvas<'a> {
                         }
                     }
                     if nx != 0.0 {
-                        let keep = 1.0 - (ray.dark * nx.abs().powf(d[14])).clamp(0.0, 1.0);
+                        // the dark side contour belongs to dense glass: over thin glass it would be a black line round
+                        // it, so it fades with the tint (and stops making the edge solid) as the glass gets clearer
+                        let solid = smooth(0.25, 0.65, ta);
+                        let keep = 1.0 - (ray.dark * nx.abs().powf(d[14])).clamp(0.0, 1.0) * (0.35 + 0.65 * solid);
                         // darkened glass, and solid where it is dark even over nothing
-                        col[3] = col[3] + (1.0 - col[3]) * (1.0 - keep) * 0.6;
+                        col[3] = col[3] + (1.0 - col[3]) * (1.0 - keep) * 0.6 * solid;
                         for k in 0..3 {
                             col[k] *= keep;
                         }
