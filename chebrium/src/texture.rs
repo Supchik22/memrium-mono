@@ -471,9 +471,9 @@ pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) 
 }
 
 /// A flat well with jelly's chromatic rim: the search field, the path bar, the bed of a segmented control.
-fn jelly_well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, body: [f32; 3], lit: f32) {
+pub(crate) fn jelly_well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, body: [f32; 3], lit: f32) {
     let px = ui.dev_px(1.0);
-    let tint = mix(body, ui.accent_now(), 0.5);
+    let tint = jelly_white(ui.dark);
     // the pale hairline of pale jelly is not wanted round a well: it has its rim
     let mut layers = jelly_rim_layers(r, radius, body, tint, lit, px, ui.dark, ui.ink, 64);
     if layers.first().is_some_and(|l| l.band.is_none() && l.rect[2] > r[2]) {

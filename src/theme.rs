@@ -871,6 +871,31 @@ pub enum ControlFlavour {
     Tint,
 }
 
+/// How switches are drawn (see `chebrium::style::SwitchLook`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlSwitch {
+    #[default]
+    Texture,
+    Classic,
+    Handle,
+    Ring,
+    Tick,
+}
+
+impl ControlSwitch {
+    pub fn look(self) -> chebrium::style::SwitchLook {
+        use chebrium::style::SwitchLook as S;
+        match self {
+            ControlSwitch::Texture => S::Texture,
+            ControlSwitch::Classic => S::Classic,
+            ControlSwitch::Handle => S::Handle,
+            ControlSwitch::Ring => S::Ring,
+            ControlSwitch::Tick => S::Tick,
+        }
+    }
+}
+
 impl ControlFlavour {
     pub fn flavour(self) -> chebrium::style::Flavour {
         use chebrium::style::Flavour as F;
@@ -918,17 +943,19 @@ pub struct ControlStyle {
     pub thickness: f32,
     /// the idea added to the Mono controls
     pub flavour: ControlFlavour,
+    /// how switches are drawn
+    pub switch: ControlSwitch,
 }
 
 impl Default for ControlStyle {
     fn default() -> Self {
-        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: ControlFlavour::Plain }
+        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: ControlFlavour::Plain, switch: ControlSwitch::Texture }
     }
 }
 
 impl ControlStyle {
     pub fn to_chebrium(&self) -> chebrium::style::Controls {
-        chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour() }
+        chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look() }
     }
 }
 
@@ -1566,8 +1593,8 @@ pub fn appearance_text(theme: &Theme, language: &str) -> String {
         String::new()
     };
     let mut text = format!(
-        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_accent = {}\ncontrols_multi = {}\ncontrols_thickness = {:.3}\ncontrols_flavour = \"{}\"\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
-        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, crate::decor::chrome_text(theme)
+        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_accent = {}\ncontrols_multi = {}\ncontrols_thickness = {:.3}\ncontrols_flavour = \"{}\"\ncontrols_switch = \"{}\"\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
+        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.ui.controls.switch.look().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, crate::decor::chrome_text(theme)
     );
     text.push_str(&drop);
     text
@@ -2021,11 +2048,11 @@ mod appearance_contract {
     fn appearance_file_reads_back_as_written() {
         use chebrium::theme::{Appearance, Decor};
         // the keys someone reads: Chebrium's `Appearance::parse` and `Chrome::parse`, and two only the Qt style reads
-        const READ_BY_CHEBRIUM: [&str; 30] = [
+        const READ_BY_CHEBRIUM: [&str; 32] = [
             "dark", "accent", "radius", "titlebar", "decoration", "opacity", "language", "glass_tint", "glass_border", "glass_look",
             "glass_drop", "controls", "controls_depth", "controls_round", "controls_accent", "controls_multi", "controls_thickness",
-            "controls_flavour", "menubar", "corners", "chrome", "chrome_side", "chrome_order", "chrome_shape", "chrome_colors",
-            "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap",
+            "controls_flavour", "controls_switch", "menubar", "corners", "chrome", "chrome_side", "chrome_order", "chrome_shape", "chrome_colors",
+            "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap", "chrome_jelly",
         ];
         const READ_BY_QT_STYLE_ONLY: [&str; 2] = ["popup_opacity", "slide"];
         let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Glass, ControlLook::Frost, ControlLook::Soft, ControlLook::Mono, ControlLook::Pearl, ControlLook::Jelly];

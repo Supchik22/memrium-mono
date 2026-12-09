@@ -64,8 +64,7 @@ pub fn row(ui: &mut Ui<'_>, r: [f32; 4], key: u64, hov: bool, selected: bool, _c
 
 /// A pill behind a group of toolbar buttons.
 fn pill(ui: &mut Ui<'_>, r: [f32; 4]) {
-    let ink = ui.ink;
-    ui.fill(r, r[3] / 2.0, ink, 0.065);
+    widgets::well(ui, r, r[3] / 2.0);
 }
 
 /// A round toolbar button inside a pill: a wash under the pointer, the accent when `on`.

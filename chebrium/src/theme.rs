@@ -295,6 +295,9 @@ impl Appearance {
         if let Some(v) = t.get("controls_flavour").and_then(|v| v.as_str()) {
             a.controls.flavour = crate::style::Flavour::parse(v);
         }
+        if let Some(v) = t.get("controls_switch").and_then(|v| v.as_str()) {
+            a.controls.switch = crate::style::SwitchLook::parse(v);
+        }
         if let Some(v) = t.get("controls_accent").and_then(|v| v.as_bool()) {
             a.controls.accent_pick = v;
         }

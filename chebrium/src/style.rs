@@ -84,6 +84,40 @@ impl Flavour {
     }
 }
 
+/// How an on / off switch is drawn: as the texture draws it, or in a look of its own over any texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SwitchLook {
+    /// what the control texture makes of it
+    #[default]
+    Texture,
+    /// a pill with a white round knob and a shadow
+    Classic,
+    /// a tall pill handle in a gap, the same as the slider's
+    Handle,
+    /// an outline when off, a filled pill when on, a dot for a knob
+    Ring,
+    /// a round knob with a tick (on) or a cross (off) in it
+    Tick,
+}
+
+impl SwitchLook {
+    pub const ALL: [SwitchLook; 5] = [SwitchLook::Texture, SwitchLook::Classic, SwitchLook::Handle, SwitchLook::Ring, SwitchLook::Tick];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SwitchLook::Texture => "texture",
+            SwitchLook::Classic => "classic",
+            SwitchLook::Handle => "handle",
+            SwitchLook::Ring => "ring",
+            SwitchLook::Tick => "tick",
+        }
+    }
+
+    pub fn parse(s: &str) -> SwitchLook {
+        SwitchLook::ALL.into_iter().find(|f| f.name() == s).unwrap_or_default()
+    }
+}
+
 /// What a colour is for. With a single accent they are all the accent; with several, each has a colour of its own and
 /// only `Primary` follows the accent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,11 +174,13 @@ pub struct Controls {
     pub thickness: f32,
     /// the idea added to `Mono`
     pub flavour: Flavour,
+    /// how switches are drawn
+    pub switch: SwitchLook,
 }
 
 impl Default for Controls {
     fn default() -> Controls {
-        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain }
+        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Texture }
     }
 }
 

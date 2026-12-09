@@ -197,6 +197,18 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     Seek { hover, dragging, at }
 }
 
+/// A pale well behind a group of controls (a toolbar pill, a search box): in the `Jelly` texture a flat well with jelly's
+/// chromatic rim, in the others a faint wash of ink.
+pub fn well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
+    if ui.controls.kind == crate::style::ControlKind::Jelly {
+        let body = if ui.dark { [0.17, 0.18, 0.22] } else { [0.95, 0.955, 0.97] };
+        crate::ui::texture::jelly_well(ui, r, radius, body, 0.0);
+    } else {
+        let ink = ui.ink;
+        ui.fill(r, radius, ink, 0.065);
+    }
+}
+
 /// A round button of coloured jelly, the material of the `Jelly` texture (the plates of the Memrium icons), `d` across and
 /// centred on (`cx`, `cy`), in `colour` (the accent when `None`), with a white `icon` on it (none when ""): it swells a little under the
 /// pointer and gives when pressed, whatever texture the other controls have. The main button of a program (play, record,

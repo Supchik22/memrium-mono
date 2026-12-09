@@ -791,7 +791,7 @@ impl FilesApp {
         let cy = TOP_H / 2.0;
         let left = if side_w > 0.0 { side_w } else { room[0] };
         let pill_x = left + 14.0;
-        ui.fill([pill_x, cy - 16.0, 68.0, 32.0], 16.0, ink, 0.065);
+        widgets::well(ui, [pill_x, cy - 16.0, 68.0, 32.0], 16.0);
         if icon_button(ui, pill_x + 18.0, cy, "chevron-left", self.can_back()) {
             self.go_back();
         }
@@ -810,7 +810,7 @@ impl FilesApp {
         ];
         let actions_w = buttons.len() as f32 * 32.0 + 8.0;
         let actions_x = (w - actions_w - 14.0 - room[1]).max(pill_x + 120.0);
-        ui.fill([actions_x, cy - 16.0, actions_w, 32.0], 16.0, ink, 0.065);
+        widgets::well(ui, [actions_x, cy - 16.0, actions_w, 32.0], 16.0);
         let mut chosen = None;
         for (i, (icon, on, id)) in buttons.iter().enumerate() {
             if icon_button(ui, actions_x + 20.0 + i as f32 * 32.0, cy, icon, *on) {

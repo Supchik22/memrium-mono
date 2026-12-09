@@ -869,6 +869,16 @@ impl<'a> Ui<'a> {
         if self.tint.is_none() {
             self.tint = Some(self.tone(crate::style::Tone::Success));
         }
+        if self.controls.switch != crate::style::SwitchLook::Texture {
+            let acc = self.accent_now();
+            self.tint = saved;
+            self.switch_look(r, t, acc, hov);
+            if self.click && hov {
+                *on = !*on;
+                self.changed = true;
+            }
+            return;
+        }
         self.groove(r, th / 2.0, t);
         self.tint = saved;
         if self.flat() {
@@ -887,6 +897,56 @@ impl<'a> Ui<'a> {
         if self.click && hov {
             *on = !*on;
             self.changed = true;
+        }
+    }
+
+    /// A switch in one of the looks of its own (`SwitchLook`), `r` its track, `t` 0 (off) .. 1 (on).
+    fn switch_look(&mut self, r: [f32; 4], t: f32, acc: [f32; 3], hov: bool) {
+        use crate::style::SwitchLook as S;
+        let (dark, ink) = (self.dark, self.ink);
+        let white = [1.0; 3];
+        let off = if dark { [0.26, 0.27, 0.33] } else { [0.84, 0.85, 0.89] };
+        let mixc = |a: [f32; 3], b: [f32; 3], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+        let col = mixc(off, acc, t);
+        let [x, y, w, h] = r;
+        let k = h - 6.0;
+        let kx = x + 3.0 + t * (w - h);
+        let wash = if hov { 0.06 } else { 0.0 };
+        match self.controls.switch {
+            S::Classic | S::Texture => {
+                self.fill(r, h / 2.0, col, 1.0);
+                self.fill([kx, y + 4.0, k, k], k / 2.0, [0.0; 3], 0.16);
+                self.fill([kx, y + 3.0, k, k], k / 2.0, white, 1.0);
+                self.fill([kx, y + 3.0, k, k], k / 2.0, ink, wash);
+            }
+            S::Handle => {
+                let (hw, hh) = (6.0, h - 2.0);
+                let cx = x + 7.0 + t * (w - 14.0);
+                let (l, rr) = ((cx - hw / 2.0 - 5.0 - x).max(0.0), (x + w - cx - hw / 2.0 - 5.0).max(0.0));
+                let th = h * 0.6;
+                if l > 0.5 {
+                    self.fill([x, y + (h - th) / 2.0, l, th], th / 2.0, acc, 1.0);
+                }
+                if rr > 0.5 {
+                    self.fill([x + w - rr, y + (h - th) / 2.0, rr, th], th / 2.0, off, 1.0);
+                }
+                self.fill([cx - hw / 2.0, y + (h - hh) / 2.0, hw, hh], hw / 2.0, acc, 1.0);
+            }
+            S::Ring => {
+                let fresh = if dark { [0.10, 0.105, 0.13] } else { white };
+                self.fill(r, h / 2.0, mixc(ink, acc, t), 0.35 + 0.65 * t);
+                self.fill([x + 2.5, y + 2.5, w - 5.0, h - 5.0], (h - 5.0) / 2.0, fresh, 1.0 - t);
+                let d = h * 0.34;
+                let cx = x + h / 2.0 - d / 2.0 + t * (w - h);
+                self.fill([cx, y + (h - d) / 2.0, d, d], d / 2.0, mixc(ink, white, t), 0.45 + 0.55 * t);
+            }
+            S::Tick => {
+                self.fill(r, h / 2.0, col, 1.0);
+                self.fill([kx, y + 3.0, k, k], k / 2.0, white, 1.0);
+                self.fill([kx, y + 3.0, k, k], k / 2.0, ink, wash);
+                let c = [kx + k / 2.0, y + h / 2.0];
+                self.glyph(c[0], c[1], 13.0, if t > 0.5 { "check" } else { "x" }, if t > 0.5 { acc } else { ink }, if t > 0.5 { 1.0 } else { 0.45 });
+            }
         }
     }
 
@@ -1114,7 +1174,8 @@ impl<'a> Ui<'a> {
         if self.click && self.hit(hot) {
             *self.drag = Some(id);
         }
-        let (kw, kh) = if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
+        let handle = self.controls.kind == crate::style::ControlKind::Jelly;
+        let (kw, kh) = if handle { (6.0, 30.0) } else if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
         // the knob stays on the track: at either end its side is flush with the track's end
         let travel = (r[2] - kw).max(1.0);
         let x0 = r[0] + kw / 2.0;
@@ -1134,9 +1195,11 @@ impl<'a> Ui<'a> {
         let cy = r[1] + r[3] / 2.0;
         // a groove with the accent filling it to the knob's middle, and a round domed knob
         // slim: a thin rail and a knob squashed into a short pill
-        let rail = if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
+        let rail = if handle { self.controls.thick(10.0, 14.0) } else if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
         let track = self.grid_rect([r[0], cy - rail / 2.0, r[2], rail]);
-        self.groove(track, track[3] / 2.0, 0.0);
+        if !handle {
+            self.groove(track, track[3] / 2.0, 0.0);
+        }
         let mut kx = x0 + travel * t;
         // pressed against the end: the further past it, the flatter (with less and less give), and it springs back
         // when let go; the side against the end stays where it is
@@ -1149,8 +1212,28 @@ impl<'a> Ui<'a> {
         } else if squash < 0.0 {
             kx = r[0] + w / 2.0;
         }
-        self.groove_fill([track[0], track[1], (kx - track[0]).max(0.0), track[3]], track[3] / 2.0);
         let held = *self.drag == Some(id);
+        if handle {
+            // a tall pill handle with a gap round it: the accent runs up to it, a pale bed from it to the end
+            let (dark, ink, acc) = (self.dark, self.ink, self.accent_now());
+            let grow = self.ease(id * 64 + 9, if held && self.held { 1.0 } else if self.hit(hot) { 0.5 } else { 0.0 }, 18.0);
+            let (hw, hh) = (w + 2.0 * grow, h + 4.0 * grow);
+            let gap = 5.0;
+            let rad = track[3] / 2.0;
+            let bed = if dark { [0.24, 0.25, 0.31] } else { [0.86, 0.87, 0.91] };
+            let _ = ink;
+            let left = (kx - hw / 2.0 - gap - track[0]).max(0.0);
+            let right = (track[0] + track[2] - (kx + hw / 2.0 + gap)).max(0.0);
+            if left > 0.5 {
+                self.fill([track[0], track[1], left, track[3]], rad, acc, 1.0);
+            }
+            if right > 0.5 {
+                self.fill([track[0] + track[2] - right, track[1], right, track[3]], rad, bed, 1.0);
+            }
+            self.fill([kx - hw / 2.0, cy - hh / 2.0, hw, hh], hw / 2.0, acc, 1.0);
+            return held && self.held;
+        }
+        self.groove_fill([track[0], track[1], (kx - track[0]).max(0.0), track[3]], track[3] / 2.0);
         // at rest on the pixel grid (a knob between pixels has soft sides)
         let knob = [kx - w / 2.0, cy - h / 2.0, w, h];
         let knob = if sq < 1e-3 && !(held && self.held) { self.grid_rect(knob) } else { knob };
