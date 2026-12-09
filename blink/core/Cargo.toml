@@ -1,0 +1,26 @@
+[package]
+name = "blink-core"
+version = "0.1.0"
+edition = "2021"
+description = "Blink's photo core on the phone: a burst of frames aligned and merged into one, then developed (tone, sharpness, colour noise)."
+
+# its own workspace, like the launcher's: the Android build has its own lock file and target folder
+[workspace]
+
+[lib]
+name = "blink_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+
+[[bin]]
+name = "blink_bench"
+path = "src/bin/bench.rs"
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true
+lto = "thin"
+codegen-units = 4
