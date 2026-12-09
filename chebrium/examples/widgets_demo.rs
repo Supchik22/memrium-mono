@@ -48,7 +48,7 @@ struct Values {
     night: usize,
 }
 
-const BACKDROPS: [&str; 5] = ["Sunset", "Ocean", "Forest", "Paper", "Night"];
+const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
 
 const TEXTURES: [&str; 6] = ["Keys", "Glass", "Soft", "Mono", "Pearl", "Jelly"];
 const SWITCHES: [&str; 5] = ["Texture", "Classic", "Handle", "Ring", "Tick"];
@@ -61,7 +61,10 @@ fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
         1 => ([0.55, 0.85, 0.98], [0.10, 0.45, 0.78], [1.0, 1.0, 0.85], [0.05, 0.25, 0.50]),
         2 => ([0.78, 0.92, 0.62], [0.16, 0.50, 0.38], [1.0, 0.97, 0.72], [0.07, 0.30, 0.24]),
         3 => ([0.96, 0.95, 0.92], [0.88, 0.86, 0.82], [0.99, 0.98, 0.95], [0.80, 0.78, 0.74]),
-        _ => ([0.02, 0.02, 0.05], [0.07, 0.07, 0.14], [0.55, 0.60, 0.75], [0.04, 0.04, 0.09]),
+        4 => ([0.02, 0.02, 0.05], [0.07, 0.07, 0.14], [0.55, 0.60, 0.75], [0.04, 0.04, 0.09]),
+        // plain: nothing behind the window but the colour
+        5 => ([1.0; 3], [1.0; 3], [1.0; 3], [1.0; 3]),
+        _ => ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]),
     };
     ui.grad([0.0, 0.0, W as f32, H as f32], 0.0, top, bottom, 1.0);
     ui.fill([W as f32 - 220.0, 20.0, 150.0, 150.0], 75.0, orb, 0.9);

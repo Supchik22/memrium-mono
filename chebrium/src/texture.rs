@@ -509,7 +509,8 @@ pub struct JellyLayer {
 /// What [`jelly`] draws, as layers: `px` is one device pixel in the units of `r`, `dark` and `ink` the page it lies on,
 /// `max_bands` how finely the rim follows its colour round (64 for a program; a few where layers are dear).
 pub fn jelly_layers(r: [f32; 4], radius: f32, c: [f32; 3], wash: f32, px: f32, dark: bool, ink: [f32; 3], max_bands: usize) -> Vec<JellyLayer> {
-    layers(r, radius, c, c, false, wash, px, dark, ink, max_bands)
+    // (the body is one flat colour: only the rim turns through colours)
+    layers(r, radius, c, c, true, wash, px, dark, ink, max_bands)
 }
 
 /// Jelly's chromatic rim round a body of one flat colour `c` (no gradient): the rim is worked out from `tint` (a
@@ -632,8 +633,7 @@ fn from_oklch([l, ch, hue]: [f32; 3]) -> [f32; 3] {
 }
 /// Jelly lying in a groove (the filled part of a slider): no shadow, the body only.
 pub(crate) fn jelly_flat(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32) {
-    let (top, bottom) = jelly_body(c, 0.0);
-    ui.grad(r, radius, top, bottom, alpha);
+    ui.fill(r, radius, c, alpha);
 }
 
 /// Clay raised from the surface: a light edge up and to the left, a dark one down and to the right.
