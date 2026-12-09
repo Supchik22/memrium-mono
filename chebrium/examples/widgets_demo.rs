@@ -307,7 +307,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 5), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 4), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
 }
 
 fn main() {
