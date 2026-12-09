@@ -332,7 +332,7 @@ pub(crate) fn groove(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, filled: f32) {
         }
         ControlKind::Jelly => {
             // a pale bed, a little darker at the top (sunk a hair), and jelly in it where it is filled
-            ui.grad(r, radius, if dark { [0.20, 0.21, 0.26] } else { [0.84, 0.85, 0.89] }, if dark { [0.25, 0.26, 0.31] } else { [0.90, 0.91, 0.94] }, 1.0);
+            jelly_well(ui, r, radius, if dark { [0.20, 0.21, 0.26] } else { [0.90, 0.91, 0.94] }, 0.0);
             if filled > 0.0 {
                 jelly_flat(ui, r, radius, accent, filled);
             }
@@ -470,6 +470,30 @@ pub fn jelly(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, c: [f32; 3], wash: f32) 
     }
 }
 
+/// A flat well with jelly's chromatic rim: the search field, the path bar, the bed of a segmented control.
+fn jelly_well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, body: [f32; 3], lit: f32) {
+    let px = ui.dev_px(1.0);
+    let tint = mix(body, ui.accent_now(), 0.5);
+    // the pale hairline of pale jelly is not wanted round a well: it has its rim
+    let mut layers = jelly_rim_layers(r, radius, body, tint, lit, px, ui.dark, ui.ink, 64);
+    if layers.first().is_some_and(|l| l.band.is_none() && l.rect[2] > r[2]) {
+        layers.remove(0);
+    }
+    for l in layers {
+        if let Some([y0, y1]) = l.band {
+            ui.push_clip([r[0] - px, y0, r[2] + 2.0 * px, y1 - y0]);
+        }
+        if l.top == l.bottom {
+            ui.fill(l.rect, l.radius, l.top, l.alpha);
+        } else {
+            ui.grad(l.rect, l.radius, l.top, l.bottom, l.alpha);
+        }
+        if l.band.is_some() {
+            ui.pop_clip();
+        }
+    }
+}
+
 /// One layer of jelly for a renderer of its own (the desktop's window buttons): a rounded rectangle with a gradient from
 /// top to bottom, drawn in order; `band` cuts it to the rows from `band[0]` to `band[1]`.
 #[derive(Clone, Copy, Debug)]
@@ -485,9 +509,19 @@ pub struct JellyLayer {
 /// What [`jelly`] draws, as layers: `px` is one device pixel in the units of `r`, `dark` and `ink` the page it lies on,
 /// `max_bands` how finely the rim follows its colour round (64 for a program; a few where layers are dear).
 pub fn jelly_layers(r: [f32; 4], radius: f32, c: [f32; 3], wash: f32, px: f32, dark: bool, ink: [f32; 3], max_bands: usize) -> Vec<JellyLayer> {
+    layers(r, radius, c, c, false, wash, px, dark, ink, max_bands)
+}
+
+/// Jelly's chromatic rim round a body of one flat colour `c` (no gradient): the rim is worked out from `tint` (a
+/// body that has some colour, so the rim turns through hues even when `c` is grey).
+pub fn jelly_rim_layers(r: [f32; 4], radius: f32, c: [f32; 3], tint: [f32; 3], wash: f32, px: f32, dark: bool, ink: [f32; 3], max_bands: usize) -> Vec<JellyLayer> {
+    layers(r, radius, c, tint, true, wash, px, dark, ink, max_bands)
+}
+
+fn layers(r: [f32; 4], radius: f32, c: [f32; 3], tint: [f32; 3], flat: bool, wash: f32, px: f32, dark: bool, ink: [f32; 3], max_bands: usize) -> Vec<JellyLayer> {
     let mut out = Vec::new();
     let h = r[3].max(1.0);
-    let (top, bottom) = jelly_body(c, 0.03 * wash);
+    let (top, bottom) = jelly_body(tint, 0.03 * wash);
     // pale jelly has a hairline round it, as the icons' white plate stands off a white page by its own edge
     if 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] > 0.8 {
         let line = if dark { BLACK } else { ink };
@@ -514,7 +548,7 @@ pub fn jelly_layers(r: [f32; 4], radius: f32, c: [f32; 3], wash: f32, px: f32, d
     // in the next quarter, 20 % in the last); the body's gradient runs over the whole height, as the plate's does
     for (step, alpha) in [(0.47, 0.4), (0.735, 0.667), (1.0, 1.0)] {
         let i = e * step;
-        let (bt, bb) = (mix(top, bottom, i / h), mix(top, bottom, 1.0 - i / h));
+        let (bt, bb) = if flat { (c, c) } else { (mix(top, bottom, i / h), mix(top, bottom, 1.0 - i / h)) };
         out.push(JellyLayer { rect: inset(r, i), radius: (radius - i).max(0.0), top: bt, bottom: bb, alpha, band: None });
     }
     out
@@ -686,10 +720,9 @@ pub(crate) fn field(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, lit: bool) {
             ui.fill(inset(r, ui.dev_px(1.0)), (radius - 1.0).max(0.0), if dark { [0.20, 0.21, 0.26] } else { WHITE }, if dark { 0.86 } else { 0.80 + 0.12 * k });
         }
         ControlKind::Jelly => {
-            // a soft well: pale, a shade darker at the top, a light lip along the bottom
-            ui.fill(r, radius, if dark { WHITE } else { ink }, if dark { 0.14 } else { 0.10 });
-            let well = inset(r, ui.dev_px(1.0));
-            ui.grad(well, (radius - 1.0).max(0.0), if dark { [0.17, 0.18, 0.22] } else { [0.95, 0.955, 0.97] }, if dark { [0.21, 0.22, 0.27] } else { WHITE }, if dark { 0.9 } else { 0.85 + 0.15 * k });
+            // a flat pale well with jelly's chromatic rim; a little lighter while the pointer is on it
+            let _ = ink;
+            jelly_well(ui, r, radius, if dark { [0.17 + 0.03 * k, 0.18 + 0.03 * k, 0.22 + 0.03 * k] } else { [0.95 + 0.04 * k, 0.955 + 0.04 * k, 0.97 + 0.03 * k] }, k);
         }
         _ => mono_field(ui, r, radius, k),
     }
