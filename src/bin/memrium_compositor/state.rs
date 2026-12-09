@@ -6526,7 +6526,9 @@ fn build_items<'a>(
             // a widget has the card the shell drew on the desktop behind it, and nothing else
             Vec::new()
         } else if server {
-            decor::frame_panels(&w.chrome_theme(theme), f, focused, maximized, hover.filter(|(hi, _)| *hi == i).map(|(_, b)| b))
+            let mut p = decor::frame_panels(&w.chrome_theme(theme), f, focused, maximized, hover.filter(|(hi, _)| *hi == i).map(|(_, b)| b));
+            decor::tint_for_app(&mut p, &w.app_id, theme.window.app_tint);
+            p
         } else {
             let sh = if fs { [0.0; 3] } else if focused { theme.window.shadow } else { theme.window.shadow_idle };
             // a maximized window that fills its area has square corners: nothing of the desktop may show in them

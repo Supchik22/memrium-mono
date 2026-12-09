@@ -439,6 +439,12 @@ pub struct WindowStyle {
     pub title_icon_size: f32,
     /// the window buttons are jelly, like the icon plates (they are anyway when the controls are Jelly)
     pub jelly_buttons: bool,
+    /// the three lights of the focused window glow in their colour, like lamps
+    pub glow: bool,
+    /// a window that is not in front goes quiet: its buttons shrink to dots and its title fades
+    pub calm: bool,
+    /// every program's window gets a faint colour of its own (0 none .. 1 strong), from its name
+    pub app_tint: f32,
 }
 
 /// Where the buttons of a maximized window go when its title bar is left out (`WindowStyle::hide_title_max`).
@@ -638,7 +644,7 @@ impl FrameStyle {
 impl Default for WindowStyle {
     fn default() -> Self {
         // a macOS window: large round corners, a wide soft shadow with a darker tight one under it, a faint hairline
-        WindowStyle { decoration: DecoKind::Mac, radius: 16.0, titlebar: 40.0, title_align: TitleAlign::Center, shadow: [0.30, 56.0, 20.0], shadow_idle: [0.16, 36.0, 10.0], shadow_near: [0.16, 5.0], shadow_near_idle: [0.10, 4.0], outline: 0.12, outline_light: 0.12, client_opacity: 0.80, frame: FrameStyle::default(), max_gap: 0.0, adapt: true, hide_title_max: false, max_controls: MaxControls::MenuBar, max_marks: MaxMarks::default(), title_icon: TitleIcon::None, title_icon_size: 16.0, jelly_buttons: false }
+        WindowStyle { decoration: DecoKind::Mac, radius: 16.0, titlebar: 40.0, title_align: TitleAlign::Center, shadow: [0.30, 56.0, 20.0], shadow_idle: [0.16, 36.0, 10.0], shadow_near: [0.16, 5.0], shadow_near_idle: [0.10, 4.0], outline: 0.12, outline_light: 0.12, client_opacity: 0.80, frame: FrameStyle::default(), max_gap: 0.0, adapt: true, hide_title_max: false, max_controls: MaxControls::MenuBar, max_marks: MaxMarks::default(), title_icon: TitleIcon::None, title_icon_size: 16.0, jelly_buttons: false, glow: false, calm: false, app_tint: 0.0 }
     }
 }
 

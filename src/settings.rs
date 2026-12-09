@@ -1777,6 +1777,10 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
         w.frame = FrameStyle::from_kind(before);
     }
     f.toggle(ui, "Jelly buttons", &mut w.jelly_buttons);
+    // a few things a title bar does not usually do
+    f.toggle(ui, "Glowing lights", &mut w.glow);
+    f.toggle(ui, "Calm windows in the back", &mut w.calm);
+    f.slider(ui, "Colour of each program", &mut w.app_tint, 0.0, 1.0, "");
     if w.decoration == DecoKind::Custom {
         // ---- the constructor
         ui.row(f.x, f.y, "Start from");

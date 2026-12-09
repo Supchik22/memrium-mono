@@ -479,7 +479,7 @@ pub fn title_labels(theme: &Theme, frame: [f32; 4], title: &str, focused: bool) 
         _ => ((x0 + x1) / 2.0, Align::Center),
     };
     let base = y + tb / 2.0 + 4.5;
-    let a = if focused { 0.92 } else { 0.5 };
+    let a = if focused { 0.92 } else if theme.window.calm { 0.28 } else { 0.5 };
     match theme.window.decoration {
         DecoKind::Mac => vec![Label::new(title, ax, base, 13.0, true, if theme.dark { [0.90, 0.91, 0.95] } else { [0.22, 0.23, 0.28] }, a, align)],
         DecoKind::Win11 => vec![Label::new(title, ax, base - 1.0, 12.0, false, ink(theme.dark), a, align)],
@@ -607,7 +607,14 @@ pub fn frame_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bo
             for (i, c) in lights.iter().enumerate() {
                 let hi = [c[0] * 0.8 + 0.2, c[1] * 0.8 + 0.2, c[2] * 0.8 + 0.2];
                 let (lx, ly) = (x + 26.0 + i as f32 * 21.0 + 6.5, y + tb / 2.0);
-                out.push(Panel::solid(lx, ly, 13.0, 13.0, 6.5, hi, *c).flat());
+                let quiet = ws.calm && !focused && hover.is_none();
+                let d = if quiet { 6.0 } else { 13.0 };
+                if ws.glow && focused {
+                    for (grow, a) in [(9.0, 0.07), (6.0, 0.10), (3.0, 0.16)] {
+                        out.push(Panel::solid(lx, ly, d + grow, d + grow, (d + grow) / 2.0, *c, *c).flat().alpha(a));
+                    }
+                }
+                out.push(Panel::solid(lx, ly, d, d, d / 2.0, hi, *c).flat());
                 if hover.is_some() && focused {
                     out.push(Panel::glyph(lx, ly, 9.0, glyphs[i], [0.25, 0.08, 0.06], 0.7));
                 }
@@ -759,8 +766,9 @@ fn custom_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bool,
         let is_h = hover == Some(b);
         let close = b == Btn::Close;
         // a dot grows into the button while the pointer is over the buttons
-        let rect = if fs.shape == ButtonShape::Dot && hover.is_none() {
-            let s = rect[2] * 0.42;
+        let quiet = ws.calm && !focused && hover.is_none();
+        let rect = if (fs.shape == ButtonShape::Dot && hover.is_none()) || quiet {
+            let s = rect[2].min(rect[3]) * 0.42;
             [bx - s / 2.0, by - s / 2.0, s, s]
         } else {
             rect
@@ -798,6 +806,13 @@ fn custom_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bool,
                 }
             }
         };
+        // lamps: the focused window's lights glow, in rings that fade outwards
+        if ws.glow && focused && plate_always && alpha > 0.5 && !quiet {
+            for (grow, a) in [(9.0, 0.07), (6.0, 0.10), (3.0, 0.16)] {
+                let (gw, gh) = (rect[2] + grow, rect[3] + grow);
+                out.push(Panel::solid(bx, by, gw, gh, rad + grow / 2.0, plate, plate).flat().alpha(a * alpha));
+            }
+        }
         if plate_always && jelly_on(theme) && alpha >= 0.99 {
             jelly_plate(out, rect, rad, plate, if is_h { 1.0 } else { 0.0 }, body_dark(fs, theme.dark));
         } else if plate_always {
@@ -827,10 +842,48 @@ fn custom_panels(theme: &Theme, frame: [f32; 4], focused: bool, maximized: bool,
                 }
             }
         };
-        let shrunk = fs.shape == ButtonShape::Dot && hover.is_none();
+        let shrunk = (fs.shape == ButtonShape::Dot && hover.is_none()) || quiet;
         if (show_glyphs || (!plate_always && matches!(fs.glyphs, GlyphShow::Always))) && !shrunk {
             let size = (rect[2].min(rect[3]) * 0.6).clamp(8.0, 12.0);
             out.push(Panel::glyph(bx, by, size, name, hover_glyph, if focused { 0.9 } else { 0.5 }));
+        }
+    }
+}
+
+/// The colour a program's windows lean towards: a hue from its name (the same name, the same colour, on every run),
+/// soft enough to sit in a title bar.
+pub fn app_colour(app_id: &str) -> [f32; 3] {
+    // FNV-1a, then the hue; the lightness follows the light / dark look at the caller
+    let mut h: u32 = 0x811C_9DC5;
+    for b in app_id.to_lowercase().bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    let hue = (h % 360) as f32 / 60.0;
+    let (s, v) = (0.62, 0.95);
+    let (i, f) = (hue.floor(), hue - hue.floor());
+    let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));
+    match i as i32 % 6 {
+        0 => [v, t, p],
+        1 => [q, v, p],
+        2 => [p, v, t],
+        3 => [p, q, v],
+        4 => [t, p, v],
+        _ => [v, p, q],
+    }
+}
+
+/// Lean the frame (the first panel) of a window towards its program's colour, by `amount` (0..1).
+pub fn tint_for_app(panels: &mut [Panel], app_id: &str, amount: f32) {
+    if amount <= 0.0 || app_id.is_empty() {
+        return;
+    }
+    let c = app_colour(app_id);
+    if let Some(p) = panels.first_mut().filter(|p| p.params[1] == 1.0) {
+        let k = 0.22 * amount.clamp(0.0, 1.0);
+        for q in [&mut p.tint, &mut p.color2] {
+            for i in 0..3 {
+                q[i] = q[i] * (1.0 - k) + c[i] * k;
+            }
         }
     }
 }
