@@ -6,6 +6,7 @@ mod engine;
 mod icons;
 mod look;
 mod newtab;
+mod noted;
 mod page;
 mod settings;
 mod shared;
@@ -72,6 +73,8 @@ mod cmd {
     pub const SETTINGS: u32 = 32;
     pub const DOWNLOADS: u32 = 33;
     pub const PHONE_SETTINGS: u32 = 40;
+    pub const TO_NOTES: u32 = 41;
+    pub const LINK_TO_NOTES: u32 = 42;
     /// "send to the phone", plus one and the phone's place when there are several
     pub const SEND_TO_PHONE: u32 = 200_000;
     /// plus the place in the list of the phones' tabs
@@ -169,6 +172,12 @@ struct Web {
     icons: icons::Icons,
     /// text a page put on the clipboard, to be handed to the system
     copied: Option<String>,
+    /// the page whose selection was asked for, to go into Notes instead of the clipboard: (name, address, since)
+    clipping: Option<(String, String, std::time::Instant)>,
+    /// what Notes has of the page shown
+    noted: noted::Noted,
+    /// a few words at the bottom for a moment
+    notice: Option<(String, std::time::Instant)>,
     /// a paste on the page that waits for the system's clipboard
     pasting: Option<Pasting>,
     /// the key whose release is already told
@@ -207,7 +216,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -435,6 +444,7 @@ impl Web {
         let (mut ended, mut show, mut closed) = (false, false, Vec::new());
         // buffers to give back to the engine, once it is not borrowed
         let mut free = Vec::new();
+        let mut clips = Vec::new();
         while let Ok(s) = e.said.try_recv() {
             heard = true;
             match s {
@@ -492,7 +502,10 @@ impl Web {
                         self.icons.put(&t.uri, w, h, data);
                     }
                 }
-                Said::Copy(text) => self.copied = Some(text),
+                Said::Copy(text) => match self.clipping.take().filter(|c| c.2.elapsed().as_secs() < 3) {
+                    Some((title, url, _)) => clips.push((title, url, text)),
+                    None => self.copied = Some(text),
+                },
                 Said::Theme(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.theme = v),
                 Said::Link(_, v) => self.target.link = v,
                 Said::Image(_, v) => self.target.image = v,
@@ -526,6 +539,9 @@ impl Web {
         }
         for n in free {
             self.release(n);
+        }
+        for (title, url, text) in clips {
+            self.clip(&title, &url, &text);
         }
         self.asked.open_chooser();
         if show {
@@ -599,6 +615,11 @@ impl Web {
                 self.new_tab(&url);
             }
             cmd::COPY_LINK => self.copied = Some(self.target.link.clone()),
+            cmd::TO_NOTES => self.to_notes(),
+            cmd::LINK_TO_NOTES => {
+                let link = self.target.link.clone();
+                self.clip("", &link, "");
+            }
             cmd::COPY_IMAGE => self.copied = Some(self.target.image.clone()),
             cmd::COPY_ADDRESS => self.copied = Some(self.tabs.current().uri.clone()),
             cmd::UNDO => self.tell(format_args!("edit Undo")),
@@ -836,6 +857,7 @@ impl App for Web {
             (true, _, 17, _) => Some(cmd::CLOSE_TAB),
             (true, _, 20, _) => Some(if m.shift { cmd::REOPEN } else { cmd::NEW_TAB }),
             (true, _, 40, _) => Some(cmd::BOOKMARK),
+            (true, _, 31, _) if m.shift => Some(cmd::TO_NOTES),
             (true, _, 33, _) => Some(cmd::FIND),
             (true, _, 13 | 78, _) => Some(cmd::ZOOM_IN),
             (true, _, 12 | 74, _) => Some(cmd::ZOOM_OUT),
@@ -977,7 +999,7 @@ impl App for Web {
             _ => 0,
         };
         // an open menu keeps the pointer from the page (a release still ends what was held there)
-        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
+        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos) || self.noted.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
             return false;
         }
         if let Some(r) = self.find.as_ref().map(|f| f.rect) {
@@ -1049,7 +1071,7 @@ impl App for Web {
     fn menus(&self) -> Vec<Menu> {
         vec![
             Menu::new("Tabs", vec![Item::new(cmd::NEW_TAB, "New Tab").key("Ctrl+T").icon("plus"), Item::new(cmd::CLOSE_TAB, "Close Tab").key("Ctrl+W").icon("x"), Item::new(cmd::REOPEN, "Reopen Closed Tab").key("Ctrl+Shift+T").enabled(!self.closed.is_empty()), Item::sep(), Item::new(cmd::NEXT_TAB, "Next Tab").key("Ctrl+Tab").enabled(self.tabs.list.len() > 1), Item::new(cmd::PREVIOUS_TAB, "Previous Tab").key("Ctrl+Shift+Tab").enabled(self.tabs.list.len() > 1)]),
-            Menu::new("Page", vec![Item::new(cmd::ADDRESS, "Open Address").key("Ctrl+L").icon("search"), Item::new(cmd::RELOAD, "Reload").key("Ctrl+R").icon("refresh-cw"), Item::sep(), Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"), Item::new(cmd::SETTINGS, "Browser Settings…").key("Ctrl+,").icon("settings"), Item::new(cmd::QUIT, "Quit").key("Ctrl+Q")]),
+            Menu::new("Page", vec![Item::new(cmd::ADDRESS, "Open Address").key("Ctrl+L").icon("search"), Item::new(cmd::RELOAD, "Reload").key("Ctrl+R").icon("refresh-cw"), Item::sep(), Item::new(cmd::TO_NOTES, "Save to Notes").key("Ctrl+Shift+S").icon("sticky-note"), Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"), Item::new(cmd::SETTINGS, "Browser Settings…").key("Ctrl+,").icon("settings"), Item::new(cmd::QUIT, "Quit").key("Ctrl+Q")]),
             Menu::new("Bookmarks", self.bookmark_menu()),
             Menu::new("History", self.history_menu()),
         ]
@@ -1175,6 +1197,8 @@ impl App for Web {
             });
         }
         self.find_bar(ui, w, top, c, host);
+        self.noted_card(ui, size, host);
+        self.draw_notice(ui, size, host);
         if let Some(held) = under {
             held.restore(ui);
         }

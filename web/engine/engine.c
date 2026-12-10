@@ -47,8 +47,9 @@
 #include <unistd.h>
 #include <wpe/headless/wpe-headless.h>
 #include <wpe/webkit.h>
-/* selection_js, made from selection.js by engine.nix */
+/* selection_js and quotes_js, made from the .js files by engine.nix */
 #include "selection.h"
+#include "quotes.h"
 
 #include "buffers.h"
 
@@ -731,6 +732,11 @@ static void command(char *line)
         webkit_find_controller_search_finish(webkit_web_view_get_find_controller(web));
     } else if (g_str_has_prefix(line, "edit ")) {
         webkit_web_view_execute_editing_command(web, line + 5);
+    } else if (g_str_has_prefix(line, "quotes ")) {
+        /* the passages kept in Notes (a list in JSON), to be marked on the page */
+        char *script = g_strconcat(quotes_js, "(", line + 7, ");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, "memrium", NULL, NULL, NULL, NULL);
+        g_free(script);
     } else if (!strcmp(line, "unfullscreen")) {
         webkit_web_view_evaluate_javascript(web, "document.exitFullscreen()", -1, NULL, NULL, NULL, NULL, NULL);
     } else if (!strcmp(line, "stop")) {

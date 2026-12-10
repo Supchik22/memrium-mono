@@ -10,7 +10,10 @@ mod store;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod quick;
+mod voice;
 
+use memrium_de::speech;
 use chebrium::app::{self, App, Config, Decorations, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind, Waker};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::draw::Align;
@@ -40,6 +43,7 @@ mod cmd {
     pub const ATTACH: u32 = 3;
     pub const DELETE: u32 = 4;
     pub const SHOW_IN_FILES: u32 = 5;
+    pub const RECORD: u32 = 6;
     pub const UNDO: u32 = 10;
     pub const REDO: u32 = 11;
     pub const CUT: u32 = 12;
@@ -68,6 +72,7 @@ mod cmd {
     pub const EMPTY_TRASH: u32 = 52;
     pub const RESTORE: u32 = 53;
     pub const PIN: u32 = 54;
+    pub const MARKDOWN: u32 = 55;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -130,7 +135,18 @@ pub struct Notes {
     editor_rect: [f32; 4],
     /// the format menu's button (the menu opens under it)
     format_at: [f32; 2],
+    /// the size of the notes' text (Ctrl and the wheel)
+    zoom: f32,
+    /// show the Markdown marks (off: the note looks as it reads)
+    raw: bool,
+    recording: Option<voice::Recording>,
+    /// the words of recordings as they are read: the card's link, and what was said
+    words: Option<(app::Outbox<Words>, app::Inbox<Words>)>,
+    /// the recording playing: its file, the player's process, word that it has ended, and since when it plays
+    playing: Option<(PathBuf, u32, app::Inbox<()>, Instant)>,
 }
+
+type Words = (String, Result<String, String>);
 
 // ---------------------------------------------------------------------------------------------------------- time
 
@@ -240,7 +256,14 @@ impl Notes {
             place_rects: Vec::new(),
             editor_rect: [0.0; 4],
             format_at: [0.0; 2],
+            zoom: 1.0,
+            raw: false,
+            recording: None,
+            words: None,
+            playing: None,
         };
+        n.zoom = n.store.zoom();
+        n.raw = n.store.raw();
         n.refilter();
         if let Some(&i) = n.shown.first() {
             let p = n.store.notes[i].path.clone();
@@ -315,7 +338,7 @@ impl Notes {
     pub fn close_note(&mut self) {
         self.save_now();
         if let (Some(ed), Some(p)) = (&self.ed, &self.open) {
-            if ed.lines.iter().all(|l| md::plain_text(l).trim().is_empty() && !matches!(md::line(l).block, Block::Image(_) | Block::File(..))) {
+            if ed.lines.iter().all(|l| md::plain_text(l).trim().is_empty() && !md::has_voice(l) && !matches!(md::line(l).block, Block::Image(_) | Block::File(..))) {
                 let _ = std::fs::remove_file(p);
                 self.store.reload();
                 self.refilter();
@@ -461,6 +484,138 @@ impl Notes {
             }
         }
         self.focus = Focus::Editor;
+    }
+
+    /// Start a voice note, or end the one being recorded.
+    pub fn toggle_record(&mut self) {
+        if let Some(r) = self.recording.take() {
+            let file = r.stop();
+            if let Some(link) = self.keep_voice(&file) {
+                self.read_words(link, file);
+            }
+            return;
+        }
+        match voice::Recording::start(&voice::name(&local(now_secs()))) {
+            Ok(r) => self.recording = Some(r),
+            Err(e) => self.say(format!("{}: {e}", tr("No microphone recorder"))),
+        }
+    }
+
+    /// Put a finished recording into the open note; gives the card's link when it went in.
+    pub fn keep_voice(&mut self, file: &Path) -> Option<String> {
+        if self.ed.is_none() {
+            self.new_note();
+        }
+        let open = self.open.clone()?;
+        let folder = self.store.notes.iter().find(|n| n.path == open).map(|n| n.folder.clone()).unwrap_or_default();
+        let rel = match self.store.attach(&folder, file) {
+            Ok(rel) => rel,
+            Err(e) => {
+                self.say(format!("{}: {e}", tr("Could not attach the file")));
+                return None;
+            }
+        };
+        let link = store::link_path(&rel);
+        let name = file.file_stem()?.to_string_lossy().replace(['[', ']'], "");
+        let at_end = self.focus != Focus::Editor;
+        self.ed.as_mut()?.insert_chip(&format!("[{name}]({link})"), at_end);
+        self.focus = Focus::Editor;
+        self.save_now();
+        Some(link)
+    }
+
+    /// Read what was said, on a thread; the file given is removed when it has been read.
+    fn read_words(&mut self, link: String, file: PathBuf) {
+        let (out, _) = self.words.get_or_insert_with(|| {
+            let (out, inbox) = app::channel();
+            if let Some(w) = &self.waker {
+                inbox.connect(w.clone());
+            }
+            (out, inbox)
+        });
+        let out = out.clone();
+        if !speech::model_path().exists() {
+            self.say(tr("Fetching the speech model (466 MB), this once").into_owned());
+        }
+        std::thread::spawn(move || {
+            let had = if speech::model_path().exists() { Ok(()) } else { speech::download() };
+            let said = had.and_then(|()| speech::transcribe(&file, &speech::locale_language(), None));
+            let _ = std::fs::remove_file(&file);
+            out.send((link, said));
+        });
+    }
+
+    /// The words go under their card, in whichever note it is by now.
+    pub fn words_arrived(&mut self, link: &str, text: &str) {
+        if self.ed.as_mut().is_some_and(|e| e.insert_after(link, text)) {
+            self.save_now();
+            return;
+        }
+        for path in self.store.notes.iter().map(|n| n.path.clone()).collect::<Vec<_>>() {
+            let Ok(old) = std::fs::read_to_string(&path) else { continue };
+            let after = format!("{link})");
+            if old.contains(&after) {
+                if std::fs::write(&path, old.replacen(&after, &format!("{after} {text}"), 1)).is_ok() {
+                    self.store.reload();
+                    self.refilter();
+                }
+                return;
+            }
+        }
+    }
+
+    /// Play a recording, or stop it when it is the one playing.
+    fn play_voice(&mut self, file: PathBuf) {
+        if let Some((was, pid, ..)) = self.playing.take() {
+            // SAFETY: a signal to the player we started
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
+            if was == file {
+                return;
+            }
+        }
+        match std::process::Command::new("pw-play").arg(&file).stdin(std::process::Stdio::null()).spawn() {
+            Ok(mut child) => {
+                let (out, inbox) = app::channel();
+                if let Some(w) = &self.waker {
+                    inbox.connect(w.clone());
+                }
+                self.playing = Some((file, child.id(), inbox, Instant::now()));
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                    out.send(());
+                });
+            }
+            Err(_) => open_external(&file.to_string_lossy()),
+        }
+    }
+
+    /// While recording: a pill at the bottom with the time, the loudness, and buttons to keep or throw away.
+    fn draw_recording(&mut self, ui: &mut Ui<'_>, area: [f32; 4], host: &mut Host) -> bool {
+        let Some(r) = &self.recording else { return false };
+        host.redraw = true;
+        let (secs, level) = (r.since.elapsed().as_secs(), r.level());
+        let ink = ui.ink;
+        let loud = ui.ease(0x5e1c_0001, level, 18.0);
+        let bar = [area[0] + area[2] / 2.0 - 120.0, area[1] + area[3] - 66.0, 240.0, 46.0];
+        let paper = if ink[0] > 0.5 { [0.22, 0.22, 0.24] } else { [1.0; 3] };
+        ui.fill([bar[0] - 1.0, bar[1] - 1.0, bar[2] + 2.0, bar[3] + 2.0], 24.0, ink, 0.12);
+        ui.fill(bar, 23.0, paper, 1.0);
+        let cy = bar[1] + bar[3] / 2.0;
+        let red = [0.93, 0.22, 0.32];
+        let ring = 7.0 + 9.0 * loud;
+        ui.fill([bar[0] + 24.0 - ring, cy - ring, 2.0 * ring, 2.0 * ring], ring, red, 0.22);
+        ui.fill([bar[0] + 18.0, cy - 6.0, 12.0, 12.0], 6.0, red, 1.0);
+        ui.text_raw(bar[0] + 48.0, cy + 5.0, &format!("{}:{:02}", secs / 60, secs % 60), 15.0, true, ink, 0.9, Align::Left);
+        let cancel = widgets::round_button(ui, bar[0] + bar[2] - 62.0, cy, "x", Round::ink(32.0).glyph(15.0));
+        let keep = widgets::round_button(ui, bar[0] + bar[2] - 25.0, cy, "square", Round::ink(32.0).glyph(14.0).on(true));
+        if cancel {
+            self.recording = None;
+        } else if keep {
+            self.toggle_record();
+        }
+        ui.hit(bar)
     }
 
     /// Ask for files in the desktop's file dialog (on a thread: the window keeps drawing).
@@ -635,6 +790,11 @@ impl Notes {
             }
             cmd::FIND => self.start_search = true,
             cmd::SIDEBAR => self.sidebar = !self.sidebar,
+            cmd::RECORD => self.toggle_record(),
+            cmd::MARKDOWN => {
+                self.raw = !self.raw;
+                self.store.save_raw(self.raw);
+            }
             cmd::SYNC_NOW => {
                 self.save_now();
                 if let Some(s) = &self.syncer {
@@ -734,10 +894,10 @@ impl Notes {
 
     // ------------------------------------------------------------------------------------------------ drawing
 
-    fn draw_sidebar(&mut self, ui: &mut Ui<'_>, h: f32, host: &mut Host) -> bool {
+    fn draw_sidebar(&mut self, ui: &mut Ui<'_>, dx: f32, h: f32, host: &mut Host) -> bool {
         let (ink, accent, dark) = (ui.ink, ui.accent, ui.dark);
         let paper = if ink[0] > 0.5 { [0.0; 3] } else { [1.0; 3] };
-        let panel = [8.0, 8.0, SIDE_W - 16.0, h - 16.0];
+        let panel = [8.0 + dx, 8.0, SIDE_W - 16.0, h - 16.0];
         ui.fill(panel, 18.0, paper, if dark { 0.06 } else { 0.42 });
         ui.fill([panel[0] + 14.0, panel[1], panel[2] - 28.0, 1.0], 0.0, [1.0; 3], if dark { 0.05 } else { 0.5 });
         let mut used = ui.hit(panel) && ui.mouse[1] < TOP_H;
@@ -950,7 +1110,8 @@ impl Notes {
         let (ink, accent) = (ui.ink, ui.accent);
         let mut used = false;
         // ---- the header: the sidebar's switch, the place and how many notes, a new note
-        let left_room = if self.sidebar { 0.0 } else { chrome::button_room(host)[0] };
+        // room for window buttons at the left, as far as the sidebar no longer holds them
+        let left_room = (chrome::button_room(host)[0] - r[0]).max(0.0);
         let mut x = r[0] + 12.0 + left_room;
         if widgets::round_button(ui, x + 15.0, TOP_H / 2.0, "panel-left", Round::ink(30.0).glyph(16.0).on(false)) {
             self.sidebar = !self.sidebar;
@@ -1068,7 +1229,7 @@ impl Notes {
         }
         let has = self.ed.is_some();
         let pill = |ui: &mut Ui<'_>, x: f32, n: usize| ui.fill([x, 10.0, n as f32 * 32.0 + 4.0, 32.0], 16.0, ink, 0.065);
-        pill(ui, x, 4);
+        pill(ui, x, 5);
         let bx = |k: usize| x + 2.0 + 16.0 + k as f32 * 32.0;
         let checklist_on = self.ed.as_ref().is_some_and(|e| matches!(e.info(e.cur.line).block, Block::Check(_)));
         if widgets::round_button(ui, bx(0), TOP_H / 2.0, "type", Round::ink(30.0).glyph(16.0).enabled(has)) {
@@ -1081,12 +1242,15 @@ impl Notes {
         if widgets::round_button(ui, bx(2), TOP_H / 2.0, "file-plus", Round::ink(30.0).glyph(16.0)) {
             self.choose_files();
         }
-        if widgets::round_button(ui, bx(3), TOP_H / 2.0, "trash-2", Round::ink(30.0).glyph(16.0).enabled(has)) {
+        if widgets::round_button(ui, bx(3), TOP_H / 2.0, "mic", Round::ink(30.0).glyph(16.0).on(self.recording.is_some())) {
+            self.toggle_record();
+        }
+        if widgets::round_button(ui, bx(4), TOP_H / 2.0, "trash-2", Round::ink(30.0).glyph(16.0).enabled(has)) {
             self.command(cmd::DELETE, host);
         }
-        used |= ui.hit([x, 10.0, 4.0 * 32.0 + 4.0, 32.0]);
+        used |= ui.hit([x, 10.0, 5.0 * 32.0 + 4.0, 32.0]);
         // the search field at the right
-        let sw = (r[2] - (x - r[0]) - 4.0 * 32.0 - 40.0 - right_room).clamp(60.0, 230.0);
+        let sw = (r[2] - (x - r[0]) - 5.0 * 32.0 - 40.0 - right_room).clamp(60.0, 230.0);
         let sr = [r[0] + r[2] - right_room - 14.0 - sw, 10.0, sw, 32.0];
         let searching = ui.edit_text("search").is_some();
         let hot = ui.hit(sr);
@@ -1119,7 +1283,17 @@ impl Notes {
         let focused = self.focus == Focus::Editor;
         let stamp = self.open_index().map(|i| long_time(self.store.notes[i].modified)).unwrap_or_default();
         if let Some(ed) = &mut self.ed {
+            ed.zoom = self.zoom;
+            ed.raw = self.raw;
+            ed.playing = self.playing.as_ref().map(|p| (p.0.clone(), p.3.elapsed().as_secs_f32()));
+            // the wave fills as it plays
+            host.redraw |= self.playing.is_some();
             let out = ed.draw(ui, area, &mut self.pics, focused, &stamp);
+            if ed.zoom != self.zoom {
+                // one size for every note, kept for the next time
+                self.zoom = ed.zoom;
+                self.store.save_zoom(self.zoom);
+            }
             if out.focus {
                 self.focus = Focus::Editor;
             }
@@ -1132,12 +1306,86 @@ impl Notes {
             if let Some(t) = out.note {
                 self.open_by_title(&t);
             }
+            if let Some(song) = out.play.clone().filter(|s| voice::is_voice(s)) {
+                self.play_voice(song);
+            } else if let Some(song) = out.play {
+                let player = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("memrium_endorphin"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_endorphin".into());
+                if std::process::Command::new(player).arg(&song).stdin(std::process::Stdio::null()).spawn().is_err() {
+                    open_external(&song.to_string_lossy());
+                }
+            }
+            used |= self.draw_format_bar(ui, area);
         } else {
             let msg = if self.store.notes.iter().all(|n| n.folder == TRASH) { "Make a note with the pen button or Ctrl+N" } else { "No note is open" };
             ui.glyph(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 - 30.0, 40.0, "sticky-note", ink, 0.18);
             ui.text(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 + 14.0, msg, 13.5, false, ink, 0.45, Align::Center);
         }
+        used |= self.draw_recording(ui, area, host);
         used
+    }
+
+    /// The formats in a bar over the selected text, as word processors have them.
+    fn draw_format_bar(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) -> bool {
+        const W: f32 = 34.0;
+        const H: f32 = 36.0;
+        // (id, icon or "", letters, bold letters)
+        const BAR: [(u32, &str, &str, bool); 9] = [
+            (cmd::BOLD, "", "B", true),
+            (cmd::ITALIC, "", "I", false),
+            (cmd::STRIKE, "", "S\u{336}", false),
+            (cmd::HIGHLIGHT, "highlighter", "", false),
+            (cmd::CODE, "code", "", false),
+            (cmd::TITLE, "", "H1", true),
+            (cmd::HEADING, "", "H2", true),
+            (cmd::BULLETS, "list", "", false),
+            (cmd::CHECKLIST, "circle-check", "", false),
+        ];
+        let place = match &self.ed {
+            Some(ed) if self.focus == Focus::Editor && self.menu.is_none() => ed.selection_place(),
+            _ => None,
+        };
+        // gone with the selection, and while it is scrolled out of sight
+        let place = place.filter(|&(_, top, bottom)| bottom > area[1] && top < area[1] + area[3]);
+        let Some((mid, top, bottom)) = place else {
+            if let Some(ed) = &mut self.ed {
+                ed.shield = None;
+            }
+            return false;
+        };
+        let w = BAR.len() as f32 * W + 8.0;
+        let x = (mid - w / 2.0).min(area[0] + area[2] - w - 12.0).max(area[0] + 8.0);
+        // above the selection; below it when there is no room above
+        let y = if top - H - 8.0 >= area[1] { top - H - 8.0 } else { (bottom + 8.0).min(area[1] + area[3] - H - 4.0) };
+        let r = [x, y, w, H];
+        if let Some(ed) = &mut self.ed {
+            ed.shield = Some(r);
+        }
+        let (ink, dark) = (ui.ink, ui.dark);
+        ui.fill([r[0] - 1.0, r[1], r[2] + 2.0, r[3] + 2.0], 13.0, [0.0; 3], if dark { 0.4 } else { 0.13 });
+        ui.fill(r, 12.0, if dark { [0.17, 0.175, 0.19] } else { [1.0; 3] }, 1.0);
+        let mut pressed = None;
+        for (k, (id, icon, letters, bold)) in BAR.into_iter().enumerate() {
+            let cell = [x + 4.0 + k as f32 * W, y + 3.0, W, H - 6.0];
+            let hot = ui.hit(cell);
+            if hot {
+                ui.want_cursor(chebrium::ui::Cursor::Pointer);
+                ui.fill(cell, 8.0, ink, 0.09);
+                if ui.click {
+                    pressed = Some(id);
+                }
+            }
+            if icon.is_empty() {
+                ui.text_raw(cell[0] + W / 2.0, y + H / 2.0 + 5.0, letters, 14.0, bold, ink, 0.9, Align::Center);
+            } else {
+                ui.glyph(cell[0] + W / 2.0, y + H / 2.0, 16.0, icon, ink, 0.9);
+            }
+        }
+        // a thin line between the kinds: letters, then the whole line
+        ui.fill([x + 4.0 + 5.0 * W - 0.5, y + 9.0, 1.0, H - 18.0], 0.0, ink, 0.14);
+        if let Some(id) = pressed {
+            self.format(id);
+        }
+        ui.hit(r)
     }
 
     /// A `[[Title]]` link: the note with that title opens (the list is switched to show it), or the user is told there is none.
@@ -1165,6 +1413,17 @@ impl Notes {
                 self.chooser_out = None;
                 self.attach(&got);
             }
+        }
+        let said: Vec<Words> = self.words.as_ref().map(|w| w.1.drain()).unwrap_or_default();
+        for (link, words) in said {
+            match words {
+                Ok(t) if t.is_empty() => self.say(tr("No words were heard in the recording").into_owned()),
+                Ok(t) => self.words_arrived(&link, &t),
+                Err(e) => self.say(format!("{}: {e}", tr("The words could not be read"))),
+            }
+        }
+        if self.playing.as_ref().is_some_and(|p| !p.2.drain().is_empty()) {
+            self.playing = None;
         }
         // the phone brought changes
         let changed = self.syncer.as_ref().is_some_and(|s| s.take_changed());
@@ -1216,16 +1475,24 @@ impl Notes {
         }
         self.was_active = host.activated;
         let held = self.menu.is_some().then(|| popmenu::shield(ui));
-        let side = if self.sidebar && w > 620.0 { SIDE_W } else { 0.0 };
-        let list_w = if w - side > 860.0 { 300.0 } else { ((w - side) * 0.36).clamp(210.0, 300.0) };
+        let open = self.sidebar && w > 620.0;
+        // the sidebar slides: one glide following another starts gently, runs and settles gently
+        let lead = ui.ease(0x5ade_0900, if open { 1.0 } else { 0.0 }, 20.0);
+        let side = SIDE_W * ui.ease(0x5ade_0901, lead, 20.0).clamp(0.0, 1.0);
+        // (the list takes the width it will end with, so it does not change under way)
+        let after = w - if open { SIDE_W } else { 0.0 };
+        let list_w = if after > 860.0 { 300.0 } else { (after * 0.36).clamp(210.0, 300.0) };
         // the sheet of paper right of the sidebar
-        ui.fill([side, 0.0, w - side, h], 0.0, paper, if dark { 0.32 } else { 0.78 });
+        // by day a soft grey, not white, and the list a shade deeper than the note
+        let sheet = if dark { paper } else { [0.915, 0.918, 0.928] };
+        ui.fill([side, 0.0, w - side, h], 0.0, sheet, if dark { 0.32 } else { 0.86 });
+        ui.fill([side, 0.0, list_w, h], 0.0, ink, if dark { 0.0 } else { 0.035 });
         ui.fill([side + list_w, TOP_H, 1.0, h - TOP_H], 0.0, ink, 0.08);
         let mut used = false;
         used |= self.draw_list(ui, [side, 0.0, list_w, h], host);
         used |= self.draw_note(ui, [side + list_w + 1.0, 0.0, w - side - list_w - 1.0, h], host);
-        if side > 0.0 {
-            used |= self.draw_sidebar(ui, h, host);
+        if side > 0.5 {
+            used |= self.draw_sidebar(ui, side - SIDE_W, h, host);
         } else {
             self.place_rects.clear();
         }
@@ -1328,6 +1595,11 @@ impl App for Notes {
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
         self.draw_window(ui, size, host);
         if host.quit {
+            // a recording under way is kept
+            if let Some(r) = self.recording.take() {
+                let file = r.stop();
+                self.keep_voice(&file);
+            }
             self.close_note();
         }
     }
@@ -1347,6 +1619,14 @@ impl App for Notes {
             if let Some(k) = k {
                 menu.key(k);
             }
+            return true;
+        }
+        if self.recording.is_some() && ev.keysym == Keysym::Escape {
+            self.recording = None;
+            return true;
+        }
+        if m.ctrl && m.shift && !m.alt && ev.raw_code == 19 {
+            self.toggle_record();
             return true;
         }
         if self.typing_field {
@@ -1450,6 +1730,7 @@ impl App for Notes {
                     Item::new(cmd::NEW_FOLDER, "New Folder").key("Ctrl+Shift+N").icon("folder-plus"),
                     Item::sep(),
                     Item::new(cmd::ATTACH, "Attach File…").icon("file-plus"),
+                    Item::new(cmd::RECORD, "Record Voice Note").key("Ctrl+Shift+R").icon("mic"),
                     Item::new(cmd::SYNC_NOW, "Sync with Phone").icon("smartphone").enabled(self.syncer.as_ref().is_some_and(|s| !s.status().devices.is_empty())),
                     Item::sep(),
                     Item::new(cmd::PIN, "Pin Note").icon("pin").enabled(has),
@@ -1472,7 +1753,7 @@ impl App for Notes {
                 ],
             ),
             Menu::new("Format", self.format_items().into_iter().map(|i| i.enabled(has)).collect()),
-            Menu::new("View", vec![Item::new(cmd::SIDEBAR, "Show Folders").checked(self.sidebar).key("Ctrl+\\")]),
+            Menu::new("View", vec![Item::new(cmd::MARKDOWN, "Show Markdown").checked(self.raw), Item::new(cmd::SIDEBAR, "Show Folders").checked(self.sidebar).key("Ctrl+\\")]),
         ]
     }
 
@@ -1482,8 +1763,24 @@ impl App for Notes {
 }
 
 fn main() {
-    let root = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(store::default_root);
+    // `memrium_notes [folder]`, `--quick` for the small window, `--open <note>` for one note (from the shell's search)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--quick") {
+        let root = store::default_root();
+        let quick = match args.get(1).filter(|a| *a == "--into").and_then(|_| args.get(2)) {
+            Some(note) => quick::Quick::into(root, PathBuf::from(note)),
+            None => quick::Quick::new(root),
+        };
+        app::run(Config::new("Quick Note", "memrium-notes").size(440, 340).min_size(300, 220).decorations(Decorations::Client), quick);
+        return;
+    }
+    let open = args.first().filter(|a| *a == "--open").and_then(|_| args.get(1)).map(PathBuf::from);
+    let root = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(store::default_root);
     let mut app = Notes::new(root, true);
     app.pics.at_once = false;
+    if let Some(note) = open {
+        app.open_note(&note);
+        app.focus = Focus::Editor;
+    }
     app::run(Config::new("Notes", "memrium-notes").size(1100, 700).min_size(640, 400).decorations(Decorations::Client), app);
 }

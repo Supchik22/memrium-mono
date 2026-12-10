@@ -15,12 +15,12 @@ A design language for the Memrium desktop and every Chebrium program: **between 
 * `radius::{S 8, M 14, L 22}`: fields and chips, cards and menus, sheets and windows. Buttons and switches are full pills.
 * `text::{CAPTION 11, LABEL 12.5 bold, BODY 13.5, TITLE 17 bold, HEADLINE 24 bold, DISPLAY 34 bold}`.
 * `motion::{FAST 120, BASE 220, SLOW 360}` ms.
-* `TARGET` = 40 px.
+* `TARGET` = 40 px. `CONTROL` 34 (a button, a field), `KNOB` 20 (a slider handle, a switch knob), `RAIL` 10 (a slider rail): the proportions of libadwaita; a switch is a rail 10 with a knob 20 in a 3 px gap, the same as a slider.
 * `Tonal::new(accent, dark)`: `surface`, `container`, `container_high`, `on_surface`, `on_surface_variant`, `outline`,
   `outline_variant`, `primary`, `on_primary`, `primary_container`, `on_primary_container`; `elevated(0..5)` is the colour of a
   raised surface (tone, not shadow). All lean towards the accent's hue; a grey accent leaves them neutral.
 * `controls()`: how controls are built: flat fills, no gradient or gloss; pill buttons (Flat: filled accent, tonal grey);
-  Handle sliders; Square check boxes; Dot radios; Filled text fields; Classic switches; the chosen segment in the accent.
+  sliders and switches of one family (Disc handle: an accent rail, a pale bed, a round handle in a 3 px gap); Square check boxes; Dot radios; Filled text fields; the chosen segment in the accent.
 
 ## Using it
 
@@ -37,3 +37,10 @@ A design language for the Memrium desktop and every Chebrium program: **between 
 3. Three kinds of action: *filled* (the one main thing), *tonal* (the others), *outlined* (the rare quiet one).
 4. Corners: pills for what is pressed, `radius::M` for what holds things.
 5. Nothing moves without a reason and nothing bounces; use `motion::BASE` unless the thing is tiny (`FAST`) or large (`SLOW`).
+
+## Dialogs
+
+Settings are a window of their own, not a menu: a title at 17 bold top left, a round close button top right, rows of
+label and control (`form::Form`, pitch 44), the main action bottom left or right. A warning or question is `app::alert`:
+accent disc with an icon, heading, one or two lines, buttons bottom right with the safe one first. The empty part of a
+dialog drags it; Esc closes it.

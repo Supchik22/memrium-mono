@@ -822,6 +822,7 @@ dependencies = [
  "ttf-parser",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-plasma",
  "wgpu",
  "zbus",
 ]

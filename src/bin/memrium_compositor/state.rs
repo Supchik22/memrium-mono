@@ -3039,6 +3039,7 @@ impl State {
             "gestures" => self.toggle_gestures(),
             "live-text" => self.begin_live_text(),
             "dictate" => self.toggle_dictation(),
+            "quick-note" => fsops::spawn_own("memrium_notes", &["--quick".to_string()], &self.socket),
             "settings" => self.toggle_settings(),
             "wallpaper" => self.bar_action("wallpaper"),
             "files" => self.open_files(None),
@@ -3390,6 +3391,16 @@ impl State {
         if self.icons_rebuilt.swap(false, std::sync::atomic::Ordering::AcqRel) {
             // every icon is looked up again, in the new theme
             self.renderer.clear_app_icons();
+            // the wallpaper thumbnails sat in the same atlas: their cells now belong to other icons (the Wallpaper page showed
+            // app icons instead of pictures), so they are made again
+            if self.walls_loaded {
+                for w in &mut self.walls {
+                    if w.spec.kind != WallKind::Live {
+                        w.cell = None;
+                    }
+                }
+                self.start_wall_thumbs();
+            }
             memrium_de::theme::reset_live_icons();
             self.icon_failed.clear();
             crate::icon_loader::forget_own_packs();
@@ -4713,6 +4724,7 @@ impl State {
                     fsops::open_external(&path, &self.socket);
                 }
             }
+            Target::Note(path) => fsops::spawn_own("memrium_notes", &["--open".to_string(), path.to_string_lossy().into_owned()], &self.socket),
             Target::Action(a) => self.bar_action(a),
             Target::Web(q) => fsops::open_external(std::path::Path::new(&figlet::search_url(&q)), &self.socket),
             Target::Run(cmd) => {
@@ -5046,13 +5058,19 @@ impl State {
         // videos first (they are few and chosen on purpose), then pictures
         let mut found = memrium_de::video::scan();
         found.extend(wallpapers::scan());
-        let (tx, rx) = channel();
         for (name, path) in found.iter() {
             let kind = if memrium_de::video::is_video(path) { WallKind::Video } else { WallKind::Image };
             self.walls.push(WallItem { name: name.clone(), spec: WallpaperSpec { kind, path: path.to_string_lossy().to_string() }, cell: None, colors: None });
             self.wall_paths.push(path.clone());
         }
-        let base = self.walls.len() - found.len();
+        self.start_wall_thumbs();
+    }
+
+    /// Make the thumbnails of the picture wallpapers on a thread; they arrive in `thumb_rx` and take a cell each in the
+    /// app-icon atlas (so they must be asked for again when the atlas is cleared: `clear_app_icons`).
+    fn start_wall_thumbs(&mut self) {
+        let (tx, rx) = channel();
+        let base = self.walls.len() - self.wall_paths.len();
         let paths = self.wall_paths.clone();
         std::thread::spawn(move || {
             for (i, p) in paths.iter().enumerate() {
@@ -5088,7 +5106,7 @@ impl State {
             memrium_de::theme::GlassMode::Liquid => {
                 let a = self.theme.glass.tint[3];
                 let t = memrium_de::theme::GlassStyle::liquid_tint(self.theme.dark);
-                let base = memrium_de::theme::GlassStyle::liquid_tint(false)[3];
+                let base = 0.12_f32;
                 self.theme.glass.tint = [t[0], t[1], t[2], if self.theme.dark { t[3] * a / base } else { a }.clamp(0.0, 0.9)];
             }
             _ => {}

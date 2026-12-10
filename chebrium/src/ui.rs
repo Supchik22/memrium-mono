@@ -460,6 +460,11 @@ impl<'a> Ui<'a> {
         self.d.menu_glass(r, radius, strength, self.dark)
     }
 
+    /// Frosted glass with no shadow round it; false when the painter or the theme has none.
+    pub fn bare_glass(&mut self, r: [f32; 4], radius: f32, strength: f32) -> bool {
+        self.d.bare_glass(r, radius, strength, self.dark)
+    }
+
     pub fn glass(&mut self, r: [f32; 4], radius: f32, strength: f32) {
         self.d.glass(r, radius, strength, self.dark);
     }
@@ -933,6 +938,17 @@ impl<'a> Ui<'a> {
                     ink
                 }
             }
+            5 => {
+                // libadwaita: 10 % ink (15 % under the pointer), the main one solid in the accent
+                if primary {
+                    self.fill(r, rad, acc, 1.0);
+                    self.fill(r, rad, [1.0; 3], 0.10 * h);
+                    [1.0; 3]
+                } else {
+                    self.fill(r, rad, ink, 0.10 + 0.05 * h);
+                    ink
+                }
+            }
             _ => {
                 // lift: a flat body standing on its own shadow
                 let c = if primary { acc } else if dark { [0.30, 0.31, 0.37] } else { [0.97, 0.97, 0.98] };
@@ -955,6 +971,16 @@ impl<'a> Ui<'a> {
                 self.fill(r, rad, c, if lit { 1.0 } else { 0.30 });
                 self.fill([r[0] + 1.5, r[1] + 1.5, r[2] - 3.0, r[3] - 3.0], (rad - 1.5).max(0.0), if dark { [0.12, 0.125, 0.16] } else { [1.0; 3] }, 1.0);
             }
+            4 => {
+                // libadwaita: 10 % ink, a ring of the accent while it is being typed in
+                let rr = rad.min(9.0);
+                if lit {
+                    self.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], rr + 1.0, acc, 1.0);
+                    self.fill(r, rr, if dark { [0.14, 0.14, 0.16] } else { [1.0; 3] }, 1.0);
+                } else {
+                    self.fill(r, rr, ink, 0.10);
+                }
+            }
             _ => self.fill(r, rad.min(8.0), ink, if lit { 0.12 } else { 0.08 }),
         }
     }
@@ -969,7 +995,11 @@ impl<'a> Ui<'a> {
             _ => (5.0, 1.5),
         };
         let look = self.controls.parts[1];
-        if look == 3 {
+        if look == 5 {
+            // libadwaita: a box of 15 % ink, solid accent with a white tick when on
+            self.fill(r, 5.0, if t > 0.5 { acc } else { ink }, if t > 0.5 { 1.0 } else if hov { 0.22 } else { 0.15 });
+            self.glyph(r[0] + 9.0, r[1] + 9.0, 13.0 * (0.6 + 0.4 * t), "check", [1.0; 3], t);
+        } else if look == 3 {
             // no box: an outline that the tick fills
             self.fill(r, rad, ink, if hov { 0.35 } else { 0.22 });
             self.fill([r[0] + line, r[1] + line, r[2] - 2.0 * line, r[3] - 2.0 * line], rad - line, fresh, 1.0);
@@ -1011,7 +1041,7 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// A slider's rail and knob in one of the looks of `PARTS` (2 hairline, 3 volume bar, 4 bead, 5 glow).
+    /// A slider's rail and knob in one of the looks of `PARTS` (2 hairline, 3 volume bar, 4 bead, 5 glow, 6 disc handle).
     fn slider_look(&mut self, look: u8, track: [f32; 4], kx: f32, cy: f32, lit: bool) {
         let (ink, acc, dark) = (self.ink, self.accent, self.dark);
         let white = [1.0; 3];
@@ -1035,6 +1065,15 @@ impl<'a> Ui<'a> {
                 self.fill([x, track[1], reach, track[3]], rad, acc, 1.0);
                 self.fill([kx - 13.0, cy - 10.0, 26.0, 26.0], 13.0, [0.0; 3], 0.14);
                 self.fill([kx - 13.0, cy - 13.0, 26.0, 26.0], 13.0, if dark { [0.88, 0.89, 0.93] } else { white }, 1.0);
+            }
+            7 => {
+                // libadwaita: a trough of 15 % ink, the accent up to the knob, a white knob with a soft shadow under it
+                self.fill(track, rad, ink, if lit { 0.20 } else { 0.15 });
+                self.fill([x, track[1], reach.max(track[3]), track[3]], rad, acc, 1.0);
+                let k = crate::design::KNOB;
+                self.fill([kx - k / 2.0, cy - k / 2.0 + 2.0, k, k], k / 2.0, [0.0, 0.0, 0.02], 0.10);
+                self.fill([kx - k / 2.0, cy - k / 2.0 + 1.0, k, k], k / 2.0, [0.0, 0.0, 0.02], 0.12);
+                self.fill([kx - k / 2.0, cy - k / 2.0, k, k], k / 2.0, if dark { [0.94, 0.94, 0.96] } else { white }, 1.0);
             }
             _ => {
                 self.fill(track, rad, ink, 0.12);
@@ -1069,17 +1108,19 @@ impl<'a> Ui<'a> {
                 self.fill([kx, y + 3.0, k, k], k / 2.0, ink, wash);
             }
             S::Handle => {
-                let (hw, hh) = (6.0, h - 2.0);
-                let cx = x + 7.0 + t * (w - 14.0);
-                let (l, rr) = ((cx - hw / 2.0 - 5.0 - x).max(0.0), (x + w - cx - hw / 2.0 - 5.0).max(0.0));
-                let th = h * 0.6;
+                // the same pieces as the slider's disc handle: an accent rail, a pale bed, a round handle with a small gap round it
+                let hd = (h - 4.0).min(crate::design::KNOB);
+                let gap = 3.0;
+                let cx = x + hd / 2.0 + 1.0 + t * (w - hd - 2.0);
+                let (l, rr) = ((cx - hd / 2.0 - gap - x).max(0.0), (x + w - cx - hd / 2.0 - gap).max(0.0));
+                let th = hd * crate::design::RAIL / crate::design::KNOB;
                 if l > 0.5 {
                     self.fill([x, y + (h - th) / 2.0, l, th], th / 2.0, acc, 1.0);
                 }
                 if rr > 0.5 {
                     self.fill([x + w - rr, y + (h - th) / 2.0, rr, th], th / 2.0, off, 1.0);
                 }
-                self.fill([cx - hw / 2.0, y + (h - hh) / 2.0, hw, hh], hw / 2.0, acc, 1.0);
+                self.fill([cx - hd / 2.0, y + (h - hd) / 2.0, hd, hd], hd / 2.0, acc, 1.0);
             }
             S::Ring => {
                 let fresh = if dark { [0.10, 0.105, 0.13] } else { white };
@@ -1343,10 +1384,12 @@ impl<'a> Ui<'a> {
             *self.drag = Some(id);
         }
         let look = self.controls.parts[0];
-        let handle = look == 1 || (look == 0 && self.controls.kind == crate::style::ControlKind::Jelly);
+        let round = look == 6;
+        let adw = look == 7;
+        let handle = look == 1 || round || (look == 0 && self.controls.kind == crate::style::ControlKind::Jelly);
         // 2 hairline, 3 volume bar, 4 bead, 5 glow: their own rail and knob
-        let other = look >= 2;
-        let (kw, kh) = if handle { (6.0, 30.0) } else if other { [(16.0, 16.0), (2.0, 22.0), (26.0, 26.0), (16.0, 16.0)][look as usize - 2] } else if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
+        let other = (2..6).contains(&look) || adw;
+        let (kw, kh) = if round || adw { (crate::design::KNOB, crate::design::KNOB) } else if handle { (6.0, 30.0) } else if other { [(16.0, 16.0), (2.0, 22.0), (26.0, 26.0), (16.0, 16.0)][look as usize - 2] } else if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
         // the knob stays on the track: at either end its side is flush with the track's end
         let travel = (r[2] - kw).max(1.0);
         let x0 = r[0] + kw / 2.0;
@@ -1366,7 +1409,7 @@ impl<'a> Ui<'a> {
         let cy = r[1] + r[3] / 2.0;
         // a groove with the accent filling it to the knob's middle, and a round domed knob
         // slim: a thin rail and a knob squashed into a short pill
-        let rail = if other { [2.0, 22.0, 5.0, 8.0][look as usize - 2] } else if handle { self.controls.thick(10.0, 14.0) } else if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
+        let rail = if adw { crate::design::RAIL } else if other { [2.0, 22.0, 5.0, 8.0][look as usize - 2] } else if round { crate::design::RAIL } else if handle { self.controls.thick(10.0, 14.0) } else if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
         let track = self.grid_rect([r[0], cy - rail / 2.0, r[2], rail]);
         if !handle && !other {
             self.groove(track, track[3] / 2.0, 0.0);
@@ -1392,8 +1435,8 @@ impl<'a> Ui<'a> {
             // a tall pill handle with a gap round it: the accent runs up to it, a pale bed from it to the end
             let (dark, ink, acc) = (self.dark, self.ink, self.accent_now());
             let grow = self.ease(id * 64 + 9, if held && self.held { 1.0 } else if self.hit(hot) { 0.5 } else { 0.0 }, 18.0);
-            let (hw, hh) = (w + 2.0 * grow, h + 4.0 * grow);
-            let gap = 5.0;
+            let (hw, hh) = (w + 2.0 * grow, h + if round { 2.0 } else { 4.0 } * grow);
+            let gap = if round { 3.0 } else { 5.0 };
             let rad = track[3] / 2.0;
             let bed = if dark { [0.24, 0.25, 0.31] } else { [0.86, 0.87, 0.91] };
             let _ = ink;

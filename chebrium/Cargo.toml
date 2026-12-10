@@ -7,7 +7,7 @@ description = "A tiny animated UI/UX toolkit: springs, a software canvas, Lucide
 [features]
 default = ["app", "appmenu", "gpu"]
 # the Wayland window runtime (`chebrium::app`); a program that only paints into its own buffer can turn it off
-app = ["dep:smithay-client-toolkit", "dep:wayland-client", "dep:wayland-protocols", "appmenu"]
+app = ["dep:smithay-client-toolkit", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-plasma", "appmenu"]
 
 # pictures drawn on the graphics card under the window's controls (`Host::layer`); without it they are drawn on the processor
 gpu = ["app", "wayland-client/system", "dep:wgpu", "dep:pollster", "dep:bytemuck"]
@@ -31,6 +31,8 @@ smithay-client-toolkit = { version = "0.19", optional = true }
 wayland-client = { version = "0.31", optional = true }
 # the fractional scale and the viewport (a program draws for the exact scale and says how big the surface is)
 wayland-protocols = { version = "0.32", optional = true, features = ["client", "staging"] }
+# the window's shadow under KWin
+wayland-protocols-plasma = { version = "0.3", optional = true, features = ["client"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

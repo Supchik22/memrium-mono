@@ -1,3 +1,5 @@
+use crate::editor::Pos;
+use crate::md::Block;
 use super::*;
 use chebrium::canvas::Canvas;
 use chebrium::soft::{Gfx, SoftDraw};
@@ -231,4 +233,200 @@ fn a_box_ticks_with_a_click_and_search_and_tags_narrow_the_list() {
     r.settle(2);
     r.shot("notes-trash.png");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn selected_text_gets_a_bar_of_formats() {
+    let root = sample("bar");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    r.key(Keysym::n, Some("n"), true, 49);
+    r.typ("hello");
+    r.key(Keysym::Return, Some("\r"), false, 0);
+    r.typ("world");
+    r.settle(2);
+    assert!(r.app.ed.as_ref().unwrap().shield.is_none());
+    r.app.ed.as_mut().unwrap().select_all();
+    r.settle(2);
+    let bar = r.app.ed.as_ref().unwrap().shield.expect("the bar is up");
+    r.shot("notes-bar.png");
+    // a press on the first button makes the text bold and leaves it selected
+    r.click([bar[0] + 20.0, bar[1] + 18.0]);
+    let ed = r.app.ed.as_ref().unwrap();
+    assert!(ed.text().contains("**"), "{}", ed.text());
+    assert!(ed.selection().is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ctrl_and_the_wheel_change_the_size_of_the_text_and_it_is_kept() {
+    let root = sample("zoom");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    r.state.pointer_move([760.0, 300.0]);
+    r.state.mods.ctrl = true;
+    r.state.scroll = -120.0;
+    r.frame();
+    let z = r.app.ed.as_ref().unwrap().zoom;
+    assert!(z > 1.2, "{z}");
+    r.state.mods.ctrl = false;
+    r.settle(30);
+    r.shot("notes-zoom.png");
+    assert!((Rig::new(root.clone(), false).app.zoom - z).abs() < 0.01);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_dropped_song_becomes_a_card_that_plays() {
+    let root = sample("song");
+    // a second of silence, as a WAV
+    let wav = root.join("tune.wav");
+    let data = 8000u32 * 2;
+    let mut b = b"RIFF".to_vec();
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    for v in [16u32, 0x0001_0001, 8000, 16000, 0x0010_0002] {
+        b.extend(v.to_le_bytes());
+    }
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.resize(44 + data as usize, 0);
+    std::fs::write(&wav, b).unwrap();
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    r.key(Keysym::n, Some("n"), true, 49);
+    r.typ("Mix");
+    r.app.dropped(vec![wav], String::new(), &mut r.host);
+    r.settle(3);
+    assert!(r.app.ed.as_ref().unwrap().text().contains("[tune.wav](.attachments/"), "{}", r.app.ed.as_ref().unwrap().text());
+    r.shot("notes-song.png");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_cross_on_a_picture_takes_it_out_of_the_note() {
+    let root = sample("cross");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(3);
+    assert!(r.app.ed.as_ref().unwrap().text().contains("!["));
+    // the picture's top right corner (as in the screenshot of the window)
+    r.state.pointer_move([900.0, 500.0]);
+    r.settle(2);
+    r.shot("notes-cross.png");
+    r.click([1066.0, 409.0]);
+    r.settle(2);
+    assert!(!r.app.ed.as_ref().unwrap().text().contains("!["), "{}", r.app.ed.as_ref().unwrap().text());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_recording_sits_in_the_text_and_its_words_follow_it() {
+    let root = sample("voice");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(3);
+    let rec = std::env::temp_dir().join(format!("memrium-voice-test-{}", std::process::id()));
+    std::fs::create_dir_all(&rec).unwrap();
+    let file = rec.join("Voice 2026-12-10 15.40.00.wav");
+    std::fs::write(&file, b"RIFF....WAVE").unwrap();
+    assert!(crate::voice::is_voice(&file));
+    // written into a line, between words
+    r.app.focus = Focus::Editor;
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.lines = vec!["Idea".into(), "for tomorrow".into()];
+    ed.insert("");
+    ed.set_caret(Pos::new(1, 3));
+    let link = r.app.keep_voice(&file).expect("the recording went in");
+    let line = r.app.ed.as_ref().unwrap().lines[1].clone();
+    assert_eq!(line, format!("for [Voice 2026-12-10 15.40.00]({link})  tomorrow"));
+    assert!(matches!(crate::md::line(&line).block, Block::Plain));
+    r.app.words_arrived(&link, "said out loud");
+    assert!(r.app.ed.as_ref().unwrap().lines[1].contains(&format!("{link}) said out loud")));
+    // one thing to the caret, and to Backspace
+    let end = line.find(".wav)").unwrap() + 5;
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.set_caret(Pos::new(1, 10));
+    assert_eq!(ed.cur.col, end);
+    ed.backspace(false);
+    assert!(ed.lines[1].starts_with("for  said"), "{}", ed.lines[1]);
+    ed.undo();
+    // in a note that is not open
+    r.app.save_now();
+    let path = r.app.open.clone().unwrap();
+    r.app.close_note();
+    r.app.words_arrived(&link, "and more");
+    assert!(std::fs::read_to_string(&path).unwrap().contains(&format!("{link}) and more said")));
+    // a note of nothing but a recording is kept, and named for it
+    let only = format!("[Voice a]({link})");
+    std::fs::write(&path, &only).unwrap();
+    r.app.open_note(&path);
+    r.app.close_note();
+    assert!(path.exists());
+    assert_eq!(crate::store::title_and_preview(&only).0, "Voice note");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&rec);
+}
+
+#[test]
+fn the_quick_window_adds_to_a_saved_page() {
+    let root = sample("into");
+    let note = root.join("page.md");
+    std::fs::write(&note, "# A page\n\n> quoted\n").unwrap();
+    let mut q = crate::quick::Quick::into(root.clone(), note.clone());
+    q.ed.insert("my words");
+    q.save();
+    // more is quoted while the window is open
+    let old = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(&note, old + "\n> more\n").unwrap();
+    q.ed.insert(", and more of them");
+    q.save();
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "# A page\n\n> quoted\n\nmy words, and more of them\n\n> more\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_quick_window_makes_a_note_only_when_something_is_written() {
+    let root = sample("quick");
+    let count = || std::fs::read_dir(&root).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "md")).count();
+    let before = count();
+    let mut q = crate::quick::Quick::new(root.clone());
+    q.save();
+    assert_eq!(count(), before);
+    q.ed.insert("Call the bank");
+    q.save();
+    assert_eq!(count(), before + 1);
+    q.ed.insert(" tomorrow");
+    q.save();
+    assert_eq!(count(), before + 1);
+    assert_eq!(std::fs::read_to_string(q.path.as_ref().unwrap()).unwrap().trim(), "Call the bank tomorrow");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_voice_note_shows_its_wave_and_length() {
+    let root = sample("wave");
+    let rec = std::env::temp_dir().join(format!("memrium-wave-test-{}", std::process::id()));
+    std::fs::create_dir_all(&rec).unwrap();
+    let file = rec.join("Voice 2026-12-10 16.00.00.wav");
+    // three seconds of a tone that swells and falls, as a WAV
+    let samples: Vec<u8> = (0..48000).flat_map(|i| {
+        let t = i as f32 / 16000.0;
+        (((t * 4.0).sin().abs() * (t * 1.1).sin().abs() * (i as f32 * 0.3).sin() * 12000.0) as i16).to_le_bytes()
+    }).collect();
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data".to_vec();
+    wav.extend((samples.len() as u32).to_le_bytes());
+    wav.extend(&samples);
+    std::fs::write(&file, &wav).unwrap();
+    let (ms, wave) = crate::voice::shape(&wav);
+    assert_eq!((ms, wave.len()), (3000, crate::voice::BARS));
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(3);
+    r.app.focus = Focus::Editor;
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.set_caret(Pos::new(2, 999));
+    let link = r.app.keep_voice(&file).unwrap();
+    r.app.words_arrived(&link, "and this is what was said.");
+    r.settle(3);
+    r.shot("notes-wave.png");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&rec);
 }

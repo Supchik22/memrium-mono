@@ -25,7 +25,6 @@ pub const INFO_PANEL: u32 = 511;
 pub const ADD_BOOKMARK: u32 = 512;
 pub const REMOVE_BOOKMARK: u32 = 513;
 pub const OPEN_WITH_OTHER: u32 = 514;
-pub const STYLE_DOLPHIN: u32 = 516;
 /// "Eject" of a removable drive in the sidebar
 const EJECT_PLACE: u32 = 517;
 /// "Open With" a program: this plus the index in `FilesApp::open_with`
@@ -154,7 +153,6 @@ fn settings_items(a: &FilesApp) -> Vec<Item> {
     let p = &a.prefs;
     vec![
         Item::parent("Preset", PRESETS.iter().enumerate().map(|(i, n)| Item::new(cmd::PRESET_BASE + i as u32, *n).checked(p.preset == *n)).collect()),
-        Item::new(STYLE_DOLPHIN, "Dolphin layout").checked(p.style == memrium_core::files::FilesStyle::Dolphin),
         Item::sep(),
         Item::parent("Icon size", vec![Item::new(cmd::ICON_SMALL, "Small").checked(p.icon_size < 56.0), Item::new(cmd::ICON_MEDIUM, "Medium").checked((56.0..80.0).contains(&p.icon_size)), Item::new(cmd::ICON_LARGE, "Large").checked(p.icon_size >= 80.0)]),
         Item::parent("Columns", vec![Item::new(cmd::COL_KIND, "Type").checked(p.col_kind), Item::new(cmd::COL_SIZE, "Size").checked(p.col_size), Item::new(cmd::COL_DATE, "Date modified").checked(p.col_date)]),
@@ -551,10 +549,6 @@ impl FilesApp {
             }
             QUICK_LOOK => self.toggle_quick(),
             INFO_PANEL => self.prefs.info_panel = !self.prefs.info_panel,
-            STYLE_DOLPHIN => {
-                use memrium_core::files::FilesStyle;
-                self.prefs.style = if self.prefs.style == FilesStyle::Dolphin { FilesStyle::Glass } else { FilesStyle::Dolphin };
-            }
             ADD_BOOKMARK => {
                 let dir = one.clone().filter(|p| p.is_dir()).unwrap_or_else(|| self.cwd.clone());
                 if let Err(e) = crate::places::add_bookmark(&dir) {

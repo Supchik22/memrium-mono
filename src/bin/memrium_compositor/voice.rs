@@ -2,11 +2,10 @@
 //! accent colour rises from the bottom of the screen and breathes with the voice; once the speaker stops (or presses the
 //! key again) whisper.cpp reads the recording on this computer (nothing leaves it) and the words are pasted into the
 //! program that has the keyboard. Esc cancels.
-//!
-//! The model (whisper "small", 466 MB, many languages) is fetched on first use into
-//! `~/.local/share/memrium/models/whisper`; `MEMRIUM_WHISPER` names the `whisper-cli` program when it is not on PATH.
+//! The reading itself (and the model it needs) is `memrium_core::speech`.
 
 use crate::state::State;
+use memrium_de::speech;
 use memrium_de::renderer::{Align, Label, Panel};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -16,31 +15,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const MODEL: &str = "ggml-small.bin";
-const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
 /// Loudness (0..1 RMS) above which the microphone hears speech.
 const VOICE: f32 = 0.035;
 /// How long a pause after speech ends the recording, and the longest recording.
 const PAUSE: Duration = Duration::from_millis(1400);
 const LONGEST: Duration = Duration::from_secs(45);
-
-fn model_path() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join(".local/share/memrium/models/whisper").join(MODEL)
-}
-
-fn whisper() -> String {
-    if let Some(w) = std::env::var("MEMRIUM_WHISPER").ok().filter(|w| !w.is_empty()) {
-        return w;
-    }
-    // a copy kept for Memrium (a Nix store link at ~/.local/share/memrium/whisper-cpp) when it is not on PATH
-    let kept = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".local/share/memrium/whisper-cpp/bin/whisper-cli");
-    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("whisper-cli").exists()));
-    if !on_path && kept.exists() {
-        return kept.to_string_lossy().into_owned();
-    }
-    "whisper-cli".into()
-}
 
 #[derive(Clone, PartialEq)]
 enum Stage {
@@ -147,33 +126,12 @@ impl Dictation {
             // whisper looks at 30 s at a time; a short phrase needs only as much context as it is long (much faster)
             let ctx = (((secs + 1.0) * 50.0).ceil() as u32).clamp(128, 1500);
             let t0 = Instant::now();
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 10);
-            let out = Command::new(whisper())
-                .args(["-m"])
-                .arg(model_path())
-                .args(["-l", &lang, "-nt", "-np", "-t", &threads.to_string(), "-ac", &ctx.to_string(), "-f"])
-                .arg(&wav)
-                .stdin(Stdio::null())
-                .output();
-            let r = match out {
-                Ok(o) if o.status.success() => Ok(clean(&String::from_utf8_lossy(&o.stdout))),
-                Ok(o) => Err(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("whisper failed").to_string()),
-                Err(e) => Err(format!("whisper-cli is not installed ({e})")),
-            };
+            let r = speech::transcribe(&wav, &lang, Some(ctx));
             eprintln!("dictation: {secs:.1} s of speech read in {:.1} s: {:?}", t0.elapsed().as_secs_f32(), r);
             let _ = std::fs::remove_file(&wav);
             let _ = tx.send(Msg::Text(r));
         });
     }
-}
-
-/// The words, without the marks whisper puts for silence or music.
-fn clean(s: &str) -> String {
-    let mut t = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    for mark in ["[BLANK_AUDIO]", "[MUSIC]", "(music)", "(Музика)", "(музика)", "[Музика]"] {
-        t = t.replace(mark, "");
-    }
-    t.trim().to_string()
 }
 
 impl State {
@@ -199,23 +157,13 @@ impl State {
             // test hook: a recording from a file instead of the microphone
             let _ = std::fs::copy(test, &d.wav);
             d.recognize();
-        } else if model_path().exists() {
+        } else if speech::model_path().exists() {
             d.start_recording();
         } else {
             d.stage = Stage::Downloading;
             let tx = d.tx.clone();
             std::thread::spawn(move || {
-                let path = model_path();
-                let r = (|| -> Result<(), String> {
-                    std::fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
-                    let part = path.with_extension("part");
-                    let ok = Command::new("curl").args(["-sL", "--fail", "-o"]).arg(&part).arg(MODEL_URL).status().map_err(|e| e.to_string())?.success();
-                    if !ok {
-                        return Err("the download failed".into());
-                    }
-                    std::fs::rename(&part, &path).map_err(|e| e.to_string())
-                })();
-                let _ = tx.send(Msg::Downloaded(r));
+                let _ = tx.send(Msg::Downloaded(speech::download()));
             });
         }
         self.voice = Some(d);

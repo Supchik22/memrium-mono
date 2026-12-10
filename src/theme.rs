@@ -210,7 +210,7 @@ pub struct DropGlass {
 
 impl Default for DropGlass {
     fn default() -> Self {
-        DropGlass { curve: 3.0, reflection: 1.0, brightness: 0.015, clear_rim: 0.8, light_angle: -12.41, bottom_light: 0.42, glow: 1.0, line_inset: 2.8, outline: true, contour_width: 1.3, shade_width: 18.0 }
+        DropGlass { curve: 3.0, reflection: 0.6205, brightness: -0.0026, clear_rim: 0.8, light_angle: -12.41, bottom_light: 0.42, glow: 1.0, line_inset: 0.9189, outline: false, contour_width: 1.3, shade_width: 2.0 }
     }
 }
 
@@ -276,12 +276,12 @@ impl GlassStyle {
     /// Liquid glass: clear and neutral, frosted a little, bending the scene only in a thin band at the edge, with a
     /// crisp specular rim from above (the shader's own lighting for this mode) and no gloss or colour split to speak of.
     pub fn liquid(dark: bool) -> GlassStyle {
-        GlassStyle { blur: 8.0, refraction: 38.0, bezel: 24.0, dispersion: 0.16, rim: 0.85, rim_sharp: 1.0, gloss: 0.0, saturation: 1.4, adapt: 0.22, tint: Self::liquid_tint(dark), tint_accent: false, border: [0.0; 4], shadow: [0.16, 26.0, 9.0], ..GlassStyle::default() }
+        GlassStyle { blur: 5.5696, refraction: 62.7309, bezel: 46.4669, dispersion: 0.0309, rim: 0.3238, rim_sharp: 1.0, gloss: 0.0, saturation: 1.0, adapt: 0.0, shade: 0.4781, sides: 6.17, tint: Self::liquid_tint(dark), tint_accent: false, border: [0.0; 4], shadow: [0.16, 26.0, 9.0], ..GlassStyle::default() }
     }
 
     /// A breath of white by day, smoky grey by night.
     pub fn liquid_tint(dark: bool) -> [f32; 4] {
-        if dark { [0.08, 0.08, 0.09, 0.55] } else { [1.0, 1.0, 1.0, 0.12] }
+        if dark { [0.09, 0.09, 0.09, 0.45] } else { [1.0, 1.0, 1.0, 0.0] }
     }
 
     /// Light oak by day, dark walnut by night.
@@ -950,9 +950,17 @@ impl Default for ControlStyle {
 }
 
 impl ControlStyle {
+    /// The controls of libadwaita (`chebrium::design::adwaita_controls`).
+    pub fn adwaita() -> ControlStyle {
+        Self::from_design(chebrium::design::adwaita_controls())
+    }
+
     /// The controls of Memrium Design (`chebrium::design`).
     pub fn memrium_design() -> ControlStyle {
-        let d = chebrium::design::controls();
+        Self::from_design(chebrium::design::controls())
+    }
+
+    fn from_design(d: chebrium::style::Controls) -> ControlStyle {
         let switch = match d.switch {
             chebrium::style::SwitchLook::Classic => ControlSwitch::Classic,
             chebrium::style::SwitchLook::Handle => ControlSwitch::Handle,

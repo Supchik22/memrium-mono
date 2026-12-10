@@ -15,6 +15,7 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("gestures", "Turn hand gestures (camera) on or off", "Super+Shift+G"),
     ("live-text", "Read and copy the text on the screen (Copilot key)", "Super+Shift+F23"),
     ("dictate", "Dictate into the text field (voice typing)", "Super+H"),
+    ("quick-note", "Quick note: a small window to jot something down", "Super+Shift+N"),
     ("settings", "Open Settings", "Super+Comma"),
     ("fps-overlay", "Show the frame rate (debug)", "Ctrl+Alt+F"),
     ("wallpaper", "Change wallpaper", "Super+Shift+D"),

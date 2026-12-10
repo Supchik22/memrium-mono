@@ -50,6 +50,12 @@ pub mod motion {
     pub const SLOW: u32 = 360;
 }
 
+/// The proportions of controls, taken from libadwaita (its stylesheet: a button or a field is 34 px tall, a slider's handle
+/// and a switch's knob 20 px, a slider's trough 10 px): one knob and one rail for every slider and switch.
+pub const CONTROL: f32 = 34.0;
+pub const KNOB: f32 = 20.0;
+pub const RAIL: f32 = 10.0;
+
 /// The smallest a thing that is pressed may be (px).
 pub const TARGET: f32 = 40.0;
 
@@ -114,6 +120,42 @@ impl Tonal {
         }
     }
 
+    /// The colours of libadwaita (its stylesheet: window, sidebar, card, popover; the blue `#3584e4` accent), in the light or
+    /// the dark look.
+    pub fn adwaita(dark: bool) -> Tonal {
+        let c = |r: u8, g: u8, b: u8| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
+        let primary = c(0x35, 0x84, 0xe4);
+        if dark {
+            Tonal {
+                surface: c(0x22, 0x22, 0x26),
+                container: c(0x2e, 0x2e, 0x32),
+                container_high: c(0x36, 0x36, 0x3a),
+                on_surface: [1.0; 3],
+                on_surface_variant: c(0xc0, 0xbf, 0xc4),
+                outline: c(0x5e, 0x5c, 0x64),
+                outline_variant: c(0x3d, 0x3d, 0x42),
+                primary,
+                on_primary: [1.0; 3],
+                primary_container: c(0x2a, 0x45, 0x70),
+                on_primary_container: c(0xd8, 0xe6, 0xfb),
+            }
+        } else {
+            Tonal {
+                surface: c(0xfa, 0xfa, 0xfb),
+                container: c(0xeb, 0xeb, 0xed),
+                container_high: [1.0; 3],
+                on_surface: c(0x33, 0x33, 0x36),
+                on_surface_variant: c(0x77, 0x76, 0x7b),
+                outline: c(0xc0, 0xbf, 0xbc),
+                outline_variant: c(0xde, 0xdd, 0xda),
+                primary,
+                on_primary: [1.0; 3],
+                primary_container: c(0xd8, 0xe6, 0xfb),
+                on_primary_container: c(0x1c, 0x3f, 0x73),
+            }
+        }
+    }
+
     /// The colour of a surface raised by `level` (0 the page .. 5 the highest): depth told by tone, as in Material, with no
     /// shadow needed.
     pub fn elevated(&self, level: u8) -> [f32; 3] {
@@ -124,9 +166,16 @@ impl Tonal {
 }
 
 /// How controls are built in this language: flat tonal fills (no gradients, no gloss), pill buttons that are filled, a
-/// slider with a tall handle in a gap, round-cornered check boxes and filled fields, the chosen segment in the accent.
+/// slider and a switch of one family (an accent rail, a pale bed, a round handle in a small gap), round-cornered check
+/// boxes and filled fields, the chosen segment in the accent.
 pub fn controls() -> Controls {
-    Controls { kind: ControlKind::Flat, depth: 0.0, round: 1.0, accent_pick: true, thickness: 1.0, switch: SwitchLook::Classic, parts: [1, 1, 1, 1, 3], ..Controls::default() }
+    Controls { kind: ControlKind::Flat, depth: 0.0, round: 1.0, accent_pick: true, thickness: 1.0, switch: SwitchLook::Handle, parts: [6, 1, 1, 1, 3], ..Controls::default() }
+}
+
+/// The controls of libadwaita: rounded squares of 9 px (not pills), buttons and fields that are a tenth of ink, a trough of
+/// 10 px with a white 20 px knob, a classic switch, boxes of 15 % ink, the chosen segment a lighter key.
+pub fn adwaita_controls() -> Controls {
+    Controls { kind: ControlKind::Flat, depth: 0.0, round: 0.35, accent_pick: false, thickness: 1.0, switch: SwitchLook::Classic, parts: [7, 5, 3, 5, 4], ..Controls::default() }
 }
 
 #[cfg(test)]

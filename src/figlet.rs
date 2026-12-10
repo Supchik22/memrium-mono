@@ -13,6 +13,8 @@ pub enum Target {
     /// index into the app list
     App(usize),
     File(PathBuf),
+    /// a note, opened in Notes
+    Note(PathBuf),
     /// run a shell action by name (`State::run_action`)
     Action(&'static str),
     /// the answer of a calculation: replaces the query

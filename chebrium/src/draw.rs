@@ -52,6 +52,11 @@ pub trait Draw {
         false
     }
 
+    /// `menu_glass` with no shadow round it: a sheet that lies on the content instead of floating over it.
+    fn bare_glass(&mut self, r: [f32; 4], radius: f32, strength: f32, dark: bool) -> bool {
+        self.menu_glass(r, radius, strength, dark)
+    }
+
     fn glass(&mut self, r: [f32; 4], radius: f32, strength: f32, dark: bool) {
         let base = if dark { [0.11, 0.11, 0.11] } else { [0.97, 0.98, 1.0] };
         self.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], radius + 1.0, [1.0; 3], 0.10 * strength);

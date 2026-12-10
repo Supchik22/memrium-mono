@@ -1491,10 +1491,10 @@ impl ControlCenter {
         }
     }
 
-    /// The tint of the glass tiles: a pale blue sheen by day, smoke by night (so their white ink stays readable over a
-    /// bright wallpaper; the ink is chosen against this same tint).
+    /// The tint of the glass tiles: by day the theme's own glass tint, the same as the Dock's (neutral, nothing lit);
+    /// smoke by night (so their white ink stays readable over a bright wallpaper; the ink is chosen against this same tint).
     fn dark_tint(&self) -> [f32; 4] {
-        if self.dark { [0.08, 0.08, 0.10, 0.52] } else { [0.84, 0.89, 0.98, 0.34] }
+        if self.dark { [0.08, 0.08, 0.10, 0.52] } else { self.glass.tint }
     }
 
     /// By day on the accent sheet, a control that is off is white: what is written on it (and on the rows and buttons
@@ -1541,7 +1541,7 @@ impl ControlCenter {
             Kind::Dark => g(self.dark_tint()).adaptive(),
             // what is on takes the accent colour, like every other "on" in the shell
             Kind::Active => g([self.accent[0], self.accent[1], self.accent[2], 0.80]),
-            Kind::Circle => g([0.78, 0.84, 0.96, 0.38]).shadow(0.0, 0.0, 0.0).adaptive(),
+            Kind::Circle => g(if self.dark { [0.78, 0.84, 0.96, 0.38] } else { self.glass.tint }).shadow(0.0, 0.0, 0.0).adaptive(),
             Kind::Glow => {
                 let a = self.accent;
                 g([a[0] * 0.6 + 0.4, a[1] * 0.6 + 0.4, a[2] * 0.6 + 0.4, 0.60]).shadow(0.0, 0.0, 0.0)

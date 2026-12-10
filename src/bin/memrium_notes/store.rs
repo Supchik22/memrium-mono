@@ -57,7 +57,11 @@ pub fn title_and_preview(text: &str) -> (String, String) {
     let mut title = String::new();
     let mut preview = String::new();
     for l in text.lines() {
-        let words = md::plain_text(l);
+        let mut words = md::plain_text(l);
+        // a line that is only a recording is called what it is
+        if words.trim().is_empty() && md::has_voice(l) {
+            words = chebrium::i18n::tr("Voice note").into_owned();
+        }
         let words = words.trim();
         if words.is_empty() {
             continue;
@@ -186,6 +190,26 @@ impl Store {
 
     fn write_pins(&self) {
         let _ = fs::write(self.root.join(PINS), self.pins.join("\n") + "\n");
+    }
+
+    /// The size the text was last shown at (`.zoom` in the root).
+    pub fn zoom(&self) -> f32 {
+        let (lo, hi) = crate::editor::ZOOM;
+        std::fs::read_to_string(self.root.join(".zoom")).ok().and_then(|t| t.trim().parse::<f32>().ok()).filter(|z| z.is_finite()).map_or(1.0, |z| z.clamp(lo, hi))
+    }
+
+    pub fn save_zoom(&self, zoom: f32) {
+        let _ = std::fs::write(self.root.join(".zoom"), format!("{zoom:.3}\n"));
+    }
+
+    /// Whether the Markdown marks are shown (`.markdown` in the root).
+    pub fn raw(&self) -> bool {
+        self.root.join(".markdown").exists()
+    }
+
+    pub fn save_raw(&self, raw: bool) {
+        let file = self.root.join(".markdown");
+        let _ = if raw { std::fs::write(file, "show\n") } else { std::fs::remove_file(file) };
     }
 
     pub fn is_pinned(&self, p: &Path) -> bool {

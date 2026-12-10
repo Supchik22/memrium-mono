@@ -28,6 +28,11 @@ use crate::soft::Gfx;
 use crate::style::Style;
 use crate::theme::Appearance;
 use crate::dmabuf::{Foreign, ForeignLayer, News, Surfaces};
+use crate::shadow::WindowShadow;
+mod dialog;
+pub use dialog::{alert, DialogSpec};
+use dialog::Dialog;
+use wayland_protocols_plasma::shadow::client::{org_kde_kwin_shadow::OrgKdeKwinShadow, org_kde_kwin_shadow_manager::OrgKdeKwinShadowManager};
 use crate::ui::{State, Ui};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
@@ -351,6 +356,18 @@ impl Waker {
 }
 
 pub trait App {
+    /// The other windows the program wants open now (settings, a warning...), asked after every frame: one that is no
+    /// longer listed closes. See [`alert`].
+    fn dialogs(&mut self) -> Vec<DialogSpec> {
+        Vec::new()
+    }
+
+    /// Paint the dialog with this number. `host.drag` moves it and `host.quit` shuts it (it alone, not the program).
+    fn draw_dialog(&mut self, _id: u32, _ui: &mut Ui, _size: [f32; 2], _host: &mut Host) {}
+
+    /// The user shut a dialog: stop asking for it.
+    fn dialog_closed(&mut self, _id: u32) {}
+
     /// Called once when the window is set up: keep the waker if other threads will need it.
     fn start(&mut self, _waker: Waker) {}
 
@@ -484,6 +501,8 @@ struct Runtime<A: App> {
     look_stamp: Option<std::time::SystemTime>,
     /// the program draws its own frame: under another desktop it rounds its corners itself
     client_frame: bool,
+    /// The shadow handed to KWin, which gives none to a window that draws its own frame.
+    shadow: Option<WindowShadow>,
     /// maximised, fullscreen or tiled: square corners
     squared: bool,
     data_device_manager: DataDeviceManagerState,
@@ -521,6 +540,14 @@ struct Runtime<A: App> {
     under: Option<Under>,
     /// the surface under the window that carries `Host::foreign`
     foreign: ForeignLayer,
+    /// what another window is made of
+    compositor_state: CompositorState,
+    xdg_shell: XdgShell,
+    fractional_manager: Option<WpFractionalScaleManagerV1>,
+    app_id: String,
+    dialogs: Vec<Dialog>,
+    pointer_on_dialog: Option<u32>,
+    keys_on_dialog: Option<u32>,
 }
 
 /// A shared-memory buffer the window showed before, kept to be drawn into again once the compositor lets go of it.
@@ -563,31 +590,13 @@ impl Drop for Under {
 impl<A: App + 'static> Runtime<A> {
     /// Name the pointer shape to the compositor when it changed (or the pointer just came in).
     fn cursor_ops(&mut self) {
-        use crate::ui::Cursor;
-        use smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
         let want = self.host.cursor.unwrap_or(self.state.cursor);
-        if self.shown_cursor == Some(want) || self.enter_serial == 0 {
+        // (over the dialog the pointer is the dialog's to name)
+        if self.pointer_on_dialog.is_some() || self.shown_cursor == Some(want) || self.enter_serial == 0 {
             return;
         }
         let Some(dev) = &self.shape_device else { return };
-        dev.set_shape(
-            self.enter_serial,
-            match want {
-                Cursor::Default => Shape::Default,
-                Cursor::Text => Shape::Text,
-                Cursor::Pointer => Shape::Pointer,
-                Cursor::Grab => Shape::Grab,
-                Cursor::Grabbing => Shape::Grabbing,
-                Cursor::Move => Shape::Move,
-                Cursor::ResizeH => Shape::EwResize,
-                Cursor::ResizeV => Shape::NsResize,
-                Cursor::ResizeNwse => Shape::NwseResize,
-                Cursor::ResizeNesw => Shape::NeswResize,
-                Cursor::NotAllowed => Shape::NotAllowed,
-                Cursor::Wait => Shape::Wait,
-                Cursor::Crosshair => Shape::Crosshair,
-            },
-        );
+        dev.set_shape(self.enter_serial, shape_of(want));
         self.shown_cursor = Some(want);
     }
 
@@ -725,6 +734,7 @@ impl<A: App + 'static> Runtime<A> {
                 self.host.appearance = look;
                 self.frame.invalidate();
                 self.schedule();
+                self.schedule_dialogs();
             }
         }
     }
@@ -883,6 +893,8 @@ impl<A: App + 'static> Runtime<A> {
     }
 
     fn draw(&mut self) {
+        // the corners may have changed with the look
+        self.sync_shadow();
         self.dirty = false;
         let s = self.scale;
         let fs = self.fscale();
@@ -922,6 +934,8 @@ impl<A: App + 'static> Runtime<A> {
         let mut ui = Ui::new(&mut recorder, &mut self.state, style, dt);
         // a menu of the header bar is over everything: the program draws under it, deaf to the pointer
         let held = crate::chrome::strip_begin(&mut ui, &mut self.host);
+        // asked for anew each frame
+        self.host.cursor = None;
         self.app.draw(&mut ui, [self.width as f32, self.height as f32], &mut self.host);
         if let Some(id) = crate::chrome::strip_end(&mut ui, &mut self.host, held, [self.width as f32, self.height as f32]) {
             self.app.menu_action(id, &mut self.host);
@@ -948,7 +962,7 @@ impl<A: App + 'static> Runtime<A> {
         let glass: Vec<GlassRect> = cmds
             .iter()
             .filter_map(|c| match c {
-                Cmd::Glass { r, radius, strength, dark, menu } if over(r) => {
+                Cmd::Glass { r, radius, strength, dark, menu, .. } if over(r) => {
                     // the theme's tint is for the theme's own light or dark; the other one is the liquid default
                     let tint = if *dark == look.dark { look.glass_tint } else if *dark { [0.08, 0.08, 0.09, 0.55] } else { [1.0, 1.0, 1.0, 0.12] };
                     let mut g = crate::canvas::GlassLook { look: look.glass_look, tint, border: look.glass_border, dark: *dark, drop: look.glass_drop };
@@ -964,9 +978,9 @@ impl<A: App + 'static> Runtime<A> {
             bg_a = 0.0;
             // only the shadow of those panels is painted here: their middle stays see-through for the card's glass
             for c in cmds.iter_mut() {
-                if let Cmd::Glass { r, radius, strength, .. } = *c {
+                if let Cmd::Glass { r, radius, strength, shadow, .. } = *c {
                     if over(&r) {
-                        *c = Cmd::GlassShadow { r, radius, strength };
+                        *c = Cmd::GlassShadow { r, radius, strength: if shadow { strength } else { 0.0 } };
                     }
                 }
             }
@@ -1000,6 +1014,7 @@ impl<A: App + 'static> Runtime<A> {
         self.drag_ops();
         self.cursor_ops();
         self.state.end_frame(seen);
+        self.sync_dialogs();
         // moving things need another frame; the frame callback below delivers it
         let more = self.state.animating() || std::mem::take(&mut self.host.redraw);
         if more {
@@ -1067,6 +1082,8 @@ impl<A: App + 'static> Runtime<A> {
             let radius = self.host.appearance.radius.clamp(0.0, 40.0) * fs;
             if let Some(px) = self.buffers[i].buffer.canvas(&mut self.pool) {
                 round_corners(px, w, h, radius, &damage);
+                let (tone, alpha) = edge_line(self.host.appearance.dark);
+                outline(px, w, h, radius, fs.max(1.0), tone, alpha, &damage);
             }
         }
         let kept = self.buffers.remove(i);
@@ -1095,6 +1112,14 @@ impl<A: App + 'static> Runtime<A> {
             self.frame_pending = true;
         }
         self.want_trim();
+    }
+
+    /// Under another desktop a window with its own frame has a shadow while it floats. True when it was changed.
+    fn sync_shadow(&mut self) -> bool {
+        let Some(shadow) = &mut self.shadow else { return false };
+        let wanted = self.client_frame && self.host.appearance.foreign && !self.squared;
+        let radius = wanted.then(|| self.host.appearance.radius.clamp(0.0, 40.0).round() as usize);
+        shadow.set(self.window.wl_surface(), radius, &self.shm, &self.qh)
     }
 
     /// Free memory goes back to the system a few seconds after the program last drew (what a decoder, an image load or
@@ -1136,9 +1161,9 @@ impl<A: App + 'static> Runtime<A> {
             self.schedule();
             return;
         }
-        // a program that reads the keyboard itself gets the key as it is
+        // a program that reads the keyboard itself gets the key as it is (not a key meant for its dialog)
         let serial = self.input_serial;
-        if self.app.raw_key(&event, &self.mods, serial, &mut self.host) {
+        if self.keys_on_dialog.is_none() && self.app.raw_key(&event, &self.mods, serial, &mut self.host) {
             self.schedule();
             return;
         }
@@ -1165,6 +1190,10 @@ impl<A: App + 'static> Runtime<A> {
             _ => event.utf8.as_deref().and_then(|t| t.chars().find(|c| !c.is_control())).map(Key::Char),
         };
         let Some(key) = key else { return };
+        if let Some(id) = self.keys_on_dialog {
+            self.dialog_key(id, key, mods);
+            return;
+        }
         if !self.state.key(key, mods) {
             self.app.key(key, mods, &mut self.host);
         }
@@ -1176,6 +1205,27 @@ impl<A: App + 'static> Runtime<A> {
             self.host.paste = true;
         }
         self.schedule();
+    }
+}
+
+/// The desktop's name for a pointer shape.
+fn shape_of(c: crate::ui::Cursor) -> smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape {
+    use crate::ui::Cursor;
+    use smithay_client_toolkit::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
+    match c {
+        Cursor::Default => Shape::Default,
+        Cursor::Text => Shape::Text,
+        Cursor::Pointer => Shape::Pointer,
+        Cursor::Grab => Shape::Grab,
+        Cursor::Grabbing => Shape::Grabbing,
+        Cursor::Move => Shape::Move,
+        Cursor::ResizeH => Shape::EwResize,
+        Cursor::ResizeV => Shape::NsResize,
+        Cursor::ResizeNwse => Shape::NwseResize,
+        Cursor::ResizeNesw => Shape::NeswResize,
+        Cursor::NotAllowed => Shape::NotAllowed,
+        Cursor::Wait => Shape::Wait,
+        Cursor::Crosshair => Shape::Crosshair,
     }
 }
 
@@ -1248,14 +1298,20 @@ fn qwerty_letter(code: u32) -> Option<char> {
 }
 
 impl<A: App + 'static> CompositorHandler for Runtime<A> {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, new_factor: i32) {
-        if new_factor != self.scale {
+    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, new_factor: i32) {
+        if let Some(id) = self.dialog_of(surface) {
+            self.dialog_scale(id, new_factor);
+        } else if new_factor != self.scale {
             self.scale = new_factor.max(1);
             self.schedule();
         }
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _: u32) {
+        if let Some(id) = self.dialog_of(surface) {
+            self.dialog_frame_done(id);
+            return;
+        }
         self.frame_pending = false;
         if self.dirty {
             self.draw();
@@ -1275,10 +1331,18 @@ impl<A: App + 'static> OutputHandler for Runtime<A> {
 }
 
 impl<A: App + 'static> WindowHandler for Runtime<A> {
-    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window) {
+    fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window) {
+        if let Some(id) = self.dialog_of(window.wl_surface()) {
+            self.dismiss_dialog(id);
+            return;
+        }
         self.host.quit = true;
     }
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &Window, configure: WindowConfigure, _: u32) {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window, configure: WindowConfigure, _: u32) {
+        if let Some(id) = self.dialog_of(window.wl_surface()) {
+            self.dialog_configured(id);
+            return;
+        }
         let (w, h) = (configure.new_size.0.map(|v| v.get()).unwrap_or(self.width), configure.new_size.1.map(|v| v.get()).unwrap_or(self.height));
         let changed = (w, h) != (self.width, self.height);
         self.width = w;
@@ -1292,6 +1356,10 @@ impl<A: App + 'static> WindowHandler for Runtime<A> {
         self.host.activated = configure.is_activated();
         let first = !self.configured;
         self.configured = true;
+        // a shadow comes or goes with a commit; the first one goes out with the first frame
+        if self.sync_shadow() && !first {
+            self.window.commit();
+        }
         if first || changed {
             self.schedule();
         }
@@ -1334,7 +1402,9 @@ impl<A: App + 'static> SeatHandler for Runtime<A> {
 }
 
 impl<A: App + 'static> KeyboardHandler for Runtime<A> {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {}
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+        self.keys_on_dialog = self.dialog_of(surface);
+    }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, serial: u32, event: KeyEvent) {
         self.input_serial = serial;
@@ -1347,16 +1417,35 @@ impl<A: App + 'static> KeyboardHandler for Runtime<A> {
     fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, modifiers: Modifiers, _: u32) {
         self.mods = modifiers;
         self.state.mods = KeyMods { ctrl: modifiers.ctrl, alt: modifiers.alt, shift: modifiers.shift };
+        self.dialog_modifiers(self.state.mods);
     }
 }
 
 impl<A: App + 'static> PointerHandler for Runtime<A> {
     fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+        let (mut main, mut other) = (false, None);
         for ev in events {
+            let p = [ev.position.0 as f32, ev.position.1 as f32];
+            if let Some(id) = self.dialog_of(&ev.surface) {
+                if let PointerEventKind::Enter { serial } = ev.kind {
+                    self.enter_serial = serial;
+                    self.pointer_on_dialog = Some(id);
+                }
+                if let PointerEventKind::Leave { .. } = ev.kind {
+                    self.pointer_on_dialog = None;
+                }
+                if let PointerEventKind::Press { serial, .. } = ev.kind {
+                    self.serial = serial;
+                    self.input_serial = serial;
+                }
+                self.dialog_pointer(id, &ev.kind, p);
+                other = Some(id);
+                continue;
+            }
             if &ev.surface != self.window.wl_surface() {
                 continue;
             }
-            let p = [ev.position.0 as f32, ev.position.1 as f32];
+            main = true;
             if let PointerEventKind::Enter { serial } = ev.kind {
                 self.enter_serial = serial;
                 // a new enter forgets the shape: it has to be named again
@@ -1397,8 +1486,15 @@ impl<A: App + 'static> PointerHandler for Runtime<A> {
         }
         // a move or resize the press asked for goes out with this press's serial now, not at the next frame (which may be
         // far off while one is pending), when the pointer may be elsewhere and the serial is stale
-        self.window_ops();
-        self.schedule();
+        if main {
+            self.window_ops();
+            self.schedule();
+            // what was changed here may show in the dialog
+            self.schedule_dialogs();
+        }
+        if let Some(id) = other {
+            self.schedule_dialog(id);
+        }
     }
 }
 
@@ -1573,6 +1669,8 @@ wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore WlSubcompo
 wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore WlSubsurface);
 wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore WlRegion);
 wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore wl_surface::WlSurface);
+wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore OrgKdeKwinShadowManager);
+wayland_client::delegate_noop!(@<A: App + 'static> Runtime<A>: ignore OrgKdeKwinShadow);
 
 impl<A: App + 'static> wayland_client::Dispatch<WpFractionalScaleV1, ()> for Runtime<A> {
     fn event(state: &mut Self, _: &WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -1624,7 +1722,8 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
     let window = xdg_shell.create_window(surface, decorations, &qh);
     // a desktop that speaks the fractional scale lets the program draw for exactly that
     let viewport = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok().map(|v| v.get_viewport(window.wl_surface(), &qh, ()));
-    let fractional = globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok().map(|m| m.get_fractional_scale(window.wl_surface(), &qh, ()));
+    let fractional_manager = globals.bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok();
+    let fractional = fractional_manager.as_ref().map(|m| m.get_fractional_scale(window.wl_surface(), &qh, ()));
     window.set_title(config.title.clone());
     window.set_app_id(config.app_id.clone());
     window.set_min_size(Some(config.min_size));
@@ -1673,6 +1772,7 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
         look_stamp: Appearance::stamp(),
         client_frame: config.decorations == Decorations::Client,
         squared: false,
+        shadow: globals.bind::<OrgKdeKwinShadowManager, _, _>(&qh, 1..=2, ()).ok().map(WindowShadow::new),
         data_device_manager,
         data_device: None,
         copy_source: None,
@@ -1698,6 +1798,13 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
         viewporter: viewporter_global,
         under: None,
         foreign: ForeignLayer::new(DmabufState::new(&globals, &qh)),
+        compositor_state: compositor,
+        xdg_shell,
+        fractional_manager,
+        app_id: config.app_id.clone(),
+        dialogs: Vec::new(),
+        pointer_on_dialog: None,
+        keys_on_dialog: None,
     };
     // what the compositor takes: said by itself before version 4, asked for from then on
     let _feedback = match rt.foreign.state.version() {
@@ -1705,7 +1812,13 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
         _ => None,
     };
     let (ping, source) = smithay_client_toolkit::reexports::calloop::ping::make_ping().expect("wake-up channel");
-    loop_handle.insert_source(source, |_, _, rt: &mut Runtime<A>| rt.schedule()).expect("wake-up source");
+    loop_handle
+        .insert_source(source, |_, _, rt: &mut Runtime<A>| {
+            rt.schedule();
+            // what another thread brought may show in a dialog too
+            rt.schedule_dialogs();
+        })
+        .expect("wake-up source");
     rt.paste_in.connect(Waker(ping.clone()));
     rt.drop_in.connect(Waker(ping.clone()));
     if !rt.app.menus().is_empty() {
@@ -1816,8 +1929,65 @@ pub(crate) fn round_corners(px: &mut [u8], w: usize, h: usize, radius: f32, dama
     }
 }
 
+/// The tone and strength of a window's edge line: dark on a light desktop, light on a dark one.
+pub(crate) fn edge_line(dark: bool) -> (u8, f32) {
+    if dark { (255, 0.14) } else { (0, 0.18) }
+}
+
+/// A fine line round the inside of a window's edge, so it stands out from what is behind it: grey `tone` at `alpha`,
+/// `width` pixels, along the same arcs as `round_corners`. Like it, only what this frame painted is touched, once.
+pub(crate) fn outline(px: &mut [u8], w: usize, h: usize, radius: f32, width: f32, tone: u8, alpha: f32, damage: &[[i32; 4]]) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let (wi, hi) = (w as i32, h as i32);
+    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+    let radius = radius.clamp(0.0, hw.min(hh));
+    // how far in from a side the line can be, a corner's arc included
+    let reach = (radius.max(width) + 1.0).ceil() as i32;
+    for (k, d) in damage.iter().enumerate() {
+        for y in d[1].max(0)..d[3].min(hi) {
+            let near = y < reach || y >= hi - reach;
+            let (x0, x1) = (d[0].max(0), d[2].min(wi));
+            // the whole row near the top and bottom, else only its two ends
+            let spans = if near { [(x0, x1), (0, 0)] } else { [(x0, x1.min(reach)), (x0.max(wi - reach).max(reach), x1)] };
+            for (from, to) in spans {
+                for x in from..to {
+                    if damage[..k].iter().any(|e| x >= e[0] && x < e[2] && y >= e[1] && y < e[3]) {
+                        continue;
+                    }
+                    // signed distance to the window's rounded edge (negative inside)
+                    let q = [(x as f32 + 0.5 - hw).abs() - hw + radius, (y as f32 + 0.5 - hh).abs() - hh + radius];
+                    let dist = q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - radius;
+                    let a = alpha * ((0.5 - dist).clamp(0.0, 1.0) - (0.5 - dist - width).clamp(0.0, 1.0));
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let i = (y as usize * w + x as usize) * 4;
+                    for c in 0..3 {
+                        px[i + c] = (tone as f32 * a + px[i + c] as f32 * (1.0 - a) + 0.5) as u8;
+                    }
+                    px[i + 3] = (255.0 * a + px[i + 3] as f32 * (1.0 - a) + 0.5) as u8;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod corner_tests {
+    #[test]
+    fn the_outline_goes_round_the_edge_once() {
+        let (w, h) = (40usize, 30usize);
+        let mut px = vec![0u8; w * h * 4];
+        let all = [[0, 0, w as i32, h as i32], [0, 0, 20, 20]];
+        super::outline(&mut px, w, h, 8.0, 1.0, 0, 0.5, &all);
+        let a = |x: usize, y: usize| px[(y * w + x) * 4 + 3];
+        // every side, the same strength even where two damaged boxes lie over each other
+        assert_eq!([a(0, 15), a(39, 15), a(20, 0), a(20, 29), a(0, 12)], [128; 5]);
+        assert_eq!([a(1, 15), a(20, 15), a(0, 0)], [0; 3]);
+    }
+
     #[test]
     fn corners_are_cut_once_and_the_middle_is_kept() {
         let (w, h) = (40usize, 30usize);

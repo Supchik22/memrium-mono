@@ -36,6 +36,8 @@ pub mod canvas;
 #[cfg(feature = "app")]
 pub mod dmabuf;
 #[cfg(feature = "app")]
+mod shadow;
+#[cfg(feature = "app")]
 pub mod chrome;
 pub mod design;
 pub mod draw;

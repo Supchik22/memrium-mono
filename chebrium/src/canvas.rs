@@ -22,6 +22,8 @@ pub struct Canvas<'a> {
     pub h: usize,
     /// painting is limited to this box (x0, y0, x1, y1), the whole canvas unless a damage rectangle is being redrawn
     pub(crate) clip: [i32; 4],
+    /// glass is painted without the soft shadow round it (see `Draw::bare_glass`)
+    pub(crate) bare: bool,
 }
 
 thread_local! {
@@ -51,7 +53,7 @@ pub struct GlassLook {
 }
 
 /// The droplet as the shell is tuned (`DropGlass::default` and the liquid style), for programs without a shell's word.
-pub const DROP: [f32; 15] = [3.0, 1.0, 0.015, 0.8, -0.215, -0.9766, 0.42, 1.0, 2.8, 1.3, 18.0, 1.0, 3.0, 0.25, 6.0];
+pub const DROP: [f32; 15] = [3.0, 0.6205, -0.0026, 0.8, -0.2149, -0.9766, 0.42, 1.0, 0.9189, 1.3, 2.0, 0.0, 3.0, 0.4781, 6.17];
 
 /// What the droplet does to a ray at one depth: the same for every point at that depth, only the edge normal turns it.
 /// So the processor works it out once for each half pixel of depth (`drop.wgsl`'s `drop_optics`).
@@ -115,7 +117,7 @@ impl DropRay {
 
 impl Default for GlassLook {
     fn default() -> GlassLook {
-        GlassLook { look: [5.0, 26.0, 24.0, 0.04, 0.85, 1.0, 1.22], tint: [1.0, 1.0, 1.0, 0.12], border: [0.0; 4], dark: false, drop: Some(DROP) }
+        GlassLook { look: [5.570, 62.731, 46.467, 0.0309, 0.324, 1.0, 1.0], tint: [1.0, 1.0, 1.0, 0.0], border: [0.0; 4], dark: false, drop: Some(DROP) }
     }
 }
 
@@ -124,7 +126,7 @@ impl Default for GlassLook {
 /// dark one.
 pub fn menu_look(g: GlassLook, dark: bool) -> GlassLook {
     let [blur, refraction, bezel, _, rim, sharp, saturation] = g.look;
-    let tint = if dark { [0.105, 0.105, 0.12, 0.74] } else { [0.975, 0.98, 0.99, 0.70] };
+    let tint = if dark { [0.10, 0.10, 0.10, 0.74] } else { [0.98, 0.98, 0.98, 0.70] };
     let drop = g.drop.map(|d| [4.0, 0.22, 0.01, 0.35, d[4], d[5], 0.6, 0.55, 1.0, 1.0, 9.0, 0.0, 0.0, 0.07, 2.0]);
     GlassLook { look: [(blur * 3.0).max(16.0), (refraction * 0.55).min(16.0), bezel.min(14.0), 0.012, rim.max(0.6), sharp, saturation.max(1.0) * 1.25], tint, border: g.border, dark, drop }
 }
@@ -194,7 +196,7 @@ fn sd_round_rect(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -
 
 impl<'a> Canvas<'a> {
     pub fn new(data: &'a mut [u8], w: usize, h: usize) -> Self {
-        Canvas { data, w, h, clip: [0, 0, w as i32, h as i32] }
+        Canvas { data, w, h, clip: [0, 0, w as i32, h as i32], bare: false }
     }
 
     /// Limit painting to `r` (x0, y0, x1, y1), clamped to the canvas.
@@ -537,7 +539,9 @@ impl<'a> Canvas<'a> {
         let (cx, cy, hw, hh) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
         let (r, ex) = corner_shape(r.min(hw).min(hh), hw, hh);
         // the soft shadow round the panel first: the glass then covers its inner part
-        self.glass_shadow(x, y, w, h, r, fade, scale);
+        if !self.bare {
+            self.glass_shadow(x, y, w, h, r, fade, scale);
+        }
         let clip = self.clip;
         let (bx0, by0) = ((x.floor() as i32).max(clip[0]), (y.floor() as i32).max(clip[1]));
         let (bx1, by1) = (((x + w).ceil() as i32).min(clip[2]), ((y + h).ceil() as i32).min(clip[3]));

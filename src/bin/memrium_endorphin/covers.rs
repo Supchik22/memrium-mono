@@ -83,6 +83,12 @@ fn load(key: &str, path: &Path) -> Option<Vec<u8>> {
     Some(px)
 }
 
+/// The cached cover for `key` as straight RGBA `side` across, for the picture under a dragged song.
+pub fn drag_picture(key: &str, side: u32) -> Option<Vec<u8>> {
+    let img = image::open(cache_file(key)).ok()?;
+    Some(img.resize_exact(side, side, image::imageops::FilterType::Triangle).to_rgba8().into_raw())
+}
+
 impl Covers {
     pub fn new() -> Covers {
         Covers { slots: HashMap::new(), ask: None, done: None }

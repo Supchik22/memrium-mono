@@ -623,7 +623,13 @@ impl Launcher {
                 None => s.ask(q),
             }
         }
-        v.truncate(8 - found.len().min(3));
+        // the notes with these words in them
+        let notes: Vec<Item> = if q.chars().count() >= 3 { crate::notes::search(q, 3).into_iter().map(note_item).collect() } else { Vec::new() };
+        let is_note = |i: &Item| matches!(&i.target, Target::File(p) if notes.iter().any(|n| n.target == Target::Note(p.clone())));
+        v.retain(|i| !is_note(i));
+        found.retain(|i| !is_note(i));
+        v.truncate(8 - found.len().min(3) - notes.len());
+        v.extend(notes);
         v.extend(found);
         v.truncate(10);
         v.push(figlet::web_item(q));
@@ -1743,6 +1749,11 @@ fn push_icon(p: &mut Vec<Panel>, ctx: &DrawCtx, app: &AppEntry, c: [f32; 2], siz
             p.push(Panel::glyph(c[0], c[1], size * 0.58, "app-window", [1.0; 3], 0.95));
         }
     }
+}
+
+/// A Figlet row for a note that has the words.
+fn note_item(n: crate::notes::Found) -> Item {
+    Item { target: Target::Note(n.path), title: n.title, sub: n.snippet, tag: "Note", glyph: "sticky-note", tint: [0.95, 0.40, 0.50], key: String::new(), cell: None }
 }
 
 /// A Figlet row for a file found by meaning or by the words in it.

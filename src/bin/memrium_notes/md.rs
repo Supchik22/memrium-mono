@@ -111,6 +111,17 @@ pub fn line(s: &str) -> Line {
     plain
 }
 
+/// Whether a link in a note is to a recording made in Notes.
+pub fn voice_path(p: &str) -> bool {
+    let name = p.rsplit('/').next().unwrap_or(p);
+    (name.starts_with("Voice%20") || name.starts_with("Voice ")) && name.ends_with(".wav")
+}
+
+/// Whether a line has a recording in it.
+pub fn has_voice(s: &str) -> bool {
+    spans(s, 0, false).iter().any(|sp| sp.style & style::VOICE != 0)
+}
+
 /// `![alt](path)` or `[name](path)` (a file, not a web page) that is the whole line.
 fn picture_or_file(s: &str) -> Option<Block> {
     let s = s.trim_end();
@@ -128,7 +139,7 @@ fn picture_or_file(s: &str) -> Option<Block> {
     let path = path.trim_start_matches('<').trim_end_matches('>').to_string();
     if image {
         Some(Block::Image(path))
-    } else if path.contains("://") || path.starts_with("mailto:") {
+    } else if path.contains("://") || path.starts_with("mailto:") || voice_path(&path) {
         None
     } else {
         Some(Block::File(name.to_string(), path))
@@ -144,6 +155,8 @@ pub mod style {
     pub const MARK: u8 = 16;
     pub const TAG: u8 = 32;
     pub const LINK: u8 = 64;
+    /// a recording, the whole `[name](path)` of it: shown as one small player inside the text
+    pub const VOICE: u8 = 128;
 }
 
 /// A run of a line: characters `start..end` (char indices into the whole line), how they look, and whether they are
@@ -274,6 +287,13 @@ fn inline(c: &[char], from: usize, to: usize, st: u8, out: &mut Vec<Span>) {
             if let Some(mid) = (i + 1..to).find(|&j| c[j] == ']').filter(|&j| j + 1 < to && c[j + 1] == '(') {
                 if let Some(end) = (mid + 2..to).find(|&j| c[j] == ')') {
                     push(out, plain, i, st, false);
+                    if voice_path(&c[mid + 2..end].iter().collect::<String>()) {
+                        // (never joined to a neighbour: two recordings side by side are two)
+                        out.push(Span { start: i, end: end + 1, style: st | style::VOICE, mark: false });
+                        i = end + 1;
+                        plain = i;
+                        continue;
+                    }
                     push(out, i, i + 1, st, true);
                     push(out, i + 1, mid, st | style::LINK, false);
                     push(out, mid, end + 1, st, true);
@@ -350,7 +370,7 @@ pub fn plain_text(s: &str) -> String {
         _ => {}
     }
     let chars: Vec<char> = s.chars().collect();
-    spans(s, info.prefix, false).iter().filter(|sp| !sp.mark).map(|sp| chars[sp.start..sp.end].iter().collect::<String>()).collect()
+    spans(s, info.prefix, false).iter().filter(|sp| !sp.mark && sp.style & style::VOICE == 0).map(|sp| chars[sp.start..sp.end].iter().collect::<String>()).collect()
 }
 
 #[cfg(test)]

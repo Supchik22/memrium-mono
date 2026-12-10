@@ -52,6 +52,8 @@ struct Values {
     parts: [usize; 5],
     /// Memrium Design: its controls and its tonal colours instead of the picked ones
     design: usize,
+    /// 0 glass, 1 jelly plates
+    jelly: usize,
     /// how solid the glass plates are (0 clear .. 100 nearly opaque)
     plate: f32,
 }
@@ -79,12 +81,33 @@ fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
     ui.fill([-100.0, H as f32 - 120.0, W as f32 * 0.7, 320.0], 160.0, hill, 0.9);
 }
 
+/// A plate of jelly glass: the glass (it still blurs and bends what is behind), then the accent poured over it, light at the
+/// top and deep at the bottom, a bright line along the top rim, light coming through the lower edge, and a soft shadow in its
+/// own colour under it.
+fn jelly_glass(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, accent: [f32; 3]) {
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    for (g, a) in [(18.0, 0.05), (11.0, 0.07), (5.0, 0.09)] {
+        ui.fill([r[0] - g, r[1] - g + 8.0, r[2] + 2.0 * g, r[3] + 2.0 * g], radius + g, accent, a);
+    }
+    ui.glass(r, radius, 1.0);
+    ui.grad(r, radius, mix(accent, [1.0; 3], 0.55), mix(accent, [0.0; 3], 0.18), 0.40);
+    // the lower edge lets light through
+    ui.grad([r[0] + 3.0, r[1] + r[3] - radius, r[2] - 6.0, radius - 3.0], radius * 0.7, mix(accent, [1.0; 3], 0.0), mix(accent, [1.0; 3], 0.6), 0.22);
+    // the lit rim along the top
+    ui.fill([r[0] + radius * 0.8, r[1] + 2.0, r[2] - radius * 1.6, 1.6], 0.8, [1.0; 3], 0.75);
+}
+
 /// The side panel: one picker for each thing a theme is made of.
 fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
     let ink = ui.ink;
-    ui.glass([x, y, w, h], 22.0, 1.0);
+    if v.jelly == 1 {
+        let acc = ui.accent;
+        jelly_glass(ui, [x, y, w, h], 22.0, acc);
+    } else {
+        ui.glass([x, y, w, h], 22.0, 1.0);
+    }
     ui.text(x + 20.0, y + 34.0, "Theme", 17.0, true, ink, 0.95, Align::Left);
-    ui.segmented([x + w - 20.0 - 190.0, y + 16.0, 190.0, 26.0], &["Custom", "Design"], &mut v.design);
+    ui.segmented([x + w - 20.0 - 250.0, y + 16.0, 250.0, 26.0], &["Custom", "Design", "Adwaita"], &mut v.design);
     let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Texture".into(), TEXTURES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
     for (i, p) in chebrium::style::PARTS.iter().enumerate() {
         rows.push((p.1.to_string(), p.2.iter().map(|l| l.1.to_string()).collect(), v.parts[i]));
@@ -121,15 +144,31 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
         ui.controls = d;
         ui.ink = tonal.on_surface;
     }
+    if v.design == 2 {
+        ui.controls = chebrium::design::adwaita_controls();
+        ui.accent = chebrium::design::Tonal::adwaita(ui.dark).primary;
+        ui.ink = chebrium::design::Tonal::adwaita(ui.dark).on_surface;
+    }
     let ink = ui.ink;
     // how solid the glass is: the theme's tint, made denser
     let mut gl = chebrium::canvas::glass_look();
     let a = 0.10 + 0.82 * (v.plate / 100.0);
-    gl.tint = if ui.dark { [0.10, 0.105, 0.13, a] } else { [0.97, 0.975, 0.99, a] };
+    gl.tint = if ui.dark { [0.09, 0.09, 0.09, a] } else { [0.98, 0.98, 0.98, a] };
+    if v.design == 2 {
+        // libadwaita's windows are solid: the colour of its window, no glass
+        let w = chebrium::design::Tonal::adwaita(ui.dark).surface;
+        gl.tint = [w[0], w[1], w[2], 1.0];
+    }
     gl.dark = ui.dark;
     chebrium::canvas::set_glass_look(gl);
     // the plate between the backdrop and the widgets is glass: it blurs and bends what is behind it
-    ui.glass([x0, y0, w, h], if v.design == 1 { chebrium::design::radius::L } else { 22.0 }, 1.0);
+    let plate_radius = if v.design == 1 { chebrium::design::radius::L } else { 22.0 };
+    if v.jelly == 1 {
+        let acc = ui.accent;
+        jelly_glass(ui, [x0, y0, w, h], plate_radius, acc);
+    } else {
+        ui.glass([x0, y0, w, h], plate_radius, 1.0);
+    }
     ui.text(x0 + 28.0, y0 + 42.0, "Widgets", 22.0, true, ink, 0.97, Align::Left);
     ui.text(x0 + 28.0, y0 + 62.0, "Everything chebrium draws, in one place", 12.0, false, ink, 0.55, Align::Left);
     let (c1, c2) = (x0 + 28.0, x0 + w / 2.0 + 8.0);
@@ -137,6 +176,7 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     ui.segmented([c1 + 130.0, y0 + 24.0, 130.0, 24.0], &["Light", "Dark"], &mut v.night);
     ui.text(c1 + 290.0, y0 + 40.0, "Glass", 11.0, true, ink, 0.5, Align::Left);
     ui.slider([c1 + 330.0, y0 + 26.0, 160.0, 20.0], &mut v.plate, 0.0, 100.0, "%");
+    ui.segmented([c1 + 560.0, y0 + 24.0, 150.0, 24.0], &["Glass", "Jelly"], &mut v.jelly);
     // ---- left column
     ui.section(c1, y0 + 100.0, "BUTTONS");
     ui.button([c1, y0 + 112.0, 96.0, 32.0], "Apply", true);
@@ -327,7 +367,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, plate: std::env::var("DEMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0), design: std::env::var_os("DEMO_DESIGN").is_some() as usize, parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, plate: std::env::var("DEMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0), jelly: std::env::var_os("DEMO_JELLY").is_some() as usize, design: std::env::var("DEMO_DESIGN").ok().map(|v| v.parse().unwrap_or(1)).unwrap_or(0), parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
 }
 
 fn main() {

@@ -1,6 +1,6 @@
 // What programs share with the shell lives in `memrium_core` (see docs/ARCHITECTURE.md); it is re-exported here so the
 // shell keeps reaching it as `crate::apps`, `memrium_de::fsops` ...
-pub use memrium_core::{
+pub use memrium_core::{notes, speech, 
     appleicon, apprules, apps, appscope, archive, colour, cutout, files, fsops, gpu, icondoc, iconrender, mimeapps, ocr, quickmore,
     recent, semsearch, softapps, solid, svgedit, sysmon, thumbcache, thumbs, video, wallpapers,
 };

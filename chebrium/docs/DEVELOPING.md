@@ -160,6 +160,15 @@ In `draw`: `chrome::resize_borders(ui, host, size)` first; paint content; **last
 your own toolbar widget). `chrome::titlebar(ui, host, w, title) -> height` for a classic header, `chrome::controls`
 for just the buttons. `App::background(look)` is the glass (don't paint the window opaque).
 
+## Dialog windows (settings, warnings, questions)
+A program may have any number of windows beside its main one, painted from the same state, no threads or channels.
+`App::dialogs()` lists the wanted ones (`DialogSpec::new(id, title, (w, h))`; asked after every frame, one no longer listed
+closes), `App::draw_dialog(id, ui, size, host)` paints one, `App::dialog_closed(id)` says the user shut it (close, Esc, the
+desktop). Inside, `host.drag` moves the window and `host.quit` closes that dialog only. `app::alert(ui, size, host, icon,
+heading, message, &["Cancel", "Delete"])` paints a whole warning (400 x 180 fits two lines) and returns the button pressed.
+A dialog is fixed-size and software drawn: no menus, GPU layer, drag and drop or clipboard. Example: Endorphin's settings
+and its "Remove this folder?".
+
 ## 7. Menus in the shell's bar
 
 `fn menus(&self) -> Vec<Menu>`: `Menu::new("Edit", vec![Item::new(10, "Undo").key("Ctrl+Z").enabled(b).checked(b)

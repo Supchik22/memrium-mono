@@ -10,7 +10,7 @@ use crate::appmenu::{Item, Menu};
 use crate::draw::Align;
 use crate::popmenu::PopMenu;
 use crate::theme::Decor;
-use crate::ui::{inside, Ui};
+use crate::ui::{Cursor, inside, Ui};
 
 /// The program's menus drawn in its own header bar, for a desktop that has no menu bar to show them (see
 /// [`header_menus`]). The runtime keeps it in [`Host::strip`], draws the open menu over the whole window and hands the entry
@@ -126,7 +126,7 @@ pub fn strip_end(ui: &mut Ui<'_>, host: &mut Host, held: Option<crate::popmenu::
 }
 
 /// Width of the border a press on starts a resize.
-const BORDER: f32 = 6.0;
+const BORDER: f32 = 8.0;
 
 use crate::theme::{ChromeColors, ChromeGlyphs, ChromeShape, WinBtn as Button};
 
@@ -382,9 +382,10 @@ pub fn integrated(ui: &mut Ui<'_>, host: &mut Host, size: [f32; 2], bar_h: f32, 
     on_button || bare
 }
 
-/// A press on the edge or corner of the window starts a resize. Returns true when it did (the press is used up).
+/// Over the edge or corner of the window the pointer shows it can be pulled; a press there starts a resize. Returns
+/// true when it did (the press is used up).
 pub fn resize_borders(ui: &Ui<'_>, host: &mut Host, size: [f32; 2]) -> bool {
-    if !ui.click || host.maximized || host.fixed {
+    if host.maximized || host.fixed {
         return false;
     }
     let [x, y] = ui.mouse;
@@ -401,6 +402,15 @@ pub fn resize_borders(ui: &Ui<'_>, host: &mut Host, size: [f32; 2]) -> bool {
         (_, _, _, true) => Edge::Bottom,
         _ => return false,
     };
+    host.cursor = Some(match edge {
+        Edge::Left | Edge::Right => Cursor::ResizeH,
+        Edge::Top | Edge::Bottom => Cursor::ResizeV,
+        Edge::TopLeft | Edge::BottomRight => Cursor::ResizeNwse,
+        Edge::TopRight | Edge::BottomLeft => Cursor::ResizeNesw,
+    });
+    if !ui.click {
+        return false;
+    }
     host.resize = Some(edge);
     true
 }

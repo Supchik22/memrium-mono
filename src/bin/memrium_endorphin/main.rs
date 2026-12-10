@@ -13,11 +13,14 @@
 mod covers;
 mod journal;
 mod library;
+mod settings;
 mod mpv;
 mod record;
 mod stats;
 
-use chebrium::app::{self, App, Config, Decorations, Host, Waker};
+use settings::Theme;
+use chebrium::app::{self, App, Config, Decorations, DialogSpec, DragIcon, DragOut, Host, Inbox, Waker};
+use chebrium::form::Form;
 use chebrium::appmenu::{Item, Menu};
 use chebrium::chrome;
 use chebrium::i18n::{tr, trf};
@@ -82,9 +85,25 @@ enum Mode {
     Library,
 }
 
+const SET_THEME: u32 = 60; // and the two after it
+const SET_GLASS: u32 = 63;
+const SET_COVERS: u32 = 64;
+const SET_RESCAN: u32 = 65;
+const SET_ADD_FOLDER: u32 = 66;
+const SET_WINDOW: u32 = 67;
+const DIALOG_SETTINGS: u32 = 1;
+const DIALOG_REMOVE: u32 = 2;
+const SET_FOLDER: u32 = 100; // and one for each folder after it
+
 struct Player {
     mode: Mode,
     lib: library::Library,
+    /// the settings window is open
+    settings_open: bool,
+    /// the music folder whose removal is being asked about
+    ask_remove: Option<usize>,
+    /// a music folder being picked in the file dialog
+    picking: Option<Inbox<Vec<std::path::PathBuf>>>,
     rec: journal::Recorder,
     /// the file mpv has loaded, and its artist (for the library's bar and the journal)
     cur_path: String,
@@ -191,11 +210,15 @@ impl Player {
             show_list: false,
             list_target: 0.0,
             show_info: false,
-            // `MEMRIUM_PLAYER_LOOK=plain` starts in the plain look (the choice is not kept between runs)
+            // `MEMRIUM_PLAYER_LOOK=plain` starts in the plain look (otherwise the settings say)
             look: match std::env::var("MEMRIUM_PLAYER_LOOK").as_deref() {
                 Ok("plain") => Look::Plain,
+                _ if !settings::Settings::load(&library::data_dir()).record => Look::Plain,
                 _ => Look::Record,
             },
+            settings_open: false,
+            ask_remove: None,
+            picking: None,
             spin_clock: Instant::now(),
             spinning: false,
             art: None,
@@ -411,7 +434,147 @@ impl Player {
     }
 
     /// The library view: its list and bar; what it asks for is done here, with the player's own mpv.
+    fn settings_items(&self) -> Vec<Item> {
+        let s = &self.lib.settings;
+        let theme = |id, name: &str, t| Item::new(id, name).checked(s.theme == t);
+        let folders = self.lib.music_folders();
+        let mut places = vec![Item::new(SET_ADD_FOLDER, "Add Folder…").icon("folder-plus"), Item::sep()];
+        // a click on a folder takes it out of the library (not the last one)
+        places.extend(folders.iter().enumerate().map(|(i, p)| Item::new(SET_FOLDER + i as u32, &p.display().to_string()).checked(true).enabled(folders.len() > 1)));
+        vec![
+            Item::parent("Theme", vec![theme(SET_THEME, "Follow System", Theme::System), theme(SET_THEME + 1, "Light", Theme::Light), theme(SET_THEME + 2, "Dark", Theme::Dark)]),
+            Item::new(SET_GLASS, "Glass Player Bar").checked(s.glass_bar),
+            Item::new(SET_COVERS, "Covers in the Song List").checked(s.covers),
+            Item::parent("Playing Screen", vec![Item::new(46, "Record").checked(self.look == Look::Record), Item::new(47, "Plain view").checked(self.look == Look::Plain)]),
+            Item::sep(),
+            Item::parent("Music Folders", places),
+            Item::new(SET_RESCAN, "Rescan Library").icon("refresh-cw"),
+        ]
+    }
+
+    /// A choice of the settings menu. False when `id` is not one.
+    fn set(&mut self, id: u32) -> bool {
+        let s = &mut self.lib.settings;
+        match id {
+            SET_THEME => s.theme = Theme::System,
+            i if i == SET_THEME + 1 => s.theme = Theme::Light,
+            i if i == SET_THEME + 2 => s.theme = Theme::Dark,
+            SET_GLASS => s.glass_bar = !s.glass_bar,
+            SET_COVERS => s.covers = !s.covers,
+            46 | 47 => {
+                self.look = if id == 46 { Look::Record } else { Look::Plain };
+                s.record = id == 46;
+            }
+            SET_RESCAN => {
+                self.lib.rescan();
+                return true;
+            }
+            SET_WINDOW => {
+                self.settings_open = true;
+                return true;
+            }
+            SET_ADD_FOLDER => {
+                self.pick_folder();
+                return true;
+            }
+            i if i >= SET_FOLDER => {
+                self.ask_remove = Some((i - SET_FOLDER) as usize);
+                return true;
+            }
+            _ => return false,
+        }
+        self.lib.save_settings();
+        true
+    }
+
+    /// The settings window.
+    fn draw_settings(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        let [w, h] = size;
+        let ink = ui.ink;
+        let mut used = false;
+        ui.text(24.0, 34.0, "Settings", 17.0, true, ink, 1.0, Align::Left);
+        if round_button(ui, w - 24.0, 28.0, "x", Round::ink(28.0).glyph(14.0)) {
+            host.quit = true;
+        }
+        used |= ui.hit([w - 40.0, 12.0, 32.0, 32.0]);
+        let mut f = Form::new(24.0, 82.0, w - 48.0, 44.0);
+        let mut theme = self.lib.settings.theme;
+        if f.pick(ui, "Theme", &mut theme, &[(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")]) {
+            self.set(SET_THEME + theme as u32);
+        }
+        let mut glass = self.lib.settings.glass_bar;
+        f.toggle(ui, "Glass player bar", &mut glass);
+        if glass != self.lib.settings.glass_bar {
+            self.set(SET_GLASS);
+        }
+        let mut covers = self.lib.settings.covers;
+        f.toggle(ui, "Covers in lists", &mut covers);
+        if covers != self.lib.settings.covers {
+            self.set(SET_COVERS);
+        }
+        let mut record = self.look == Look::Record;
+        if f.pick(ui, "Playing screen", &mut record, &[(true, "Record"), (false, "Plain")]) {
+            self.set(if record { 46 } else { 47 });
+        }
+        used |= ui.hit([24.0, 60.0, w - 48.0, f.y - 60.0]);
+        ui.text(24.0, f.y + 8.0, "Music folders", 12.0, true, ink, 0.5, Align::Left);
+        let folders = self.lib.music_folders();
+        let mut y = f.y + 22.0;
+        for (i, p) in folders.iter().enumerate().take(4) {
+            let r = [24.0, y, w - 48.0, 30.0];
+            ui.fill(r, 9.0, ink, 0.05);
+            ui.glyph(r[0] + 17.0, y + 15.0, 15.0, "folder", ui.accent, 1.0);
+            let name = fit(ui, &p.display().to_string(), 12.5, false, r[2] - 70.0);
+            ui.text_raw(r[0] + 34.0, y + 19.5, &name, 12.5, false, ink, 0.9, Align::Left);
+            if folders.len() > 1 && round_button(ui, r[0] + r[2] - 17.0, y + 15.0, "x", Round::ink(22.0).glyph(11.0)) {
+                self.ask_remove = Some(i);
+            }
+            used |= ui.hit(r);
+            y += 34.0;
+        }
+        if folders.len() > 4 {
+            ui.text_raw(24.0, y + 12.0, &format!("+ {}", folders.len() - 4), 12.0, false, ink, 0.5, Align::Left);
+        }
+        let add = [24.0, h - 52.0, 140.0, 32.0];
+        if ui.button(add, "Add Folder…", true) {
+            self.set(SET_ADD_FOLDER);
+        }
+        let again = [w - 24.0 - 120.0, h - 52.0, 120.0, 32.0];
+        if ui.button(again, "Rescan", false) {
+            self.set(SET_RESCAN);
+        }
+        used |= ui.hit(add) || ui.hit(again);
+        // the empty part moves the window
+        if ui.click && !used {
+            host.drag = true;
+        }
+    }
+
+    /// Ask for a folder in the desktop's file dialog (on a thread: the window keeps drawing).
+    fn pick_folder(&mut self) {
+        let (out, inbox) = app::channel::<Vec<std::path::PathBuf>>();
+        if let Some(w) = &self.waker {
+            inbox.connect(w.clone());
+        }
+        self.picking = Some(inbox);
+        std::thread::spawn(move || {
+            let files = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
+            let got = std::process::Command::new(files).args(["--choose", "dir", "--title", "Add Music Folder"]).stdin(std::process::Stdio::null()).output();
+            let paths: Vec<std::path::PathBuf> = got
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .and_then(|t| t.lines().rev().find(|l| l.starts_with('{')).and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok()))
+                .and_then(|j| j["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(std::path::PathBuf::from)).collect()))
+                .unwrap_or_default();
+            out.send(paths);
+        });
+    }
+
     fn draw_library(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        if let Some(picked) = self.picking.as_ref().and_then(|i| i.drain().into_iter().next()) {
+            self.picking = None;
+            self.lib.add_folders(&picked);
+        }
         let found = self.lib.find(&self.cur_path).map(|t| (t.title.clone(), t.artist.clone()));
         let (title, artist) = match found {
             Some(f) if self.playing_media() => f,
@@ -452,6 +615,8 @@ impl Player {
                     self.muted = false;
                 }
                 library::Act::Open => self.mode = Mode::Player,
+                library::Act::Settings => self.settings_open = true,
+                library::Act::Drag(path, cover) => host.start_drag = Some(drag_out(&path, &cover, host.scale)),
             }
         }
         library::Library::chrome(ui, host, size);
@@ -577,13 +742,22 @@ impl App for Player {
         }
     }
 
-    // a player sits on black whatever the theme; the accent and the window controls follow it
+    // the library follows the desktop's theme like any program; a picture or a record sits on black whatever the theme
     fn style(&self, look: &Appearance) -> Style {
-        Style::new(true, look.accent)
+        match (self.mode == Mode::Library, self.lib.settings.theme) {
+            (true, Theme::System) => look.style(),
+            (true, Theme::Light) => Style::new(false, look.accent),
+            _ => Style::new(true, look.accent),
+        }
     }
 
-    fn background(&self, _look: &Appearance) -> ([f32; 3], f32) {
-        ([0.0, 0.0, 0.0], 1.0)
+    fn background(&self, look: &Appearance) -> ([f32; 3], f32) {
+        match (self.mode == Mode::Library, self.lib.settings.theme) {
+            (true, Theme::System | Theme::Light) if !look.dark => look.background(),
+            // a light library on a dark desktop has a light ground of its own
+            (true, Theme::Light) => ([0.96, 0.96, 0.97], 1.0),
+            _ => ([0.0, 0.0, 0.0], 1.0),
+        }
     }
 
     fn dropped(&mut self, files: Vec<std::path::PathBuf>, _text: String, host: &mut Host) {
@@ -596,6 +770,44 @@ impl App for Player {
         if !paths.is_empty() {
             self.play_paths(&paths, 0);
             self.mode = Mode::Player;
+        }
+    }
+
+    fn dialogs(&mut self) -> Vec<DialogSpec> {
+        let mut all = Vec::new();
+        if self.settings_open {
+            all.push(DialogSpec::new(DIALOG_SETTINGS, tr("Settings"), (440, 460)));
+        }
+        if self.ask_remove.is_some() {
+            all.push(DialogSpec::new(DIALOG_REMOVE, tr("Remove Folder"), (420, 180)));
+        }
+        all
+    }
+
+    fn draw_dialog(&mut self, id: u32, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        if id == DIALOG_SETTINGS {
+            self.draw_settings(ui, size, host);
+            return;
+        }
+        let Some(i) = self.ask_remove else { return };
+        let name = self.lib.music_folders().get(i).map(|p| p.display().to_string()).unwrap_or_default();
+        let words = format!("{name}\n{}", tr("Its songs leave the library. The files stay where they are."));
+        match app::alert(ui, size, host, "folder", &tr("Remove this folder?"), &words, &[&tr("Cancel"), &tr("Remove")]) {
+            Some(b) => {
+                if b == 1 {
+                    self.lib.remove_folder(i);
+                }
+                self.ask_remove = None;
+            }
+            None => {}
+        }
+    }
+
+    fn dialog_closed(&mut self, id: u32) {
+        if id == DIALOG_SETTINGS {
+            self.settings_open = false;
+        } else {
+            self.ask_remove = None;
         }
     }
 
@@ -621,10 +833,15 @@ impl App for Player {
             ),
             Menu::new("Audio", vec![Item::new(30, "Mute").key("M").checked(self.muted), Item::new(31, "Volume Up").key("↑"), Item::new(32, "Volume Down").key("↓"), Item::new(33, "Next Audio Track").key("A")]),
             Menu::new("View", vec![Item::new(48, "Library").key("B").checked(self.mode == Mode::Library), Item::new(40, "Full Screen").key("F").checked(self.fullscreen), Item::new(41, "Playlist").key("L").checked(self.show_list), Item::new(42, "Show Info").key("I").checked(self.show_info), Item::new(43, "Subtitles").key("S"), Item::sep(), Item::new(44, "Save a Picture").key("C"), Item::sep(), Item::new(46, "Record").checked(self.look == Look::Record), Item::new(47, "Plain view").key("V").checked(self.look == Look::Plain)]),
+            Menu::new("Settings", [vec![Item::new(SET_WINDOW, "Settings…"), Item::sep()], self.settings_items()].concat()),
         ]
     }
 
     fn menu_action(&mut self, id: u32, host: &mut Host) {
+        if self.set(id) {
+            host.redraw = true;
+            return;
+        }
         let key = match id {
             1 => Key::Char('q'),
             10 => Key::Char(' '),
@@ -647,11 +864,6 @@ impl App for Player {
             43 => Key::Char('s'),
             44 => Key::Char('c'),
             48 => Key::Char('b'),
-            46 | 47 => {
-                self.look = if id == 46 { Look::Record } else { Look::Plain };
-                host.redraw = true;
-                return;
-            }
             _ => return,
         };
         self.key(key, KeyMods::default(), host);
@@ -996,6 +1208,30 @@ impl App for Player {
             self.title = title;
         }
     }
+}
+
+/// A song on its way to another program: its file, with its cover under the pointer.
+fn drag_out(path: &std::path::Path, cover: &str, scale: f32) -> DragOut {
+    let list = (file_uri(path) + "\r\n").into_bytes();
+    let make: Arc<dyn Fn() -> Vec<u8> + Send + Sync> = Arc::new(move || list.clone());
+    let s = scale.max(1.0).round();
+    let side = (48.0 * s) as u32;
+    // a song with no cover is a plain square of its own
+    let rgba = covers::drag_picture(cover, side).unwrap_or_else(|| [120u8, 120, 130, 220].repeat((side * side) as usize));
+    DragOut { offers: vec![("text/uri-list".into(), make)], icon: Some(DragIcon { rgba, w: side, h: side, scale: s as i32, hot: [24, 24] }) }
+}
+
+fn file_uri(path: &std::path::Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
 }
 
 fn main() {

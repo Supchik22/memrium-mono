@@ -23,6 +23,8 @@ const MAX_W: f32 = 740.0;
 /// How far list items go in per level, and where their text starts.
 const INDENT: f32 = 22.0;
 const LIST_X: f32 = 26.0;
+/// How small and how large Ctrl with the wheel can make the text.
+pub const ZOOM: (f32, f32) = (0.7, 2.5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Pos {
@@ -74,6 +76,8 @@ pub struct Out {
     pub tag: Option<String>,
     /// a `[[Title]]` link that was clicked: the title of the note to open
     pub note: Option<String>,
+    /// an attached song to play
+    pub play: Option<PathBuf>,
     /// the editor was pressed (it takes the keyboard)
     pub focus: bool,
 }
@@ -88,6 +92,8 @@ struct Piece {
     end: usize,
     style: u8,
     mark: bool,
+    /// a recording drawn as one small player (the piece is all of its link)
+    chip: bool,
     /// the x of each place between characters from `start` to `end`, from the piece's left
     xs: Vec<f32>,
 }
@@ -125,6 +131,15 @@ struct Placed {
     shape: Rc<Shape>,
 }
 
+/// A recording's player inside the text: its width and height at the text's own size.
+const CHIP: [f32; 2] = [164.0, 28.0];
+
+/// The path a recording's link `[name](path)` goes to.
+fn chip_path(chars: &[char], start: usize, end: usize) -> String {
+    let link: String = chars[start..end].iter().collect();
+    link.rsplit_once("](").map_or(String::new(), |(_, p)| p.trim_end_matches(')').to_string())
+}
+
 fn metrics(b: &Block) -> (f32, bool, f32) {
     match b {
         Block::Heading(1) => (26.0, true, 10.0),
@@ -156,11 +171,12 @@ fn places(ui: &mut Ui<'_>, s: &[char], size: f32, bold: bool) -> Vec<f32> {
     xs
 }
 
-fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, caret: bool, media: Option<(f32, f32)>) -> Shape {
+fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, zoom: f32, caret: bool, media: Option<(f32, f32)>) -> Shape {
     let (size, bold, gap) = metrics(&info.block);
+    let (size, gap) = (size * zoom, gap * zoom);
     let heading = matches!(info.block, Block::Heading(_));
     let lh = (size * if heading { 1.3 } else { 1.55 }).round();
-    let x0 = text_x(info);
+    let x0 = text_x(info) * zoom;
     let is_media = matches!(info.block, Block::Image(_) | Block::File(..) | Block::Rule);
     let chars: Vec<char> = text.chars().collect();
     let avail = (width - x0).max(40.0);
@@ -172,6 +188,25 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, caret: bool, 
         rows.push(Row { y, h: lh, pieces: Vec::new(), start: first, end: first });
         let mut x = 0.0f32;
         for sp in spans.iter().filter(|s| caret || !s.mark) {
+            if sp.style & style::VOICE != 0 && !caret {
+                let (w, h) = (CHIP[0] * zoom + 4.0, CHIP[1] * zoom + 4.0);
+                if x + w > avail && x > 0.0 {
+                    let ry = rows.last().map_or(y, |r| r.y + r.h);
+                    rows.push(Row { y: ry, h: lh, pieces: Vec::new(), start: sp.start, end: sp.start });
+                    x = 0.0;
+                }
+                let row = rows.last_mut().unwrap();
+                if row.pieces.is_empty() {
+                    row.start = sp.start;
+                }
+                row.h = row.h.max(h);
+                let mut xs = vec![w; sp.end - sp.start + 1];
+                xs[0] = 0.0;
+                row.pieces.push(Piece { x: x0 + x, start: sp.start, end: sp.end, style: sp.style, mark: false, chip: true, xs });
+                row.end = sp.end;
+                x += w;
+                continue;
+            }
             let b = bold || sp.style & style::BOLD != 0;
             let sz = if sp.style & style::CODE != 0 && info.block != Block::Code { size * 0.93 } else { size };
             let mut i = sp.start;
@@ -198,7 +233,7 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, caret: bool, 
                     let cut = xs.iter().position(|v| *v > avail - x).map_or(j - i, |k| k.saturating_sub(1).max(1));
                     let part = xs[..=cut].to_vec();
                     let row = rows.last_mut().unwrap();
-                    row.pieces.push(Piece { x: x0 + x, start: i, end: i + cut, style: sp.style, mark: sp.mark, xs: part });
+                    row.pieces.push(Piece { x: x0 + x, start: i, end: i + cut, style: sp.style, mark: sp.mark, chip: false, xs: part });
                     row.end = i + cut;
                     let ry = row.y + row.h;
                     rows.push(Row { y: ry, h: lh, pieces: Vec::new(), start: i + cut, end: i + cut });
@@ -211,7 +246,7 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, caret: bool, 
                     row.start = i;
                 }
                 let w = *xs.last().unwrap();
-                row.pieces.push(Piece { x: x0 + x, start: i, end: j, style: sp.style, mark: sp.mark, xs });
+                row.pieces.push(Piece { x: x0 + x, start: i, end: j, style: sp.style, mark: sp.mark, chip: false, xs });
                 row.end = j;
                 x += w;
                 i = j;
@@ -268,6 +303,14 @@ pub struct Editor {
     /// the folder of the note (pictures are found from it)
     pub dir: PathBuf,
     dragging: bool,
+    /// something drawn over the note (the formatting bar): the pointer there is not the editor's
+    pub shield: Option<[f32; 4]>,
+    /// how large the text is shown (1 is its own size)
+    pub zoom: f32,
+    /// show the Markdown marks on the line being written (off: they are never seen, and the caret steps over them)
+    pub raw: bool,
+    /// the recording whose card is playing, and for how many seconds it has
+    pub playing: Option<(PathBuf, f32)>,
     /// the caret moved or text changed this frame: draw it solid
     pub moved: Instant,
 }
@@ -299,6 +342,10 @@ impl Editor {
             cache: HashMap::new(),
             dir,
             dragging: false,
+            shield: None,
+            zoom: 1.0,
+            raw: false,
+            playing: None,
             moved: Instant::now(),
         };
         e.cur = Pos::new(0, e.lines[0].chars().count());
@@ -330,7 +377,119 @@ impl Editor {
 
     fn clamp(&self, p: Pos) -> Pos {
         let line = p.line.min(self.lines.len() - 1);
-        Pos::new(line, p.col.clamp(self.min_col(line), self.len(line)))
+        let mut col = p.col.clamp(self.min_col(line), self.len(line));
+        // never in the middle of a mark that is not shown
+        if let Some(r) = self.hidden(line).iter().chain(self.chips(line).iter()).find(|r| r.0 < col && col < r.1) {
+            col = r.1;
+        }
+        Pos::new(line, col)
+    }
+
+    /// The characters of a line that are marks nobody sees, as ranges; none while Markdown is shown.
+    fn hidden(&self, line: usize) -> Vec<(usize, usize)> {
+        let info = &self.info[line];
+        if self.raw || matches!(info.block, Block::Code | Block::Image(_) | Block::File(..) | Block::Rule) {
+            return Vec::new();
+        }
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for s in md::spans(&self.lines[line], info.prefix, false).into_iter().filter(|s| s.mark) {
+            match out.last_mut() {
+                Some(last) if last.1 == s.start => last.1 = s.end,
+                _ => out.push((s.start, s.end)),
+            }
+        }
+        out
+    }
+
+    /// The recordings in a line, each one thing to the caret (none while their source is shown).
+    fn chips(&self, line: usize) -> Vec<(usize, usize)> {
+        let info = &self.info[line];
+        if self.raw || matches!(info.block, Block::Code | Block::Image(_) | Block::File(..) | Block::Rule) {
+            return Vec::new();
+        }
+        md::spans(&self.lines[line], info.prefix, false).into_iter().filter(|s| s.style & style::VOICE != 0).map(|s| (s.start, s.end)).collect()
+    }
+
+    /// Take one recording out of a line.
+    fn remove_chip(&mut self, line: usize, start: usize, end: usize) {
+        self.snapshot(Kind::Other);
+        let l = &self.lines[line];
+        self.lines[line] = slice(l, 0, start).to_string() + slice(l, end, usize::MAX);
+        self.anchor = None;
+        self.cur = Pos::new(line, start);
+        self.changed();
+    }
+
+    /// The caret's line is a picture, a file or a divider shown as one thing (not as its source).
+    fn on_object(&self, line: usize) -> bool {
+        !self.raw && matches!(self.info[line].block, Block::Image(_) | Block::File(..) | Block::Rule)
+    }
+
+    /// The place before the hidden marks that end at (or hold) the character left of `col`.
+    fn before_marks(&self, line: usize, mut col: usize) -> usize {
+        let marks = self.hidden(line);
+        while let Some(r) = marks.iter().find(|r| col > r.0 && col <= r.1) {
+            col = r.0;
+        }
+        col
+    }
+
+    /// The place after the hidden marks that start at `col`.
+    fn after_marks(&self, line: usize, mut col: usize) -> usize {
+        let marks = self.hidden(line);
+        while let Some(r) = marks.iter().find(|r| col >= r.0 && col < r.1) {
+            col = r.1;
+        }
+        col
+    }
+
+    /// Where a space or a new line typed at `col` should go so as not to break the formatting there: outside the marks
+    /// when `col` is just inside the end (or the start) of a run.
+    fn outside(&self, line: usize, col: usize) -> usize {
+        if self.hidden(line).is_empty() {
+            return col;
+        }
+        let spans = md::spans(&self.lines[line], self.info[line].prefix, false);
+        let styled = |s: &md::Span| !s.mark && s.style != 0 && s.style & (style::TAG | style::LINK | style::VOICE) == 0;
+        if spans.iter().any(|s| styled(s) && s.end == col) {
+            self.after_marks(line, col)
+        } else if spans.iter().any(|s| styled(s) && s.start == col) {
+            self.before_marks(line, col)
+        } else {
+            col
+        }
+    }
+
+    /// Marks left with nothing between them at the caret go away.
+    fn drop_empty_marks(&mut self) {
+        if self.raw {
+            return;
+        }
+        loop {
+            let (li, c) = (self.cur.line, self.cur.col);
+            let line = &self.lines[li];
+            let Some(m) = ["**", "__", "~~", "==", "`", "*", "_"].into_iter().find(|m| {
+                let n = nchars(m);
+                c >= n && slice(line, c - n, c) == *m && slice(line, c, c + n) == *m
+            }) else {
+                break;
+            };
+            let n = nchars(m);
+            self.lines[li] = slice(line, 0, c - n).to_string() + slice(line, c + n, usize::MAX);
+            self.cur.col = c - n;
+        }
+    }
+
+    /// A picture, a file or a divider goes as one thing.
+    fn remove_object(&mut self, line: usize) {
+        self.snapshot(Kind::Other);
+        self.lines.remove(line);
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        let at = line.saturating_sub(1);
+        self.cur = Pos::new(at, self.len(at));
+        self.changed();
     }
 
     pub fn set_caret(&mut self, p: Pos) {
@@ -344,6 +503,21 @@ impl Editor {
     pub fn selection(&self) -> Option<(Pos, Pos)> {
         let a = self.anchor?;
         (a != self.cur).then(|| if a < self.cur { (a, self.cur) } else { (self.cur, a) })
+    }
+
+    /// Where the selection is on the screen, once the pointer has let it go: the middle of its first row, that row's
+    /// top, and the bottom of its last row.
+    pub fn selection_place(&self) -> Option<(f32, f32, f32)> {
+        if self.dragging {
+            return None;
+        }
+        let (a, b) = self.selection()?;
+        let (pa, pb) = (self.lay.get(a.line)?, self.lay.get(b.line)?);
+        let (ra, rb) = (pa.shape.rows.get(self.row_of(a)?)?, pb.shape.rows.get(self.row_of(b)?)?);
+        let x0 = self.x_of(a);
+        let one_row = a.line == b.line && self.row_of(a) == self.row_of(b);
+        let mid = if one_row { (x0 + self.x_of(b)) / 2.0 } else { x0 };
+        Some((self.origin[0] + mid, self.origin[1] + pa.y + ra.y, self.origin[1] + pb.y + rb.y + rb.h))
     }
 
     pub fn selected_text(&self) -> String {
@@ -429,6 +603,19 @@ impl Editor {
 
     /// Type or paste `text` where the caret is (over the selection).
     pub fn insert(&mut self, text: &str) {
+        if self.selection().is_none() {
+            let p = self.clamp(self.cur);
+            if self.on_object(p.line) {
+                // nothing is typed into a picture: a line is opened before it or after it
+                let at = if p.col == 0 { p.line } else { p.line + 1 };
+                self.snapshot(Kind::Other);
+                self.lines.insert(at, String::new());
+                self.cur = Pos::new(at, 0);
+                self.reparse();
+            } else if text.starts_with(char::is_whitespace) {
+                self.cur = Pos::new(p.line, self.outside(p.line, p.col));
+            }
+        }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if text.is_empty() {
             return;
@@ -457,7 +644,8 @@ impl Editor {
     pub fn newline(&mut self) {
         self.snapshot(Kind::Other);
         self.cut_selection();
-        let p = self.clamp(self.cur);
+        let mut p = self.clamp(self.cur);
+        p.col = self.outside(p.line, p.col);
         let info = self.info[p.line].clone();
         let line = self.lines[p.line].clone();
         let content_empty = nchars(&line) <= info.prefix;
@@ -509,8 +697,18 @@ impl Editor {
             self.changed();
             return;
         }
-        let p = self.clamp(self.cur);
+        let mut p = self.clamp(self.cur);
         let info = self.info[p.line].clone();
+        if self.on_object(p.line) {
+            self.remove_object(p.line);
+            return;
+        }
+        // marks nobody sees are stepped over: what goes is the letter before them
+        p.col = self.before_marks(p.line, p.col).max(self.min_col(p.line));
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.1 == p.col) {
+            self.remove_chip(p.line, c.0, c.1);
+            return;
+        }
         if p.col == info.prefix && info.prefix > 0 {
             // at the start of an item's text: one level out, else the bullet or the box goes
             self.snapshot(Kind::Other);
@@ -551,10 +749,14 @@ impl Editor {
             return;
         }
         self.snapshot(Kind::Deleting);
-        let from = if word { self.word_left(p).col.max(info.prefix.min(p.col)) } else { p.col - 1 };
+        let mut from = if word { self.before_marks(p.line, self.word_left(p).col + 1).saturating_sub(1).max(info.prefix.min(p.col)) } else { p.col - 1 };
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.0 < from && from < c.1) {
+            from = c.0;
+        }
         let line = &self.lines[p.line];
         self.lines[p.line] = slice(line, 0, from).to_string() + slice(line, p.col, usize::MAX);
         self.cur = Pos::new(p.line, from);
+        self.drop_empty_marks();
         self.changed();
     }
 
@@ -566,7 +768,16 @@ impl Editor {
             self.changed();
             return;
         }
-        let p = self.clamp(self.cur);
+        let mut p = self.clamp(self.cur);
+        if self.on_object(p.line) {
+            self.remove_object(p.line);
+            return;
+        }
+        p.col = self.after_marks(p.line, p.col);
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.0 == p.col) {
+            self.remove_chip(p.line, c.0, c.1);
+            return;
+        }
         if p.col >= self.len(p.line) {
             if p.line + 1 >= self.lines.len() {
                 return;
@@ -586,9 +797,14 @@ impl Editor {
             return;
         }
         self.snapshot(Kind::Deleting);
-        let to = if word { self.word_right(p).col } else { p.col + 1 };
+        let mut to = if word { self.word_right(p).col } else { p.col + 1 };
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.0 < to && to < c.1) {
+            to = c.1;
+        }
         let line = &self.lines[p.line];
         self.lines[p.line] = slice(line, 0, p.col).to_string() + slice(line, to, usize::MAX);
+        self.cur = p;
+        self.drop_empty_marks();
         self.changed();
     }
 
@@ -651,7 +867,11 @@ impl Editor {
         self.cur = Pos::new(p.line, b);
     }
 
-    fn step_left(&self, p: Pos, word: bool) -> Pos {
+    fn step_left(&self, mut p: Pos, word: bool) -> Pos {
+        p.col = self.before_marks(p.line, p.col).max(self.min_col(p.line));
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.1 == p.col) {
+            return Pos::new(p.line, c.0);
+        }
         if p.col > self.min_col(p.line) {
             if word {
                 Pos::new(p.line, self.word_left(p).col.max(self.min_col(p.line)))
@@ -665,7 +885,11 @@ impl Editor {
         }
     }
 
-    fn step_right(&self, p: Pos, word: bool) -> Pos {
+    fn step_right(&self, mut p: Pos, word: bool) -> Pos {
+        p.col = self.after_marks(p.line, p.col);
+        if let Some(c) = self.chips(p.line).into_iter().find(|c| c.0 == p.col) {
+            return Pos::new(p.line, c.1);
+        }
         if p.col < self.len(p.line) {
             if word {
                 self.word_right(p)
@@ -832,6 +1056,48 @@ impl Editor {
         }
         self.changed();
         true
+    }
+
+    /// Write `text` right after the link that has `needle` in it, wherever the caret is. False when there is none.
+    pub fn insert_after(&mut self, needle: &str, text: &str) -> bool {
+        let found = self.lines.iter().enumerate().find_map(|(li, l)| {
+            let from = l.find(needle)?;
+            let end = from + l[from..].find(')')? + 1;
+            Some((li, end))
+        });
+        let Some((li, byte)) = found else { return false };
+        let col = nchars(&self.lines[li][..byte]);
+        let add = format!(" {text}");
+        self.snapshot(Kind::Other);
+        self.lines[li].insert_str(byte, &add);
+        for p in [Some(&mut self.cur), self.anchor.as_mut()].into_iter().flatten() {
+            if p.line == li && p.col > col {
+                p.col += nchars(&add);
+            }
+        }
+        self.changed();
+        true
+    }
+
+    /// Put a recording where the caret is, with a space on either side of it; `at_end` puts it on a line of its own at
+    /// the end of the note (when nobody is writing in it).
+    pub fn insert_chip(&mut self, link: &str, at_end: bool) {
+        if at_end {
+            let last = self.lines.len() - 1;
+            self.anchor = None;
+            self.cur = Pos::new(last, self.len(last));
+            if !self.lines[last].is_empty() {
+                self.newline();
+                if self.lines.last().is_some_and(|l| !l.is_empty()) {
+                    // not another item of the list the note ends with
+                    self.newline();
+                }
+            }
+        }
+        let p = self.clamp(self.cur);
+        let before = slice(&self.lines[p.line], 0, p.col);
+        let space = if p.col > self.min_col(p.line) && !before.ends_with(char::is_whitespace) { " " } else { "" };
+        self.insert(&format!("{space}{link} "));
     }
 
     /// Put a line of its own (a picture, a file) after the caret's line, or in its place when that is empty.
@@ -1078,7 +1344,13 @@ impl Editor {
         let mut out = Out::default();
         let (ink, accent) = (ui.ink, ui.accent);
         let pad = 28.0;
-        let width = (rect[2] - pad * 2.0 - widgets::BAR_ZONE).clamp(120.0, MAX_W);
+        // Ctrl and the wheel change the size of the text (the wheel is then not for scrolling)
+        if ui.mods.ctrl && ui.scroll != 0.0 && ui.hit(rect) {
+            self.zoom = (self.zoom * (-ui.scroll * 0.0025).exp()).clamp(ZOOM.0, ZOOM.1);
+            ui.scroll = 0.0;
+        }
+        let zoom = self.zoom;
+        let width = (rect[2] - pad * 2.0 - widgets::BAR_ZONE).clamp(120.0, MAX_W * zoom.max(1.0));
         let left = rect[0] + ((rect[2] - width) / 2.0).max(pad);
         self.width = width;
         // ---- the layout of every line (kept from frame to frame while nothing changes)
@@ -1099,12 +1371,12 @@ impl Editor {
                 _ => None,
             };
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (&self.lines[li], format!("{:?}", info), width.to_bits(), caret, media.map(|(a, b)| (a.to_bits(), b.to_bits()))).hash(&mut h);
+            (&self.lines[li], format!("{:?}", info), width.to_bits(), zoom.to_bits(), caret && self.raw, media.map(|(a, b)| (a.to_bits(), b.to_bits()))).hash(&mut h);
             let key = h.finish();
             let sh = match self.cache.get(&key) {
                 Some(s) => s.clone(),
                 None => {
-                    let s = Rc::new(shape(ui, &self.lines[li], info, width, caret, media));
+                    let s = Rc::new(shape(ui, &self.lines[li], info, width, zoom, caret && self.raw, media));
                     self.cache.insert(key, s.clone());
                     s
                 }
@@ -1133,7 +1405,7 @@ impl Editor {
         self.origin = [left, oy];
 
         // ---- the pointer
-        let hov = s.hit(ui, rect);
+        let hov = s.hit(ui, rect) && !self.shield.is_some_and(|r| inside(ui.mouse, r));
         if hov {
             ui.want_cursor(Cursor::Text);
         }
@@ -1142,6 +1414,29 @@ impl Editor {
             out.focus = true;
             let mut handled = false;
             let mut tick = None;
+            let cross = self.lay.iter().enumerate().find_map(|(li, pl)| {
+                let m = pl.shape.media.filter(|_| matches!(self.info[li].block, Block::Image(_) | Block::File(..)))?;
+                ((local[0] - m[0] - m[2]).hypot(local[1] - pl.y - m[1]) < 13.0).then_some(li)
+            });
+            let chip_cross = self.lay.iter().enumerate().find_map(|(li, pl)| {
+                pl.shape.rows.iter().find_map(|row| {
+                    let pc = row.pieces.iter().find(|pc| pc.chip && (local[0] - pc.x - pc.w() + 2.0).hypot(local[1] - pl.y - row.y - 3.0) < 9.0)?;
+                    Some((li, pc.start, pc.end))
+                })
+            });
+            if let Some((li, a, b)) = chip_cross {
+                self.remove_chip(li, a, b);
+                self.lay.clear();
+                s.end(ui);
+                return out;
+            }
+            if let Some(li) = cross {
+                self.remove_object(li);
+                // the layout is of the lines as they were: it is made anew next frame
+                self.lay.clear();
+                s.end(ui);
+                return out;
+            }
             // a press on a box ticks it; on a link or a tag (not on the line being written) follows it; on a file card opens it
             for (li, pl) in self.lay.iter().enumerate() {
                 if local[1] < pl.y || local[1] > pl.y + pl.shape.h {
@@ -1150,17 +1445,33 @@ impl Editor {
                 let info = &self.info[li];
                 if let Block::Check(_) = info.block {
                     if let Some(r) = pl.shape.rows.first() {
-                        let cx = info.indent as f32 * INDENT + 9.0;
+                        let cx = (info.indent as f32 * INDENT + 9.0) * zoom;
                         let cy = pl.y + r.y + r.h / 2.0;
-                        if (local[0] - cx).abs() < 12.0 && (local[1] - cy).abs() < 12.0 {
+                        if (local[0] - cx).abs() < 12.0 * zoom && (local[1] - cy).abs() < 12.0 * zoom {
                             tick = Some(li);
                             handled = true;
                         }
                     }
                 }
+                // a press on a recording's player plays it, or stops it
+                for row in &pl.shape.rows {
+                    if let Some(pc) = row.pieces.iter().find(|pc| pc.chip && inside(local, [pc.x, pl.y + row.y, pc.w(), row.h])) {
+                        let chars: Vec<char> = self.lines[li].chars().collect();
+                        out.play = Some(crate::store::resolve(&self.dir, &chip_path(&chars, pc.start, pc.end)));
+                        handled = true;
+                    }
+                }
                 if let (Some(m), Block::File(_, p)) = (pl.shape.media, &info.block) {
-                    if inside(local, [m[0], pl.y + m[1], m[2], m[3]]) && ui.double {
-                        out.open = Some(crate::store::resolve(&self.dir, p).to_string_lossy().into_owned());
+                    let card = [m[0], pl.y + m[1], m[2], m[3]];
+                    // a song plays at a press on its round button, or a double press anywhere on the card
+                    let on_play = is_song(p) && inside(local, [card[0] + card[2] - 50.0, card[1], 50.0, card[3]]);
+                    if inside(local, card) && (ui.double || on_play) {
+                        let path = crate::store::resolve(&self.dir, p);
+                        if is_song(p) {
+                            out.play = Some(path);
+                        } else {
+                            out.open = Some(path.to_string_lossy().into_owned());
+                        }
                         handled = true;
                     }
                 }
@@ -1251,25 +1562,26 @@ impl Editor {
             // the block's own marks
             if let Some(r0) = sh.rows.first() {
                 let cy = ty + r0.y + r0.h / 2.0;
-                let lx = left + info.indent as f32 * INDENT;
+                let lx = left + info.indent as f32 * INDENT * zoom;
                 match info.block {
                     Block::Bullet => {
-                        let d = if info.indent % 2 == 0 { 6.0 } else { 5.0 };
-                        ui.fill([lx + 9.0 - d / 2.0, cy - d / 2.0, d, d], d / 2.0, ink, if info.indent % 2 == 0 { 0.8 } else { 0.45 });
+                        let d = zoom * if info.indent % 2 == 0 { 6.0 } else { 5.0 };
+                        ui.fill([lx + 9.0 * zoom - d / 2.0, cy - d / 2.0, d, d], d / 2.0, ink, if info.indent % 2 == 0 { 0.8 } else { 0.45 });
                     }
-                    Block::Number(n) => number_ink.push((lx + 20.0, ty + r0.y + r0.h / 2.0 + sh.size * 0.35, format!("{n}."))),
+                    Block::Number(n) => number_ink.push((lx + 20.0 * zoom, ty + r0.y + r0.h / 2.0 + sh.size * 0.35, format!("{n}."))),
                     Block::Check(done) => {
-                        let r = [lx + 9.0 - 9.0, cy - 9.0, 18.0, 18.0];
+                        let (bx, half) = (lx + 9.0 * zoom, 9.0 * zoom);
+                        let r = [bx - half, cy - half, 2.0 * half, 2.0 * half];
                         let hot = ui.hit(r);
                         let wash = ui.ease(0x4e07_0000 + li as u64, if hot { 1.0 } else { 0.0 }, 22.0);
                         if done {
-                            ui.fill(r, 9.0, accent, 1.0);
-                            ui.glyph(lx + 9.0, cy, 12.0, "check", [1.0; 3], 1.0);
+                            ui.fill(r, half, accent, 1.0);
+                            ui.glyph(bx, cy, 12.0 * zoom, "check", [1.0; 3], 1.0);
                         } else {
                             if wash > 0.01 {
-                                ui.fill(r, 9.0, accent, 0.14 * wash);
+                                ui.fill(r, half, accent, 0.14 * wash);
                             }
-                            ui.glyph(lx + 9.0, cy, 21.0, "circle", ink, 0.38 + 0.2 * wash);
+                            ui.glyph(bx, cy, 21.0 * zoom, "circle", ink, 0.38 + 0.2 * wash);
                         }
                         if hot {
                             ui.want_cursor(Cursor::Pointer);
@@ -1284,6 +1596,12 @@ impl Editor {
                 let last = li + 1 == self.info.len() || self.info[li + 1].block != Block::Code;
                 let (t, b) = (if first { 0.0 } else { -2.0 }, if last { 0.0 } else { 2.0 });
                 ui.fill([left, ty + t, width, sh.h - t + b], if first || last { 6.0 } else { 0.0 }, ink, 0.06);
+            }
+            // the caret on a picture or a file: the whole thing is marked
+            if focused && sel.is_none() && li == self.cur.line && self.on_object(li) {
+                if let Some(m) = sh.media {
+                    ui.fill([left + m[0] - 4.0, ty + m[1] - 4.0, m[2] + 8.0, m[3] + 8.0], 15.0, accent, 0.4);
+                }
             }
             // the selection under the text
             if let Some((a, b)) = sel {
@@ -1312,7 +1630,7 @@ impl Editor {
                 if info.block != Block::Code {
                     for (flag, pad, radius, colour, alpha) in [(style::CODE, 2.0, 4.0, ink, 0.08), (style::MARK, 1.0, 3.0, [1.0, 0.82, 0.2], 0.45)] {
                         let mut run: Option<(f32, f32)> = None;
-                        for pc in row.pieces.iter().chain(std::iter::once(&Piece { x: 0.0, start: 0, end: 0, style: 0, mark: true, xs: vec![0.0] })) {
+                        for pc in row.pieces.iter().chain(std::iter::once(&Piece { x: 0.0, start: 0, end: 0, style: 0, mark: true, chip: false, xs: vec![0.0] })) {
                             if pc.style & flag != 0 && !pc.mark {
                                 let t: String = chars[pc.start..pc.end].iter().collect();
                                 let end = pc.x + pc.xs[t.trim_end().chars().count()];
@@ -1325,6 +1643,18 @@ impl Editor {
                     }
                 }
                 for (pi, pc) in row.pieces.iter().enumerate() {
+                    if pc.chip {
+                        let path = crate::store::resolve(&self.dir, &chip_path(&chars, pc.start, pc.end));
+                        let song = pics.song(&path);
+                        let at = self.playing.as_ref().filter(|p| p.0 == path).map(|p| p.1);
+                        let r = [left + pc.x + 2.0, ty + row.y + (row.h - CHIP[1] * zoom) / 2.0, CHIP[0] * zoom, CHIP[1] * zoom];
+                        let hot = hov && inside(ui.mouse, [r[0], r[1] - 6.0, r[2] + 6.0, r[3] + 6.0]);
+                        voice_chip(ui, r, zoom, song.as_deref(), at, hot);
+                        if hot {
+                            ui.want_cursor(Cursor::Pointer);
+                        }
+                        continue;
+                    }
                     let t: String = chars[pc.start..pc.end].iter().collect();
                     // a run that goes on in the next word is drawn across the space between them
                     let goes_on = row.pieces.get(pi + 1).is_some_and(|n| !n.mark && !pc.mark && n.style & pc.style & (style::MARK | style::CODE | style::STRIKE | style::LINK) != 0);
@@ -1385,6 +1715,36 @@ impl Editor {
                         let hot = ui.hit(r) && hov;
                         let wash = ui.ease(0x4e08_0000 + li as u64, if hot { 1.0 } else { 0.0 }, 22.0);
                         ui.fill(r, 12.0, ink, 0.06 + 0.04 * wash);
+                        if is_song(p) {
+                            let song = pics.song(&path);
+                            let tile = [r[0] + 6.0, r[1] + 6.0, r[3] - 12.0, r[3] - 12.0];
+                            match song.as_ref().and_then(|s| s.cover.clone()) {
+                                Some(c) => ui.picture(tile, &c, [0.0, 0.0, c.w as f32, c.h as f32], 1.0),
+                                None => {
+                                    ui.fill(tile, 8.0, accent, 0.18);
+                                    ui.glyph(tile[0] + tile[2] / 2.0, tile[1] + tile[3] / 2.0, 19.0, "music", accent, 0.95);
+                                }
+                            }
+                            let title = song.as_ref().map(|s| s.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
+                            let tx = tile[0] + tile[2] + 12.0;
+                            let room = r[0] + r[2] - tx - 56.0;
+                            let label = widgets::fit(ui, &title, 13.5, true, room);
+                            ui.text_raw(tx, r[1] + 23.0, &label, 13.5, true, ink, 0.92, Align::Left);
+                            let sub = song.map(|s| {
+                                let secs = s.length_ms / 1000;
+                                let long = format!("{}:{:02}", secs / 60, secs % 60);
+                                if s.artist.is_empty() { long } else { format!("{} · {long}", s.artist) }
+                            });
+                            let sub = widgets::fit(ui, &sub.unwrap_or_default(), 11.5, false, room);
+                            ui.text_raw(tx, r[1] + 40.0, &sub, 11.5, false, ink, 0.5, Align::Left);
+                            let (bx, by) = (r[0] + r[2] - 28.0, r[1] + r[3] / 2.0);
+                            ui.fill([bx - 16.0, by - 16.0, 32.0, 32.0], 16.0, accent, 0.9 + 0.1 * wash);
+                            ui.glyph(bx + 1.0, by, 14.0, "play", [1.0; 3], 1.0);
+                            if hot {
+                                ui.want_cursor(Cursor::Pointer);
+                            }
+                            continue;
+                        }
                         ui.fill([r[0] + 10.0, r[1] + 9.0, 36.0, 36.0], 9.0, accent, 0.16);
                         ui.glyph(r[0] + 28.0, r[1] + 27.0, 19.0, file_glyph(name), accent, 0.95);
                         let label = widgets::fit(ui, name, 13.5, true, r[2] - 70.0);
@@ -1402,8 +1762,22 @@ impl Editor {
                 }
             }
         }
+        // a cross at the corner of the picture or file under the pointer takes it out of the note
+        for (li, pl) in self.lay.iter().enumerate() {
+            let Some(m) = pl.shape.media.filter(|_| matches!(self.info[li].block, Block::Image(_) | Block::File(..))) else { continue };
+            let r = [left + m[0], oy + pl.y + m[1], m[2], m[3]];
+            let (cx, cy) = (r[0] + r[2], r[1]);
+            if hov && inside(ui.mouse, [r[0], r[1] - 12.0, r[2] + 12.0, r[3] + 12.0]) {
+                let on = (ui.mouse[0] - cx).hypot(ui.mouse[1] - cy) < 13.0;
+                ui.fill([cx - 11.0, cy - 11.0, 22.0, 22.0], 11.0, [0.0; 3], if on { 0.85 } else { 0.55 });
+                ui.glyph(cx, cy, 12.0, "x", [1.0; 3], 1.0);
+                if on {
+                    ui.want_cursor(Cursor::Pointer);
+                }
+            }
+        }
         for (x, y, t) in number_ink {
-            ui.text_raw(x, y, &t, 15.0, false, ink, 0.6, Align::Right);
+            ui.text_raw(x, y, &t, 15.0 * zoom, false, ink, 0.6, Align::Right);
         }
         // ---- the caret
         if focused && self.selection().is_none() {
@@ -1443,6 +1817,11 @@ pub fn human(n: u64) -> String {
     }
 }
 
+fn is_song(name: &str) -> bool {
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "mp3" | "flac" | "ogg" | "wav" | "m4a" | "opus" | "aac")
+}
+
 fn file_glyph(name: &str) -> &'static str {
     let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
@@ -1452,6 +1831,38 @@ fn file_glyph(name: &str) -> &'static str {
         "rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "json" | "toml" | "sh" | "nix" => "file-code",
         "mp4" | "mkv" | "webm" | "mov" => "film",
         _ => "file-text",
+    }
+}
+
+/// A recording inside the text: play, its wave (strong as far as it has played) and its length; under the pointer a
+/// cross at the corner takes it out.
+fn voice_chip(ui: &mut Ui<'_>, r: [f32; 4], k: f32, song: Option<&crate::pics::Song>, at: Option<f32>, hot: bool) {
+    let accent = ui.accent;
+    let cy = r[1] + r[3] / 2.0;
+    ui.fill(r, r[3] / 2.0, accent, if hot { 0.23 } else { 0.16 });
+    ui.glyph(r[0] + 15.0 * k, cy, 11.0 * k, if at.is_some() { "square" } else { "play" }, accent, 1.0);
+    let secs = song.map_or(0.0, |s| s.length_ms as f32 / 1000.0);
+    let done = at.map_or(0.0, |t| (t / secs.max(0.1)).min(1.0));
+    let shown = at.map_or(secs.round(), |t| t.min(secs).floor()) as u32;
+    ui.text_raw(r[0] + r[2] - 10.0 * k, cy + 4.0 * k, &format!("{}:{:02}", shown / 60, shown % 60), 11.0 * k, false, accent, 1.0, Align::Right);
+    // the wave, its bars gathered into as many as fit here
+    const SHOWN: usize = 26;
+    let wave = song.map(|s| s.wave.as_slice()).unwrap_or_default();
+    let (left, right) = (r[0] + 28.0 * k, r[0] + r[2] - 40.0 * k);
+    let step = (right - left) / SHOWN as f32;
+    let wide = (step * 0.5).max(1.2);
+    for i in 0..SHOWN {
+        let part = wave.get(i * wave.len() / SHOWN..(i + 1) * wave.len() / SHOWN).unwrap_or_default();
+        // (the quiet parts are lifted, so that all that was said shows)
+        let v = part.iter().copied().fold(0.0f32, f32::max).sqrt();
+        let h = wide + v * (r[3] - 12.0 * k - wide).max(0.0);
+        let played = (i as f32 + 0.5) / SHOWN as f32 <= done;
+        ui.fill([left + i as f32 * step, cy - h / 2.0, wide, h], wide / 2.0, accent, if at.is_some() && !played { 0.35 } else { 0.95 });
+    }
+    if hot {
+        let (cx, cy) = (r[0] + r[2] - 2.0, r[1] + 1.0);
+        ui.fill([cx - 8.0, cy - 8.0, 16.0, 16.0], 8.0, [0.0; 3], 0.7);
+        ui.glyph(cx, cy, 9.0, "x", [1.0; 3], 1.0);
     }
 }
 
@@ -1499,6 +1910,52 @@ mod tests {
         assert_eq!(e.lines[2], "  - ");
         e.newline();
         assert_eq!(e.lines[2], "- ");
+    }
+
+    #[test]
+    fn hidden_marks_are_stepped_over_and_formatting_is_not_broken() {
+        let mut e = ed("a **bold** end");
+        // right after the closing marks, Backspace takes the d, not a star
+        e.set_caret(Pos::new(0, 10));
+        e.backspace(false);
+        assert_eq!(e.lines[0], "a **bol** end");
+        // the caret never stands inside a mark
+        e.set_caret(Pos::new(0, 3));
+        assert_eq!(e.cur, Pos::new(0, 4));
+        // a space at the end of the bold word goes after it
+        e.set_caret(Pos::new(0, 7));
+        e.insert(" x");
+        assert_eq!(e.lines[0], "a **bol** x end");
+        // the last letter takes its marks with it
+        let mut e = ed("a **b** c");
+        e.set_caret(Pos::new(0, 5));
+        e.backspace(false);
+        assert_eq!(e.lines[0], "a  c");
+        // Enter at the end of a bold word leaves it whole
+        let mut e = ed("**hi**");
+        e.set_caret(Pos::new(0, 4));
+        e.newline();
+        assert_eq!(e.lines, vec!["**hi**", ""]);
+        // Forward Delete steps over the opening marks
+        let mut e = ed("x ==ab==");
+        e.set_caret(Pos::new(0, 2));
+        e.delete(false);
+        assert_eq!(e.lines[0], "x ==b==");
+    }
+
+    #[test]
+    fn an_attachment_is_one_thing() {
+        let mut e = ed("top\n[a.mp3](.attachments/a.mp3)\nend");
+        e.set_caret(Pos::new(1, 99));
+        e.insert("hi");
+        assert_eq!(e.lines, vec!["top", "[a.mp3](.attachments/a.mp3)", "hi", "end"]);
+        e.set_caret(Pos::new(1, 99));
+        e.delete(false);
+        assert_eq!(e.lines, vec!["top", "hi", "end"]);
+        e.undo();
+        e.set_caret(Pos::new(1, 0));
+        e.backspace(false);
+        assert_eq!(e.lines, vec!["top", "hi", "end"]);
     }
 
     #[test]
