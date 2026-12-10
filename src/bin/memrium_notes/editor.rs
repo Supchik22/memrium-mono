@@ -1063,6 +1063,19 @@ impl Editor {
         self.reveal = false;
     }
 
+    /// `lorem`, `lorem 3` or `lorem 10w` before the caret becomes placeholder text.
+    fn expand_lorem(&mut self) -> bool {
+        let p = self.cur;
+        if self.anchor.is_some() || self.info[p.line].block == Block::Code {
+            return false;
+        }
+        let prefix = self.info[p.line].prefix.min(p.col);
+        let Some((n, text)) = crate::lorem::asked(slice(&self.lines[p.line], prefix, p.col)) else { return false };
+        self.anchor = Some(Pos::new(p.line, p.col - n));
+        self.insert(&text);
+        true
+    }
+
     /// Tab / Shift+Tab on list items: a level in or out.
     pub fn indent(&mut self, out: bool) -> bool {
         let (a, b) = self.selection().unwrap_or((self.cur, self.cur));
@@ -1250,7 +1263,8 @@ impl Editor {
             }
             Keysym::Tab | Keysym::ISO_Left_Tab => {
                 let out = shift || ev.keysym == Keysym::ISO_Left_Tab;
-                if !self.indent(out) && !out {
+                if !out && self.expand_lorem() {
+                } else if !self.indent(out) && !out {
                     self.insert("\t");
                 }
             }

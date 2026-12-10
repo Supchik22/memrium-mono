@@ -10,6 +10,7 @@ mod store;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod lorem;
 mod quick;
 mod remind;
 mod voice;
@@ -74,6 +75,7 @@ mod cmd {
     pub const RESTORE: u32 = 53;
     pub const PIN: u32 = 54;
     pub const MARKDOWN: u32 = 55;
+    pub const LOREM: u32 = 56;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -795,6 +797,12 @@ impl Notes {
             cmd::FIND => self.start_search = true,
             cmd::SIDEBAR => self.sidebar = !self.sidebar,
             cmd::RECORD => self.toggle_record(),
+            cmd::LOREM => {
+                if let Some(ed) = &mut self.ed {
+                    ed.insert(&lorem::paragraphs(1));
+                    self.focus = Focus::Editor;
+                }
+            }
             cmd::MARKDOWN => {
                 self.raw = !self.raw;
                 self.store.save_raw(self.raw);
@@ -1756,7 +1764,7 @@ impl App for Notes {
                     Item::new(cmd::FIND, "Find").key("Ctrl+F").icon("search"),
                 ],
             ),
-            Menu::new("Format", self.format_items().into_iter().map(|i| i.enabled(has)).collect()),
+            Menu::new("Format", self.format_items().into_iter().chain([Item::sep(), Item::new(cmd::LOREM, "Insert Lorem Ipsum")]).map(|i| i.enabled(has)).collect()),
             Menu::new("View", vec![Item::new(cmd::MARKDOWN, "Show Markdown").checked(self.raw), Item::new(cmd::SIDEBAR, "Show Folders").checked(self.sidebar).key("Ctrl+\\")]),
         ]
     }

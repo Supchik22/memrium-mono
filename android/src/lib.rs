@@ -5,6 +5,13 @@
 mod apps;
 mod link;
 mod music;
+#[path = "../../core/src/notes.rs"]
+#[allow(dead_code)]
+mod notes;
+mod notes_jni;
+#[path = "../../core/src/remind.rs"]
+#[allow(dead_code)]
+mod remind;
 mod web;
 
 use apps::{App, Jvm, Msg};

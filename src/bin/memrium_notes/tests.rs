@@ -457,3 +457,21 @@ fn a_time_in_a_checklist_item_becomes_a_reminder() {
     r.shot("notes-reminder.png");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn lorem_and_tab_write_placeholder_text() {
+    let root = sample("lorem");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(3);
+    r.app.focus = Focus::Editor;
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.lines = vec![String::new()];
+    ed.insert("");
+    ed.set_caret(Pos::new(0, 0));
+    r.typ("lorem 2");
+    r.key(Keysym::Tab, None, false, 15);
+    let ed = r.app.ed.as_ref().unwrap();
+    assert!(ed.lines[0].starts_with("Lorem ipsum dolor sit amet"), "{}", ed.lines[0]);
+    assert_eq!(ed.lines.len(), 3);
+    let _ = std::fs::remove_dir_all(&root);
+}

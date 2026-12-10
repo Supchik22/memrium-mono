@@ -16,6 +16,11 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Memrium Notes: voice notes, and reminders that come on their minute and are set again after a restart -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 11+ shows an app only the packages it declares: a launcher needs every launchable activity -->
     <queries>
         <intent>
@@ -144,6 +149,36 @@
             android:name="ua.memrium.mobile.MusicService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Memrium Notes: the computer's Markdown notes; text and pictures can be shared into it -->
+        <activity
+            android:name="ua.memrium.mobile.NotesActivity"
+            android:label="Notes"
+            android:icon="@drawable/notes"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="ua.memrium.mobile.notes"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|density"
+            android:theme="@style/MemriumWeb">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name="ua.memrium.mobile.Reminders"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name="ua.memrium.mobile.LinkService"
             android:exported="false"

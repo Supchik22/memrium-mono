@@ -279,6 +279,63 @@ final class Look {
                     c.drawLine(15, 20, 15, 10, paint);
                     c.drawLine(20, 20, 20, 4, paint);
                     break;
+                case "check":
+                    c.drawCircle(12, 12, 8.5f, paint);
+                    c.drawPath(lines(8, 12.2f, 11, 15, 16.2f, 9.4f), paint);
+                    break;
+                case "mic":
+                    c.drawRoundRect(9, 3, 15, 14, 3, 3, paint);
+                    c.drawArc(6, 6, 18, 17.5f, 0, 180, false, paint);
+                    c.drawLine(12, 17.5f, 12, 21, paint);
+                    break;
+                case "stop":
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(6, 6, 18, 18, 3, 3, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                case "trash":
+                    c.drawLine(4, 7, 20, 7, paint);
+                    c.drawPath(lines(9, 7, 9, 4, 15, 4, 15, 7), paint);
+                    c.drawPath(lines(6, 7, 7, 20, 17, 20, 18, 7), paint);
+                    break;
+                case "share":
+                    c.drawCircle(6, 12, 2.6f, paint);
+                    c.drawCircle(17, 6, 2.6f, paint);
+                    c.drawCircle(17, 18, 2.6f, paint);
+                    c.drawLine(8.4f, 10.8f, 14.7f, 7.2f, paint);
+                    c.drawLine(8.4f, 13.2f, 14.7f, 16.8f, paint);
+                    break;
+                case "image":
+                    c.drawRoundRect(4, 5, 20, 19, 3, 3, paint);
+                    c.drawCircle(9, 10, 1.5f, paint);
+                    c.drawPath(lines(5, 18, 11, 13, 14, 15.5f, 16.5f, 13.5f, 20, 16.5f), paint);
+                    break;
+                case "bold": {
+                    Path b = new Path();
+                    b.moveTo(8, 5);
+                    b.lineTo(13, 5);
+                    b.cubicTo(17.5f, 5, 17.5f, 12, 13, 12);
+                    b.lineTo(8, 12);
+                    b.moveTo(13, 12);
+                    b.cubicTo(18.5f, 12, 18.5f, 19, 13, 19);
+                    b.lineTo(8, 19);
+                    b.lineTo(8, 5);
+                    c.drawPath(b, paint);
+                    break;
+                }
+                case "pin":
+                case "pin-full": {
+                    Path pin = closed(9, 4, 15, 4, 14, 10, 17, 14, 7, 14, 10, 10);
+                    if (name.equals("pin-full")) {
+                        paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                        c.drawPath(pin, paint);
+                        paint.setStyle(Paint.Style.STROKE);
+                    } else {
+                        c.drawPath(pin, paint);
+                    }
+                    c.drawLine(12, 14, 12, 21, paint);
+                    break;
+                }
                 default:
                     break;
             }
