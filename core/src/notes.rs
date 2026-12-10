@@ -241,3 +241,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// The note files of a folder, with when each was written.
+pub fn list(root: &Path) -> Vec<(PathBuf, SystemTime)> {
+    files(root)
+}

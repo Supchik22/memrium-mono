@@ -119,7 +119,7 @@ pub fn voice_path(p: &str) -> bool {
 
 /// Whether a line has a recording in it.
 pub fn has_voice(s: &str) -> bool {
-    spans(s, 0, false).iter().any(|sp| sp.style & style::VOICE != 0)
+    spans(s, 0, false).iter().any(|sp| sp.style & style::CHIP != 0 && s.chars().nth(sp.start) == Some('['))
 }
 
 /// `![alt](path)` or `[name](path)` (a file, not a web page) that is the whole line.
@@ -155,8 +155,9 @@ pub mod style {
     pub const MARK: u8 = 16;
     pub const TAG: u8 = 32;
     pub const LINK: u8 = 64;
-    /// a recording, the whole `[name](path)` of it: shown as one small player inside the text
-    pub const VOICE: u8 = 128;
+    /// one thing inside the text, never entered by the caret: a recording (its whole `[name](path)`, shown as a small
+    /// player) or a reminder's mark (`@2026-12-11 09:00`, shown as a bell)
+    pub const CHIP: u8 = 128;
 }
 
 /// A run of a line: characters `start..end` (char indices into the whole line), how they look, and whether they are
@@ -270,6 +271,15 @@ fn inline(c: &[char], from: usize, to: usize, st: u8, out: &mut Vec<Span>) {
         if took {
             continue;
         }
+        // a reminder's mark
+        if ch == '@' && (i == 0 || c[i - 1].is_whitespace()) && i + memrium_de::remind::MARK <= to && memrium_de::remind::read_mark(&c[i..to]).is_some() {
+            let end = i + memrium_de::remind::MARK;
+            push(out, plain, i, st, false);
+            out.push(Span { start: i, end, style: st | style::CHIP, mark: false });
+            i = end;
+            plain = i;
+            continue;
+        }
         // a link to another note: [[Title]]
         if ch == '[' && i + 1 < to && c[i + 1] == '[' {
             if let Some(end) = (i + 2..to.saturating_sub(1)).find(|&j| c[j] == ']' && c[j + 1] == ']').filter(|&j| j > i + 2) {
@@ -289,7 +299,7 @@ fn inline(c: &[char], from: usize, to: usize, st: u8, out: &mut Vec<Span>) {
                     push(out, plain, i, st, false);
                     if voice_path(&c[mid + 2..end].iter().collect::<String>()) {
                         // (never joined to a neighbour: two recordings side by side are two)
-                        out.push(Span { start: i, end: end + 1, style: st | style::VOICE, mark: false });
+                        out.push(Span { start: i, end: end + 1, style: st | style::CHIP, mark: false });
                         i = end + 1;
                         plain = i;
                         continue;
@@ -370,7 +380,7 @@ pub fn plain_text(s: &str) -> String {
         _ => {}
     }
     let chars: Vec<char> = s.chars().collect();
-    spans(s, info.prefix, false).iter().filter(|sp| !sp.mark && sp.style & style::VOICE == 0).map(|sp| chars[sp.start..sp.end].iter().collect::<String>()).collect()
+    spans(s, info.prefix, false).iter().filter(|sp| !sp.mark && sp.style & style::CHIP == 0).map(|sp| chars[sp.start..sp.end].iter().collect::<String>()).collect()
 }
 
 #[cfg(test)]

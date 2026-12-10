@@ -772,6 +772,8 @@ pub fn run(args: Args) {
     if let Some(cmd) = &args.exec {
         let _ = std::process::Command::new("sh").arg("-c").arg(cmd).spawn();
     }
+    // the notes' reminders are told of whether or not Notes was opened
+    memrium_de::fsops::spawn_own("memrium_notes", &["--remind".to_string()], &socket);
     // autostart: one command per line in ~/.config/memrium/autostart
     if let Ok(text) = std::fs::read_to_string(memrium_de::theme::config_dir().join("autostart")) {
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {

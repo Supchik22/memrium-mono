@@ -20,6 +20,7 @@ pub mod iconrender;
 pub mod menu;
 pub mod mimeapps;
 pub mod notes;
+pub mod remind;
 pub mod ocr;
 pub mod quickmore;
 pub mod recent;

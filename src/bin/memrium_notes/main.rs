@@ -11,6 +11,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 mod quick;
+mod remind;
 mod voice;
 
 use memrium_de::speech;
@@ -336,6 +337,9 @@ impl Notes {
 
     /// Write the open note if it changed; a note left empty is not kept.
     pub fn close_note(&mut self) {
+        if let Some(ed) = &mut self.ed {
+            ed.settle_reminder();
+        }
         self.save_now();
         if let (Some(ed), Some(p)) = (&self.ed, &self.open) {
             if ed.lines.iter().all(|l| md::plain_text(l).trim().is_empty() && !md::has_voice(l) && !matches!(md::line(l).block, Block::Image(_) | Block::File(..))) {
@@ -1765,7 +1769,12 @@ impl App for Notes {
 fn main() {
     // `memrium_notes [folder]`, `--quick` for the small window, `--open <note>` for one note (from the shell's search)
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--remind") {
+        remind::run();
+        return;
+    }
     if args.first().is_some_and(|a| a == "--quick") {
+        remind::keep_running();
         let root = store::default_root();
         let quick = match args.get(1).filter(|a| *a == "--into").and_then(|_| args.get(2)) {
             Some(note) => quick::Quick::into(root, PathBuf::from(note)),
@@ -1776,6 +1785,7 @@ fn main() {
     }
     let open = args.first().filter(|a| *a == "--open").and_then(|_| args.get(1)).map(PathBuf::from);
     let root = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(store::default_root);
+    remind::keep_running();
     let mut app = Notes::new(root, true);
     app.pics.at_once = false;
     if let Some(note) = open {

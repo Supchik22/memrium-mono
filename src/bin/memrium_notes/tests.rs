@@ -430,3 +430,30 @@ fn a_voice_note_shows_its_wave_and_length() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&rec);
 }
+
+#[test]
+fn a_time_in_a_checklist_item_becomes_a_reminder() {
+    let root = sample("remind");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(3);
+    r.app.focus = Focus::Editor;
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.lines = vec!["# Today".into(), "- [ ] ".into(), "text tomorrow".into()];
+    ed.insert("");
+    ed.set_caret(Pos::new(1, 6));
+    ed.insert("call mum tomorrow at 9");
+    ed.newline();
+    let line = ed.lines[1].clone();
+    assert!(line.starts_with("- [ ] call mum @20") && line.ends_with(" 09:00"), "{line}");
+    // an ordinary line keeps its words
+    assert_eq!(ed.lines.last().unwrap(), "text tomorrow");
+    // undo gives the words back, and they stay
+    ed.undo();
+    ed.undo();
+    assert_eq!(ed.lines[1], "- [ ] call mum tomorrow at 9");
+    ed.redo();
+    ed.redo();
+    r.settle(3);
+    r.shot("notes-reminder.png");
+    let _ = std::fs::remove_dir_all(&root);
+}

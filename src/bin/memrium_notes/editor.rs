@@ -188,8 +188,13 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, zoom: f32, ca
         rows.push(Row { y, h: lh, pieces: Vec::new(), start: first, end: first });
         let mut x = 0.0f32;
         for sp in spans.iter().filter(|s| caret || !s.mark) {
-            if sp.style & style::VOICE != 0 && !caret {
-                let (w, h) = (CHIP[0] * zoom + 4.0, CHIP[1] * zoom + 4.0);
+            if sp.style & style::CHIP != 0 && !caret {
+                // a recording's player has a width of its own; a reminder is as wide as its date
+                let w = match memrium_de::remind::read_mark(&chars[sp.start..sp.end]) {
+                    Some(due) => ui.measure_raw(&memrium_de::remind::label(due, memrium_de::remind::now()), 12.0 * zoom, false) + 34.0 * zoom,
+                    None => CHIP[0] * zoom,
+                } + 4.0;
+                let h = CHIP[1] * zoom + 4.0;
                 if x + w > avail && x > 0.0 {
                     let ry = rows.last().map_or(y, |r| r.y + r.h);
                     rows.push(Row { y: ry, h: lh, pieces: Vec::new(), start: sp.start, end: sp.start });
@@ -286,6 +291,8 @@ pub struct Editor {
     pub anchor: Option<Pos>,
     undo: Vec<(Vec<String>, Pos)>,
     redo: Vec<(Vec<String>, Pos)>,
+    /// the line last typed into, until its time (if any) is made a reminder
+    typed: Option<usize>,
     last: (Kind, Instant),
     /// changed since it was saved
     pub dirty: bool,
@@ -329,7 +336,7 @@ impl Editor {
             cur: Pos::default(),
             anchor: None,
             undo: Vec::new(),
-            redo: Vec::new(),
+            redo: Vec::new(), typed: None, 
             last: (Kind::Other, Instant::now()),
             dirty: false,
             edited: Instant::now(),
@@ -407,7 +414,7 @@ impl Editor {
         if self.raw || matches!(info.block, Block::Code | Block::Image(_) | Block::File(..) | Block::Rule) {
             return Vec::new();
         }
-        md::spans(&self.lines[line], info.prefix, false).into_iter().filter(|s| s.style & style::VOICE != 0).map(|s| (s.start, s.end)).collect()
+        md::spans(&self.lines[line], info.prefix, false).into_iter().filter(|s| s.style & style::CHIP != 0).map(|s| (s.start, s.end)).collect()
     }
 
     /// Take one recording out of a line.
@@ -450,7 +457,7 @@ impl Editor {
             return col;
         }
         let spans = md::spans(&self.lines[line], self.info[line].prefix, false);
-        let styled = |s: &md::Span| !s.mark && s.style != 0 && s.style & (style::TAG | style::LINK | style::VOICE) == 0;
+        let styled = |s: &md::Span| !s.mark && s.style != 0 && s.style & (style::TAG | style::LINK | style::CHIP) == 0;
         if spans.iter().any(|s| styled(s) && s.end == col) {
             self.after_marks(line, col)
         } else if spans.iter().any(|s| styled(s) && s.start == col) {
@@ -603,6 +610,35 @@ impl Editor {
 
     /// Type or paste `text` where the caret is (over the selection).
     pub fn insert(&mut self, text: &str) {
+        self.write(text);
+        self.typed = Some(self.cur.line);
+    }
+
+    /// When the writing of a checklist item is over, a time written in it becomes a reminder.
+    pub fn settle_reminder(&mut self) {
+        let Some(li) = self.typed.take() else { return };
+        if self.info.get(li).is_none_or(|i| i.block != Block::Check(false)) {
+            return;
+        }
+        let prefix = self.info[li].prefix;
+        let line = &self.lines[li];
+        let words = slice(line, prefix, usize::MAX);
+        let Some(new) = memrium_de::remind::rewrite(words, memrium_de::remind::now()) else { return };
+        let new = format!("{}{new}", slice(line, 0, prefix));
+        let at_end = self.cur.line == li && self.cur.col >= nchars(line);
+        // (undo gives the words back, and they stay words until typed in again)
+        self.snapshot(Kind::Other);
+        self.lines[li] = new;
+        self.changed();
+        self.anchor = None;
+        if at_end {
+            self.cur.col = self.len(li);
+        } else {
+            self.cur = self.clamp(self.cur);
+        }
+    }
+
+    fn write(&mut self, text: &str) {
         if self.selection().is_none() {
             let p = self.clamp(self.cur);
             if self.on_object(p.line) {
@@ -642,6 +678,7 @@ impl Editor {
 
     /// Enter: a new line, going on with the list the caret is in (or ending it on an empty item).
     pub fn newline(&mut self) {
+        self.settle_reminder();
         self.snapshot(Kind::Other);
         self.cut_selection();
         let mut p = self.clamp(self.cur);
@@ -1342,6 +1379,9 @@ impl Editor {
     /// Lay out and draw the note in `rect`, and take the pointer there. `stamp` is the line of the date at the top.
     pub fn draw(&mut self, ui: &mut Ui<'_>, rect: [f32; 4], pics: &mut Pics, focused: bool, stamp: &str) -> Out {
         let mut out = Out::default();
+        if self.typed.is_some_and(|li| li != self.cur.line || !focused) {
+            self.settle_reminder();
+        }
         let (ink, accent) = (ui.ink, ui.accent);
         let pad = 28.0;
         // Ctrl and the wheel change the size of the text (the wheel is then not for scrolling)
@@ -1455,7 +1495,7 @@ impl Editor {
                 }
                 // a press on a recording's player plays it, or stops it
                 for row in &pl.shape.rows {
-                    if let Some(pc) = row.pieces.iter().find(|pc| pc.chip && inside(local, [pc.x, pl.y + row.y, pc.w(), row.h])) {
+                    if let Some(pc) = row.pieces.iter().find(|pc| pc.chip && self.lines[li].chars().nth(pc.start) == Some('[') && inside(local, [pc.x, pl.y + row.y, pc.w(), row.h])) {
                         let chars: Vec<char> = self.lines[li].chars().collect();
                         out.play = Some(crate::store::resolve(&self.dir, &chip_path(&chars, pc.start, pc.end)));
                         handled = true;
@@ -1643,6 +1683,17 @@ impl Editor {
                     }
                 }
                 for (pi, pc) in row.pieces.iter().enumerate() {
+                    if pc.chip && chars.get(pc.start) == Some(&'@') {
+                        let r = [left + pc.x + 2.0, ty + row.y + (row.h - CHIP[1] * zoom) / 2.0, pc.w() - 4.0, CHIP[1] * zoom];
+                        let hot = hov && inside(ui.mouse, [r[0], r[1] - 6.0, r[2] + 6.0, r[3] + 6.0]);
+                        if let Some(due) = chars.get(pc.start..).and_then(memrium_de::remind::read_mark) {
+                            bell_chip(ui, r, zoom, due, info.block == Block::Check(true), hot);
+                        }
+                        if hot {
+                            ui.want_cursor(Cursor::Pointer);
+                        }
+                        continue;
+                    }
                     if pc.chip {
                         let path = crate::store::resolve(&self.dir, &chip_path(&chars, pc.start, pc.end));
                         let song = pics.song(&path);
@@ -1831,6 +1882,22 @@ fn file_glyph(name: &str) -> &'static str {
         "rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "json" | "toml" | "sh" | "nix" => "file-code",
         "mp4" | "mkv" | "webm" | "mov" => "film",
         _ => "file-text",
+    }
+}
+
+/// A reminder inside the text: a bell and its date, red once the time has passed, pale when the item is done.
+fn bell_chip(ui: &mut Ui<'_>, r: [f32; 4], k: f32, due: i64, done: bool, hot: bool) {
+    let now = memrium_de::remind::now();
+    let color = if done { ui.ink } else if due <= now { [0.88, 0.22, 0.2] } else { ui.accent };
+    let alpha = if done { 0.45 } else { 1.0 };
+    let cy = r[1] + r[3] / 2.0;
+    ui.fill(r, r[3] / 2.0, color, if done { 0.07 } else if hot { 0.23 } else { 0.15 });
+    ui.glyph(r[0] + 14.0 * k, cy, 12.0 * k, "bell", color, alpha);
+    ui.text_raw(r[0] + 24.0 * k, cy + 4.0 * k, &memrium_de::remind::label(due, now), 12.0 * k, false, color, alpha, Align::Left);
+    if hot {
+        let (cx, cy) = (r[0] + r[2] - 2.0, r[1] + 1.0);
+        ui.fill([cx - 8.0, cy - 8.0, 16.0, 16.0], 8.0, [0.0; 3], 0.7);
+        ui.glyph(cx, cy, 9.0, "x", [1.0; 3], 1.0);
     }
 }
 

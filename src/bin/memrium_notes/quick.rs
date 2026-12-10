@@ -137,6 +137,7 @@ impl App for Quick {
             host.redraw = true;
         }
         if host.quit {
+            self.ed.settle_reminder();
             self.save();
         }
     }
@@ -144,6 +145,7 @@ impl App for Quick {
     fn raw_key(&mut self, ev: &KeyEvent, m: &Modifiers, _serial: u32, host: &mut Host) -> bool {
         host.redraw = true;
         if ev.keysym == Keysym::Escape || m.ctrl && matches!(ev.keysym, Keysym::Return | Keysym::KP_Enter) {
+            self.ed.settle_reminder();
             self.save();
             host.quit = true;
             return true;
