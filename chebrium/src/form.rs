@@ -4,6 +4,9 @@
 use crate::draw::Align;
 use crate::ui::Ui;
 
+/// The most choices `Form::pick` puts in one segmented control; more are laid out in two rows of buttons.
+const PICK_ROW: usize = 8;
+
 pub struct Form {
     pub x: f32,
     pub y: f32,
@@ -48,8 +51,25 @@ impl Form {
         ui.row(self.x, self.y, label);
         let names: Vec<&str> = opts.iter().map(|o| o.1).collect();
         let mut sel = opts.iter().position(|o| o.0 == *v).unwrap_or(0);
-        let w = (self.cw - 150.0).max(60.0 * opts.len() as f32);
-        let changed = ui.segmented([self.x + self.cw - w, self.y - 15.0, w, 30.0], &names, &mut sel);
+        let changed = if opts.len() > PICK_ROW {
+            // too many for one groove: two rows of buttons, the chosen one filled
+            let per = opts.len().div_ceil(2);
+            let w = self.cw - 150.0;
+            let each = w / per as f32;
+            let mut picked = false;
+            for (i, name) in names.iter().enumerate() {
+                let r = [self.x + 150.0 + (i % per) as f32 * each, self.y - 15.0 + (i / per) as f32 * 34.0, each - 4.0, 30.0];
+                if ui.button(r, name, i == sel) && i != sel {
+                    (sel, picked) = (i, true);
+                    ui.changed = true;
+                }
+            }
+            self.y += 34.0;
+            picked
+        } else {
+            let w = (self.cw - 150.0).max(60.0 * opts.len() as f32);
+            ui.segmented([self.x + self.cw - w, self.y - 15.0, w, 30.0], &names, &mut sel)
+        };
         if changed {
             *v = opts[sel].0;
         }

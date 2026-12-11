@@ -271,7 +271,7 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
 
     // ---- how the controls look, and the GTK theme
     let cy = sy + 232.0 + 16.0;
-    group(ui, [x, cy, cw, 418.0 + 6.0 * 46.0]);
+    group(ui, [x, cy, cw, 418.0 + 6.0 * 46.0 + 2.0 * 34.0]);
     ui.section(px, cy + 26.0, "CONTROLS");
     let c = &mut ctx.theme.ui.controls;
     let mut f = Form::new(px, cy + 60.0, pw, 46.0);
@@ -295,7 +295,7 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
         let looks: Vec<(u8, &str)> = p.2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
         f.pick(ui, p.1, &mut c.parts[i], &looks);
     }
-    f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick")]);
+    f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick"), (ControlSwitch::Drop, "Drop"), (ControlSwitch::Wave, "Wave"), (ControlSwitch::Comb, "Comb"), (ControlSwitch::Beads, "Beads"), (ControlSwitch::Orbit, "Arc"), (ControlSwitch::Ink, "Ink")]);
     f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
     f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");
     f.slider(ui, "Thickness", &mut c.thickness, 0.0, 1.0, "");

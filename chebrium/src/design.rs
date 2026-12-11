@@ -11,6 +11,7 @@
 
 use crate::style::{Controls, ControlKind, SwitchLook};
 use crate::ui::texture::{from_oklch, oklch};
+use crate::ui::Ui;
 
 /// The spacing scale, on a 4 px grid.
 pub mod space {
@@ -23,7 +24,7 @@ pub mod space {
 }
 
 /// The corner radii: small (chips, fields), medium (cards, menus), large (sheets, windows). Buttons and switches are
-/// full pills.
+/// rounded rectangles (about 14 px on a button of 34, see [`controls`]); only switches are full pills.
 pub mod radius {
     pub const S: f32 = 8.0;
     pub const M: f32 = 14.0;
@@ -55,6 +56,8 @@ pub mod motion {
 pub const CONTROL: f32 = 34.0;
 pub const KNOB: f32 = 20.0;
 pub const RAIL: f32 = 10.0;
+/// The handle of this language's own slider (the `disc` look): smaller than libadwaita's knob.
+pub const DOT: f32 = 16.0;
 
 /// The smallest a thing that is pressed may be (px).
 pub const TARGET: f32 = 40.0;
@@ -165,11 +168,82 @@ impl Tonal {
     }
 }
 
-/// How controls are built in this language: flat tonal fills (no gradients, no gloss), pill buttons that are filled, a
-/// slider and a switch of one family (an accent rail, a pale bed, a round handle in a small gap), round-cornered check
+/// How controls are built in this language: flat tonal fills (no gradients, no gloss), rounded buttons that are filled, a
+/// slider with an accent rail, a pale bed and a round handle in a small gap, the liquid Drop switch, round-cornered check
 /// boxes and filled fields, the chosen segment in the accent.
 pub fn controls() -> Controls {
-    Controls { kind: ControlKind::Flat, depth: 0.0, round: 1.0, accent_pick: true, thickness: 1.0, switch: SwitchLook::Handle, parts: [6, 1, 1, 1, 3], ..Controls::default() }
+    // the parts the style file does not speak of yet are set here
+    styled(crate::stylesheet::Sheet::memrium())
+}
+
+/// The controls of this language with the looks of a style file.
+pub fn styled(sheet: &'static crate::stylesheet::Sheet) -> Controls {
+    sheet.apply(Controls { accent_pick: true, parts: [6, 1, 1, 1, 3], ..Controls::default() })
+}
+
+/// A container of the page: its tone with a hairline of `outline_variant` round it, inside `r`.
+pub fn container(ui: &mut Ui<'_>, t: &Tonal, r: [f32; 4], corner: f32) {
+    let (mut edge, mut fill, mut corner) = (t.outline_variant, t.container, corner);
+    if let Some(s) = ui.controls.sheet {
+        let rules = s.rules(ui.dark);
+        (edge, fill, corner) = (rules.border.resolve(ui.accent, ui.ink).0, rules.container.resolve(ui.accent, ui.ink).0, rules.radius);
+    }
+    ui.fill(r, corner, edge, 1.0);
+    let line = ui.dev_px(1.0);
+    ui.fill([r[0] + line, r[1] + line, r[2] - 2.0 * line, r[3] - 2.0 * line], (corner - line).max(0.0), fill, 1.0);
+}
+
+/// The variants of the slider and the switch. They live side by side: a program gives each control the one that suits
+/// it (a wave for volume, a comb for brightness) with [`Ui::variant`](crate::ui::Ui::variant), in one window, whatever
+/// look the desktop has chosen for the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// the plain one of this language ([`controls`])
+    Plain,
+    /// a liquid knob that lifts a bubble with the value
+    Drop,
+    /// a wave as high as the value: sound
+    Wave,
+    /// bars that rise where the value is: fine settings
+    Comb,
+    /// an abacus: small counts
+    Beads,
+    /// a bow of dots, a ring for a switch
+    Arc,
+    /// dots that soak: quiet, for long lists
+    Ink,
+}
+
+impl Variant {
+    pub const ALL: [Variant; 7] = [Variant::Plain, Variant::Drop, Variant::Wave, Variant::Comb, Variant::Beads, Variant::Arc, Variant::Ink];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Variant::Plain => "Plain",
+            Variant::Drop => "Drop",
+            Variant::Wave => "Wave",
+            Variant::Comb => "Comb",
+            Variant::Beads => "Beads",
+            Variant::Arc => "Arc",
+            Variant::Ink => "Ink",
+        }
+    }
+
+    /// `base` with the slider and the switch of this variant; everything else stays.
+    pub fn apply(self, mut base: Controls) -> Controls {
+        let (slider, switch) = match self {
+            Variant::Plain => ("disc", SwitchLook::Drop),
+            Variant::Drop => ("drop", SwitchLook::Drop),
+            Variant::Wave => ("wave", SwitchLook::Wave),
+            Variant::Comb => ("comb", SwitchLook::Comb),
+            Variant::Beads => ("beads", SwitchLook::Beads),
+            Variant::Arc => ("arc", SwitchLook::Orbit),
+            Variant::Ink => ("ink", SwitchLook::Ink),
+        };
+        base.parts[0] = crate::style::part_look(0, slider);
+        base.switch = switch;
+        base
+    }
 }
 
 /// The controls of libadwaita: rounded squares of 9 px (not pills), buttons and fields that are a tenth of ink, a trough of

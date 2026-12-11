@@ -88,10 +88,18 @@ pub enum SwitchLook {
     Ring,
     /// a round knob with a tick (on) or a cross (off) in it
     Tick,
+    /// the playful looks (see `playful`): a liquid knob, a wave that comes alive, a comb with a running peak, three
+    /// beads, a ring that draws itself, dots that soak
+    Drop,
+    Wave,
+    Comb,
+    Beads,
+    Orbit,
+    Ink,
 }
 
 impl SwitchLook {
-    pub const ALL: [SwitchLook; 5] = [SwitchLook::Texture, SwitchLook::Classic, SwitchLook::Handle, SwitchLook::Ring, SwitchLook::Tick];
+    pub const ALL: [SwitchLook; 11] = [SwitchLook::Texture, SwitchLook::Classic, SwitchLook::Handle, SwitchLook::Ring, SwitchLook::Tick, SwitchLook::Drop, SwitchLook::Wave, SwitchLook::Comb, SwitchLook::Beads, SwitchLook::Orbit, SwitchLook::Ink];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -100,6 +108,12 @@ impl SwitchLook {
             SwitchLook::Handle => "handle",
             SwitchLook::Ring => "ring",
             SwitchLook::Tick => "tick",
+            SwitchLook::Drop => "drop",
+            SwitchLook::Wave => "wave",
+            SwitchLook::Comb => "comb",
+            SwitchLook::Beads => "beads",
+            SwitchLook::Orbit => "orbit",
+            SwitchLook::Ink => "ink",
         }
     }
 
@@ -111,7 +125,7 @@ impl SwitchLook {
 /// The parts of a theme that can be drawn in more than one look, apart from the texture: (key, title, the looks as
 /// (name, label)). Look 0 of each is "as the texture draws it". `Controls::parts` holds the chosen look of each, in this order.
 pub const PARTS: [(&str, &str, &[(&str, &str)]); 5] = [
-    ("slider", "Sliders", &[("texture", "Texture"), ("handle", "Handle"), ("hairline", "Hairline"), ("volume", "Volume"), ("bead", "Bead"), ("glow", "Glow"), ("disc", "Disc"), ("adwaita", "Adwaita")]),
+    ("slider", "Sliders", &[("texture", "Texture"), ("handle", "Handle"), ("hairline", "Hairline"), ("volume", "Volume"), ("bead", "Bead"), ("glow", "Glow"), ("disc", "Disc"), ("adwaita", "Adwaita"), ("drop", "Drop"), ("wave", "Wave"), ("comb", "Comb"), ("beads", "Beads"), ("arc", "Arc"), ("ink", "Ink")]),
     ("check", "Check boxes", &[("texture", "Texture"), ("square", "Square"), ("round", "Round"), ("tick", "Tick"), ("soft", "Soft"), ("adwaita", "Adwaita")]),
     ("radio", "Radio buttons", &[("texture", "Texture"), ("dot", "Dot"), ("ring", "Ring"), ("solid", "Solid")]),
     ("button", "Buttons", &[("texture", "Texture"), ("flat", "Flat"), ("outline", "Outline"), ("tint", "Tint"), ("lift", "Lift"), ("adwaita", "Adwaita")]),
@@ -183,11 +197,13 @@ pub struct Controls {
     pub switch: SwitchLook,
     /// the look chosen for each of [`PARTS`]
     pub parts: [u8; 5],
+    /// the style file the controls take their colours and measures from (see `stylesheet`); none: the looks above
+    pub sheet: Option<&'static crate::stylesheet::Sheet>,
 }
 
 impl Default for Controls {
     fn default() -> Controls {
-        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Texture, parts: [0; 5] }
+        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Drop, parts: [0; 5], sheet: None }
     }
 }
 

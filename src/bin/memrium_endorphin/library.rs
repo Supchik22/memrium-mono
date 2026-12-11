@@ -561,7 +561,8 @@ impl Library {
         let mut vol = (now.volume / 1.3).clamp(0.0, 1.0);
         ui.glyph(vx - 14.0, bar[1] + 42.0, 15.0, if vol < 0.01 { "volume-x" } else { "volume-2" }, ink, 0.6);
         let before = vol;
-        ui.slider_bare([vx, bar[1] + 40.0, 110.0, 4.0], &mut vol, 0.0, 1.0);
+        // a wave, as the seek line has: the louder, the higher
+        ui.variant(chebrium::design::Variant::Wave, |ui| ui.slider_bare([vx, bar[1] + 40.0, 110.0, 4.0], &mut vol, 0.0, 1.0));
         if (vol - before).abs() > 1e-4 {
             acts.push(Act::Volume(vol * 1.3));
         }

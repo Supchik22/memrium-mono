@@ -858,6 +858,15 @@ impl<'a> Ui<'a> {
         crate::retro::key_body_shaped(self, r, face, ring, shadow, wsh, 0.0, round, depth);
     }
 
+    /// Draw what `f` draws with the sliders and switches of `variant`, then go back to the look there was.
+    pub fn variant<R>(&mut self, variant: crate::design::Variant, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.controls;
+        self.controls = variant.apply(saved);
+        let out = f(self);
+        self.controls = saved;
+        out
+    }
+
     pub fn toggle(&mut self, x: f32, y: f32, on: &mut bool) {
         // it takes the place of a 44 x 24 switch whatever its thickness: the track is lower when slim (centred in that
         // place) and the knob a squashed pill
@@ -874,6 +883,16 @@ impl<'a> Ui<'a> {
         let saved = self.tint;
         if self.tint.is_none() {
             self.tint = Some(self.tone(crate::style::Tone::Success));
+        }
+        if crate::playful::is_switch(self.controls.switch) {
+            let acc = self.accent_now();
+            self.tint = saved;
+            if self.click && hov {
+                *on = !*on;
+                self.changed = true;
+            }
+            crate::playful::switch(self, self.controls.switch, key, hit, t, if *on { 1.0 } else { 0.0 }, acc, hov);
+            return;
         }
         if self.controls.switch != crate::style::SwitchLook::Texture {
             let acc = self.accent_now();
@@ -911,6 +930,18 @@ impl<'a> Ui<'a> {
         let (ink, acc, dark) = (self.ink, self.accent, self.dark);
         let h = if hov { 1.0 } else { 0.0 };
         let line = 1.5;
+        if let (1, Some(sheet)) = (self.controls.parts[3], self.controls.sheet) {
+            let s = sheet.rules(dark);
+            let (back, label) = match (primary, hov) {
+                (true, false) => (&s.primary, &s.primary_text),
+                (true, true) => (&s.primary_hover, &s.primary_text),
+                (false, false) => (&s.button, &s.button_text),
+                (false, true) => (&s.button_hover, &s.button_text),
+            };
+            let (c, a) = back.resolve(acc, ink);
+            self.fill(r, rad, c, a);
+            return label.resolve(acc, ink).0;
+        }
         match self.controls.parts[3] {
             1 => {
                 if primary {
@@ -1101,7 +1132,8 @@ impl<'a> Ui<'a> {
         let kx = x + 3.0 + t * (w - h);
         let wash = if hov { 0.06 } else { 0.0 };
         match self.controls.switch {
-            S::Classic | S::Texture => {
+            // (the playful looks are drawn by `playful` before this is reached)
+            S::Classic | S::Texture | S::Drop | S::Wave | S::Comb | S::Beads | S::Orbit | S::Ink => {
                 self.fill(r, h / 2.0, col, 1.0);
                 self.fill([kx, y + 4.0, k, k], k / 2.0, [0.0; 3], 0.16);
                 self.fill([kx, y + 3.0, k, k], k / 2.0, white, 1.0);
@@ -1384,12 +1416,28 @@ impl<'a> Ui<'a> {
             *self.drag = Some(id);
         }
         let look = self.controls.parts[0];
+        if look >= crate::playful::FIRST_SLIDER {
+            let held = self.held && *self.drag == Some(id);
+            if held {
+                let nv = min + ((self.mouse[0] - r[0]) / r[2].max(1.0)).clamp(0.0, 1.0) * (max - min);
+                if (nv - *v).abs() > 1e-4 {
+                    *v = nv;
+                    self.changed = true;
+                }
+            }
+            let t = ((*v - min) / (max - min)).clamp(0.0, 1.0);
+            let (acc, hover) = (self.accent_now(), self.hit(hot));
+            crate::playful::slider(self, look, id * 64, r, t, acc, held, hover);
+            return held;
+        }
         let round = look == 6;
         let adw = look == 7;
         let handle = look == 1 || round || (look == 0 && self.controls.kind == crate::style::ControlKind::Jelly);
         // 2 hairline, 3 volume bar, 4 bead, 5 glow: their own rail and knob
         let other = (2..6).contains(&look) || adw;
-        let (kw, kh) = if round || adw { (crate::design::KNOB, crate::design::KNOB) } else if handle { (6.0, 30.0) } else if other { [(16.0, 16.0), (2.0, 22.0), (26.0, 26.0), (16.0, 16.0)][look as usize - 2] } else if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
+        let sheet = self.controls.sheet.filter(|_| round).map(|s| s.rules(self.dark));
+        let dot = sheet.map_or(crate::design::DOT, |s| s.knob);
+        let (kw, kh) = if round { (dot, dot) } else if adw { (crate::design::KNOB, crate::design::KNOB) } else if handle { (6.0, 30.0) } else if other { [(16.0, 16.0), (2.0, 22.0), (26.0, 26.0), (16.0, 16.0)][look as usize - 2] } else if self.flat() { (self.controls.thick(18.0, 16.0), self.controls.thick(11.0, 16.0)) } else { (self.controls.thick(20.0, 21.0), self.controls.thick(13.0, 21.0)) };
         // the knob stays on the track: at either end its side is flush with the track's end
         let travel = (r[2] - kw).max(1.0);
         let x0 = r[0] + kw / 2.0;
@@ -1409,7 +1457,7 @@ impl<'a> Ui<'a> {
         let cy = r[1] + r[3] / 2.0;
         // a groove with the accent filling it to the knob's middle, and a round domed knob
         // slim: a thin rail and a knob squashed into a short pill
-        let rail = if adw { crate::design::RAIL } else if other { [2.0, 22.0, 5.0, 8.0][look as usize - 2] } else if round { crate::design::RAIL } else if handle { self.controls.thick(10.0, 14.0) } else if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
+        let rail = if adw { crate::design::RAIL } else if other { [2.0, 22.0, 5.0, 8.0][look as usize - 2] } else if round { sheet.map_or(crate::design::RAIL, |s| s.rail) } else if handle { self.controls.thick(10.0, 14.0) } else if self.flat() { self.controls.thick(3.0, 6.0) } else { self.controls.thick(4.0, 8.0) };
         let track = self.grid_rect([r[0], cy - rail / 2.0, r[2], rail]);
         if !handle && !other {
             self.groove(track, track[3] / 2.0, 0.0);
@@ -1436,10 +1484,11 @@ impl<'a> Ui<'a> {
             let (dark, ink, acc) = (self.dark, self.ink, self.accent_now());
             let grow = self.ease(id * 64 + 9, if held && self.held { 1.0 } else if self.hit(hot) { 0.5 } else { 0.0 }, 18.0);
             let (hw, hh) = (w + 2.0 * grow, h + if round { 2.0 } else { 4.0 } * grow);
-            let gap = if round { 3.0 } else { 5.0 };
+            let gap = if round { sheet.map_or(3.0, |s| s.gap) } else { 5.0 };
             let rad = track[3] / 2.0;
             let bed = if dark { [0.24, 0.25, 0.31] } else { [0.86, 0.87, 0.91] };
-            let _ = ink;
+            // the style file may colour both sides
+            let (acc, bed) = sheet.map_or((acc, bed), |s| (s.slider_colour.resolve(acc, ink).0, s.bed.resolve(acc, ink).0));
             let left = (kx - hw / 2.0 - gap - track[0]).max(0.0);
             let right = (track[0] + track[2] - (kx + hw / 2.0 + gap)).max(0.0);
             if left > 0.5 {

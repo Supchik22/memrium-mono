@@ -309,6 +309,10 @@ impl Appearance {
         if let Some(v) = t.get("controls_multi").and_then(|v| v.as_bool()) {
             a.controls.multi = v;
         }
+        // the user's style file, when there is one, stands over the desktop's choice of controls
+        if let Some(sheet) = crate::stylesheet::user() {
+            a.controls = sheet.apply(a.controls);
+        }
         a.chrome = Chrome::parse(&t);
         if let Some(v) = t.get("menubar").and_then(|v| v.as_bool()) {
             a.menubar = v;

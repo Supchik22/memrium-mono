@@ -879,6 +879,12 @@ pub enum ControlSwitch {
     Handle,
     Ring,
     Tick,
+    Drop,
+    Wave,
+    Comb,
+    Beads,
+    Orbit,
+    Ink,
 }
 
 impl ControlSwitch {
@@ -890,6 +896,12 @@ impl ControlSwitch {
             ControlSwitch::Handle => S::Handle,
             ControlSwitch::Ring => S::Ring,
             ControlSwitch::Tick => S::Tick,
+            ControlSwitch::Drop => S::Drop,
+            ControlSwitch::Wave => S::Wave,
+            ControlSwitch::Comb => S::Comb,
+            ControlSwitch::Beads => S::Beads,
+            ControlSwitch::Orbit => S::Orbit,
+            ControlSwitch::Ink => S::Ink,
         }
     }
 }
@@ -945,7 +957,7 @@ pub struct ControlStyle {
 
 impl Default for ControlStyle {
     fn default() -> Self {
-        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: ControlFlavour::Plain, switch: ControlSwitch::Texture, parts: [0; 5] }
+        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: ControlFlavour::Plain, switch: ControlSwitch::Drop, parts: [0; 5] }
     }
 }
 
@@ -967,12 +979,18 @@ impl ControlStyle {
             chebrium::style::SwitchLook::Ring => ControlSwitch::Ring,
             chebrium::style::SwitchLook::Tick => ControlSwitch::Tick,
             chebrium::style::SwitchLook::Texture => ControlSwitch::Texture,
+            chebrium::style::SwitchLook::Drop => ControlSwitch::Drop,
+            chebrium::style::SwitchLook::Wave => ControlSwitch::Wave,
+            chebrium::style::SwitchLook::Comb => ControlSwitch::Comb,
+            chebrium::style::SwitchLook::Beads => ControlSwitch::Beads,
+            chebrium::style::SwitchLook::Orbit => ControlSwitch::Orbit,
+            chebrium::style::SwitchLook::Ink => ControlSwitch::Ink,
         };
         ControlStyle { look: ControlLook::Flat, depth: d.depth, round: d.round, accent_pick: d.accent_pick, multi: d.multi, thickness: d.thickness, flavour: ControlFlavour::Plain, switch, parts: d.parts }
     }
 
     pub fn to_chebrium(&self) -> chebrium::style::Controls {
-        chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look(), parts: self.parts }
+        chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look(), parts: self.parts, sheet: None }
     }
 }
 

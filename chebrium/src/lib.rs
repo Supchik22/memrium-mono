@@ -26,6 +26,8 @@
 //! A program keeps a [`ui::State`] between frames, builds a [`ui::Ui`] over a [`draw::Draw`] each frame,
 //! calls the widgets and asks [`ui::Ui::animating`] whether another frame is needed.
 
+mod playful;
+pub mod stylesheet;
 pub mod anim;
 pub mod calc;
 #[cfg(feature = "appmenu")]
