@@ -1,0 +1,8 @@
+/* Soft: round, thick and unhurried */
+* { roundness: 100%; motion: 70%; }
+slider      { rail: 14px; }
+slider knob { size: 20px; gap: 4px; }
+container   { radius: 30px; }
+check       { radius: 8px; }
+field       { radius: 17px; }
+menu        { radius: 20px; }

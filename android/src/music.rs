@@ -130,6 +130,13 @@ pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeReport<'a>(
 }
 
 /// The cover of a song for `MusicActivity`: the picture in its tags or one beside it (`music_core::library::cover`).
+/// The colour of a cover given as RGBA bytes, as 0xFFRRGGBB; 0 for a grey one.
+#[no_mangle]
+pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeTone<'a>(env: JNIEnv<'a>, _: JClass<'a>, rgba: jni::objects::JByteArray<'a>) -> jni::sys::jint {
+    let pixels = env.convert_byte_array(&rgba).unwrap_or_default();
+    music_core::tone::tone(&pixels).map_or(0, |[r, g, b]| i32::from_be_bytes([0xFF, r, g, b]))
+}
+
 #[no_mangle]
 pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeCover<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, path: JString<'a>) -> jbyteArray {
     let path = PathBuf::from(text(&mut env, &path));

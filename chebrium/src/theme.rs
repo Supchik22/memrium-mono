@@ -228,7 +228,9 @@ impl Appearance {
 
     /// The file's last change, to notice a new look.
     pub fn stamp() -> Option<SystemTime> {
-        std::fs::metadata(Self::path()).and_then(|m| m.modified()).ok()
+        let at = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        // (the user's style file too, so saving it restyles open programs)
+        at(Self::path()).max(at(crate::stylesheet::active_path())).max(at(crate::stylesheet::choice_path()))
     }
 
     /// The shell's look; without its file (another desktop is running) the defaults, with an opaque window: only the Liquid
@@ -309,8 +311,8 @@ impl Appearance {
         if let Some(v) = t.get("controls_multi").and_then(|v| v.as_bool()) {
             a.controls.multi = v;
         }
-        // the user's style file, when there is one, stands over the desktop's choice of controls
-        if let Some(sheet) = crate::stylesheet::user() {
+        // the chosen style file, when there is one, stands over the desktop's choice of controls
+        if let Some(sheet) = crate::stylesheet::active() {
             a.controls = sheet.apply(a.controls);
         }
         a.chrome = Chrome::parse(&t);
@@ -331,6 +333,10 @@ impl Appearance {
         // an opaque look stays opaque; a glass one is a little thinner than the shell's own windows
         let thin = if self.opacity >= 0.999 { 0.0 } else if self.dark { 0.06 } else { 0.02 };
         let alpha = if self.opacity >= 0.999 { 1.0 } else { (self.opacity - thin).max(0.30) };
+        // a style file may give the window a colour of its own
+        if let Some(c) = self.controls.sheet.and_then(|s| s.rules(self.dark).window_bg.as_ref()) {
+            return (c.resolve(self.accent, [0.0; 3]).0, alpha);
+        }
         if self.dark {
             ([0.13, 0.13, 0.14], alpha)
         } else {

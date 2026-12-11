@@ -127,6 +127,13 @@ impl Panel {
         self
     }
 
+    /// A rounded rectangle's outline alone, `width` wide inside the edge of (x, y, w, h).
+    pub fn ring(r: [f32; 4], radius: f32, width: f32, colour: [f32; 3]) -> Self {
+        let mut p = Panel::solid(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, r[2], r[3], radius, colour, colour).flat();
+        p.fx[0] = -width;
+        p
+    }
+
     /// No gloss / hairline (flat fill, used for window content).
     pub fn flat(mut self) -> Self {
         self.fx[2] = 0.0;

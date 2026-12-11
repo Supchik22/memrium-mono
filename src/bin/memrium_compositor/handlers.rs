@@ -148,6 +148,7 @@ impl State {
             thumb_rx: None,
             wall_rx: None,
             wall_accent: None,
+            tiles: Default::default(),
             pending_theme: None,
             pending_actions: Vec::new(),
             cfg_dirty: None,

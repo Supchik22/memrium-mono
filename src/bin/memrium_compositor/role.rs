@@ -153,6 +153,26 @@ impl Role {
         }
     }
 
+    /// The smallest size the program says it can be, logical px (0 where it says nothing).
+    pub fn min_size(&self) -> (f32, f32) {
+        match self {
+            Role::Xdg(t) => smithay::wayland::compositor::with_states(t.wl_surface(), |st| {
+                let mut c = st.cached_state.get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+                let m = c.current().min_size;
+                (m.w as f32, m.h as f32)
+            }),
+            Role::X11(x) => x.min_size().map_or((0.0, 0.0), |m| (from_x(m.w), from_x(m.h))),
+        }
+    }
+
+    /// A window that belongs over another one (a dialog): tiling leaves it floating.
+    pub fn is_dialog(&self) -> bool {
+        match self {
+            Role::Xdg(t) => t.parent().is_some(),
+            Role::X11(x) => x.is_transient_for().is_some(),
+        }
+    }
+
     /// An X11 window with no frame asked for (a game in "borderless"): if it is as large as a monitor, it is a fullscreen one.
     pub fn borderless(&self) -> bool {
         match self {

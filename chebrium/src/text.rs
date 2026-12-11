@@ -70,6 +70,10 @@ fn desktop_family() -> String {
     if let Ok(name) = std::env::var("CHEBRIUM_FONT") {
         return name;
     }
+    // a style file may name the font of the interface
+    if let Some(font) = crate::stylesheet::active().map(|s| s.rules(false).font.clone()).filter(|f| !f.is_empty()) {
+        return font;
+    }
     crate::sysicons::setting("gtk-3.0/settings.ini", "[Settings]", "gtk-font-name").and_then(|s| family(&s).map(str::to_string)).unwrap_or_else(|| "system-ui".into())
 }
 

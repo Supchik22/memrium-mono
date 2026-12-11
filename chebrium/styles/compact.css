@@ -1,0 +1,8 @@
+/* Compact: squarer, smaller and quicker */
+* { roundness: 35%; motion: 150%; }
+slider      { rail: 6px; }
+slider knob { size: 13px; gap: 2px; }
+container   { radius: 10px; }
+check       { radius: 3px; }
+field       { radius: 6px; }
+menu        { radius: 8px; }

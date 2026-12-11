@@ -808,7 +808,9 @@ fn apply_panel_raw(i: u32, px: vec2<f32>, acc_in: vec4<f32>) -> vec4<f32> {
         sd = (pow(pow(abs(u.x), 5.0) + pow(abs(u.y), 5.0), 0.2) - 1.0) * pn.rect.z;
     }
     if (sd * g.scale > 1.0) { return acc; }
-    let cov = clamp(0.5 - sd * g.scale, 0.0, 1.0);
+    var cov = clamp(0.5 - sd * g.scale, 0.0, 1.0);
+    // a ring (`Panel::ring`: solid, fx.x = -width): only the band that far inside the edge is painted
+    if (kind == 1u && pn.fx.x < 0.0) { cov = cov * clamp(0.5 + (sd - pn.fx.x) * g.scale, 0.0, 1.0); }
     // the normal only matters near the edge (refraction, rim light): deep inside it is skipped
     var n = vec2(0.0, -1.0);
     if (-sd < 56.0) { n = sdf_grad(local, pn.rect.zw, pn.params.x); }

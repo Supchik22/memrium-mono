@@ -309,7 +309,13 @@ pub fn wave_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
 /// `hovered` is whether the pointer is on it (for a row in a [`scroll_area`], ask [`Scrolled::hit`]).
 pub fn list_row(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, key: u64, hovered: bool, selected: bool) {
     let wash = ui.ease(key, if hovered { 1.0 } else { 0.0 }, 22.0);
-    if selected && ui.is_jelly() {
+    if let Some(s) = ui.style_rules() {
+        let (c, a) = ui.style_colour(if selected { &s.row_selected } else { &s.row_hover });
+        let a = a * if selected { 1.0 } else { wash };
+        if a > 0.001 {
+            ui.fill(r, radius, c, a);
+        }
+    } else if selected && ui.is_jelly() {
         // pale accent jelly: the row's text stays in ink
         let c = texture::jelly_pale(ui.dark, ui.accent, if ui.dark { 0.55 } else { 0.68 });
         texture::jelly(ui, r, radius, c, wash);
@@ -407,13 +413,15 @@ fn bar_draw(ui: &mut Ui<'_>, key: u64, track: [f32; 4], content: f32, viewport: 
     }
     let lift = ui.ease(key + 3, if hot || dragging { 1.0 } else { 0.0 }, 18.0);
     let (len, pos) = thumb(track[3], content, viewport, shown);
-    let bw = 4.0 + 3.0 * lift;
+    let styled = ui.style_rules();
+    let bw = styled.map_or(4.0, |s| s.scroll_width.clamp(2.0, BAR_ZONE - 5.0)) + 3.0 * lift;
     let x = track[0] + track[2] - 3.0 - bw;
     let ink = ui.ink;
     if lift > 0.01 {
         ui.fill([x, track[1], bw, track[3]], bw / 2.0, ink, 0.06 * lift);
     }
-    ui.fill([x, track[1] + pos, bw, len], bw / 2.0, ink, 0.26 + 0.22 * lift);
+    let (colour, alpha) = styled.map_or((ink, 0.26), |s| ui.style_colour(&s.scroll_colour));
+    ui.fill([x, track[1] + pos, bw, len], bw / 2.0, colour, (alpha + 0.22 * lift).min(1.0));
 }
 
 /// A scrollbar on its own, for a view that scrolls in its own way (a thread anchored at the bottom, a terminal's

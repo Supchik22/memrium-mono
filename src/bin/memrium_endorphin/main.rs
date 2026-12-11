@@ -91,6 +91,7 @@ const SET_COVERS: u32 = 64;
 const SET_RESCAN: u32 = 65;
 const SET_ADD_FOLDER: u32 = 66;
 const SET_WINDOW: u32 = 67;
+const SET_COVER_BUTTON: u32 = 68;
 const DIALOG_SETTINGS: u32 = 1;
 const DIALOG_REMOVE: u32 = 2;
 const SET_FOLDER: u32 = 100; // and one for each folder after it
@@ -388,7 +389,8 @@ impl Player {
         let mut frac = if self.dur > 0.0 { (shown_pos / self.dur) as f32 } else { 0.0 };
         // what was played is a wave, running while it plays
         let playing = !self.paused && self.dur > 0.0;
-        let seek = wave_bar(ui, bar, &mut frac, ui_a, None, [1.0; 3], playing);
+        let colour = self.lib.flowing_colour(ui, &self.cur_path);
+        let seek = wave_bar(ui, bar, &mut frac, ui_a, Some(colour), [1.0; 3], playing);
         if self.dur > 0.0 {
             if seek.dragging {
                 self.seeking = Some(frac as f64);
@@ -445,6 +447,7 @@ impl Player {
             Item::parent("Theme", vec![theme(SET_THEME, "Follow System", Theme::System), theme(SET_THEME + 1, "Light", Theme::Light), theme(SET_THEME + 2, "Dark", Theme::Dark)]),
             Item::new(SET_GLASS, "Glass Player Bar").checked(s.glass_bar),
             Item::new(SET_COVERS, "Covers in the Song List").checked(s.covers),
+            Item::new(SET_COVER_BUTTON, "Player Takes the Cover's Colours").checked(s.cover_button),
             Item::parent("Playing Screen", vec![Item::new(46, "Record").checked(self.look == Look::Record), Item::new(47, "Plain view").checked(self.look == Look::Plain)]),
             Item::sep(),
             Item::parent("Music Folders", places),
@@ -461,6 +464,7 @@ impl Player {
             i if i == SET_THEME + 2 => s.theme = Theme::Dark,
             SET_GLASS => s.glass_bar = !s.glass_bar,
             SET_COVERS => s.covers = !s.covers,
+            SET_COVER_BUTTON => s.cover_button = !s.cover_button,
             46 | 47 => {
                 self.look = if id == 46 { Look::Record } else { Look::Plain };
                 s.record = id == 46;
@@ -511,6 +515,11 @@ impl Player {
         f.toggle(ui, "Covers in lists", &mut covers);
         if covers != self.lib.settings.covers {
             self.set(SET_COVERS);
+        }
+        let mut tinted = self.lib.settings.cover_button;
+        f.toggle(ui, "Colours from the cover", &mut tinted);
+        if tinted != self.lib.settings.cover_button {
+            self.set(SET_COVER_BUTTON);
         }
         let mut record = self.look == Look::Record;
         if f.pick(ui, "Playing screen", &mut record, &[(true, "Record"), (false, "Plain")]) {
@@ -776,7 +785,7 @@ impl App for Player {
     fn dialogs(&mut self) -> Vec<DialogSpec> {
         let mut all = Vec::new();
         if self.settings_open {
-            all.push(DialogSpec::new(DIALOG_SETTINGS, tr("Settings"), (440, 460)));
+            all.push(DialogSpec::new(DIALOG_SETTINGS, tr("Settings"), (440, 504)));
         }
         if self.ask_remove.is_some() {
             all.push(DialogSpec::new(DIALOG_REMOVE, tr("Remove Folder"), (420, 180)));
@@ -1057,7 +1066,8 @@ impl App for Player {
                 self.cmd(&["playlist-prev"]);
             }
             // the big play / pause button
-            if widgets::jelly_button(ui, 89.0, cy, 46.0, if self.paused { "play" } else { "pause" }, None, ui_a) {
+            let colour = self.lib.flowing_colour(ui, &self.cur_path);
+            if widgets::jelly_button(ui, 89.0, cy, 46.0, if self.paused { "play" } else { "pause" }, Some(colour), ui_a) {
                 self.toggle_pause();
             }
             if icon_button(ui, 138.0, cy, "skip-forward", 20.0, ui_a, false) {

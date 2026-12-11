@@ -269,9 +269,10 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
         }
     }
 
-    // ---- how the controls look, and the GTK theme
-    let cy = sy + 232.0 + 16.0;
-    group(ui, [x, cy, cw, 418.0 + 6.0 * 46.0 + 2.0 * 34.0]);
+    // ---- the style file: one chosen look for every program, and its measures to turn
+    let top = sy + 232.0 + 16.0;
+    let cy = top + style_file(ui, ctx, x, top, cw) + 16.0;
+    group(ui, [x, cy, cw, 418.0 + 6.0 * 46.0 + 2.0 * 34.0 + 332.0]);
     ui.section(px, cy + 26.0, "CONTROLS");
     let c = &mut ctx.theme.ui.controls;
     let mut f = Form::new(px, cy + 60.0, pw, 46.0);
@@ -1101,4 +1102,73 @@ mod sheet_tests {
         }
         assert_eq!(wrap_lines("", 50.0, &mut width), [""]);
     }
+}
+
+/// The style file's group: which style, and (with one chosen) sliders for what it says, written back as the user's own
+/// "mine". Returns the group's height.
+fn style_file(ui: &mut Ui<'_>, ctx: &mut SettingsCtx<'_>, x: f32, y: f32, cw: f32) -> f32 {
+    use chebrium::stylesheet as sheets;
+    let (px, pw) = (x + 16.0, cw - 32.0);
+    let current = sheets::active();
+    let names = sheets::names();
+    // (more than eight choices take two rows)
+    let many = if names.len() + 1 + sheets::user_path().exists() as usize > 8 { 34.0 } else { 0.0 };
+    let height = many + if current.is_some() { 60.0 + 9.0 * 46.0 + 2.0 * 34.0 + 24.0 } else { 60.0 + 46.0 + 34.0 };
+    group(ui, [x, y, cw, height]);
+    ui.section(px, y + 26.0, "STYLE FILE");
+    let mut f = Form::new(px, y + 60.0, pw, 46.0);
+    // the choices: none, then every style; `style.css` alone counts as "own file"
+    let chosen = sheets::chosen();
+    let mut options: Vec<String> = vec![sheets::OFF.into()];
+    options.extend(names.iter().take(12).cloned());
+    if sheets::user_path().exists() {
+        options.push(String::new());
+    }
+    let label = |n: &str| match n {
+        "" => "style.css".to_string(),
+        n => n.chars().next().map(|c| c.to_uppercase().collect::<String>() + &n[c.len_utf8()..]).unwrap_or_default(),
+    };
+    let labels: Vec<String> = options.iter().map(|n| label(n)).collect();
+    let shown: Vec<(usize, &str)> = labels.iter().enumerate().map(|(i, l)| (i, l.as_str())).collect();
+    let mut at = options.iter().position(|n| *n == chosen).unwrap_or(0);
+    // (with nothing said and no style.css, nothing is chosen: the first, "Off")
+    let mut wrote = false;
+    if f.pick(ui, "Style", &mut at, &shown) {
+        wrote = sheets::choose(&options[at]).is_ok();
+    }
+    if let Some(sheet) = current {
+        let before = sheet.rules(ctx.theme.dark).clone();
+        let mut r = before.clone();
+        let mut pc = r.roundness * 100.0;
+        f.slider(ui, "Corners", &mut pc, 0.0, 100.0, "%");
+        r.roundness = (pc / 100.0).clamp(0.0, 1.0);
+        let mut motion = r.motion * 100.0;
+        f.slider(ui, "Motion", &mut motion, 40.0, 250.0, "%");
+        r.motion = motion / 100.0;
+        f.slider(ui, "Rail", &mut r.rail, 2.0, 18.0, "px");
+        f.slider(ui, "Knob", &mut r.knob, 8.0, 28.0, "px");
+        f.slider(ui, "Knob gap", &mut r.gap, 0.0, 8.0, "px");
+        f.slider(ui, "Container corners", &mut r.radius, 0.0, 34.0, "px");
+        let looks: Vec<(u8, &str)> = chebrium::style::PARTS[0].2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
+        f.pick(ui, "Slider", &mut r.slider, &looks);
+        let switches: Vec<(chebrium::style::SwitchLook, &str)> = chebrium::style::SwitchLook::ALL.into_iter().zip(["Texture", "Classic", "Handle", "Ring", "Tick", "Drop", "Wave", "Comb", "Beads", "Arc", "Ink"]).collect();
+        f.pick(ui, "Switch", &mut r.switch, &switches);
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let changed = !near(r.roundness * 100.0, before.roundness * 100.0) || !near(r.motion * 100.0, before.motion * 100.0) || !near(r.rail, before.rail) || !near(r.knob, before.knob) || !near(r.gap, before.gap) || !near(r.radius, before.radius) || r.slider != before.slider || r.switch != before.switch;
+        // an edit of another style starts "mine" from it; the built-in ones and style.css stay as they are
+        if changed && !wrote {
+            let base = sheets::text_of(&chosen).unwrap_or_default();
+            let _ = std::fs::create_dir_all(sheets::styles_dir());
+            wrote = std::fs::write(sheets::styles_dir().join("mine.css"), sheets::edited(&base, &r)).is_ok() && sheets::choose("mine").is_ok();
+        }
+        ui.text(px, f.y - 10.0, "Your changes are kept as the style \"mine\"", 11.5, false, ui.ink, 0.55, Align::Left);
+    } else {
+        ui.text(px, f.y - 10.0, "One look for every program, Qt and GTK too", 11.5, false, ui.ink, 0.55, Align::Left);
+    }
+    if wrote {
+        // Qt and GTK programs take the new values too
+        crate::theme::export_appearance(ctx.theme, ctx.language);
+        ui.changed = true;
+    }
+    height
 }

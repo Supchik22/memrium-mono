@@ -76,8 +76,43 @@ Understood: `@define-color`, `@dark { }`, the colours `accent`, `text`, `white`,
 | `switch` | `look` |
 | `container` | `background`, `border`, `radius` |
 
-`rail`, `color`, `bed` and the knob are for the `disc` look. Check boxes, fields and the Qt and GTK themes do not read
-style files yet.
+`rail`, `color`, `bed` and the knob are for the `disc` look.
+
+The rest of what is understood:
+
+| selector | declarations |
+|---|---|
+| `*` | `roundness`, `motion` (40%..250% of the designed speed), `font` (read when a program starts) |
+| `check`, `check:checked` | `background`, `border`, `radius`; `background`, `color` (radio buttons too) |
+| `field`, `field:hover`, `field:focus` | `background`, `radius`; `background`; `border` |
+| `menu`, `menu:selected` | `background`, `border`, `radius`; `background` |
+| `row:hover`, `row:selected` | `background` |
+| `scrollbar` | `color`, `width` |
+| `segmented`, `segmented:selected` | `background`; `background`, `color` |
+| `slider.NAME`, `switch.NAME` | `look`, `color` of one place, where a program draws it with `Ui::place(NAME, ..)` (Endorphin's `volume`) |
+
+Optional, left out by Memrium Design: `window { background }`, `button { border }`, `button:hover { border }`,
+`field { border }`, `check:checked { border }`, `slider knob { color; border }`. **`breeze`** uses them all to look like
+KDE Plasma's own style, light and dark; its blue is `#3daee9` (choose it as the accent), and another accent takes its place.
+
+While a style is chosen it stands over the "Controls" choices of Settings; choose "Off" to use those again.
+
+Spacing is not part of a style: programs lay out their own windows.
+
+**Themes are files**, apart from the programs. `NAME.css` is looked for in `$MEMRIUM_STYLES`,
+`~/.config/memrium/styles/`, `~/.local/share/memrium/styles/` and `share/memrium/styles/` of the installation and of
+`$XDG_DATA_DIRS`; of two with one name the earlier stands, so a user's copy replaces the system's. Only `memrium` is
+also carried inside the toolkit, as the base every file is read over. `compact`, `soft`, `wave` and `breeze` come as
+files (`chebrium/styles/`).
+
+**Choosing.** `~/.config/memrium/style-name` names the style, or `off`, or nothing for `style.css`. Settings > Appearance > Style file chooses one and turns
+its measures; what is turned there is saved as `styles/mine.css`.
+
+**Qt and GTK** get the same values: only the Rust reader understands style files. When the user has a `style.css`, or the
+controls are the Memrium Design preset, the shell adds the worked-out values to `appearance.toml` (`style_*` keys, read
+by the Qt style; `cargo run -p chebrium --example style_export` prints them) and to the GTK stylesheet it writes. Both
+follow at the desktop's next change of look. The looks drawn by code (drop, wave and the rest) are Chebrium's only: GTK
+has a small dot in a pale track for a switch, Qt Widgets has no switch.
 
 ## Rules
 

@@ -5,6 +5,7 @@ mod journal;
 pub mod library;
 pub mod players;
 pub mod stats;
+pub mod tone;
 mod tracker;
 
 pub use journal::{pull, read_all, Journal, Play};

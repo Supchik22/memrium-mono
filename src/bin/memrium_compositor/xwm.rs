@@ -160,7 +160,7 @@ impl State {
             ws: self.workspace,
             ws_hidden: false,
             restore: None,
-            tile: 0,
+            tile: crate::state::Placed::Snapped(0),
             fs: None,
             jel: [crate::state::jelly_spring(), crate::state::jelly_spring()],
             jprev: [x, y],

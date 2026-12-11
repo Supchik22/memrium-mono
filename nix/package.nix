@@ -44,6 +44,10 @@ rustPlatform.buildRustPackage {
     mkdir -p $out/share/memrium/widgets
     cp widgets/manifests/*.toml $out/share/memrium/widgets/
 
+    # the styles of the controls, as files: more can be put beside them or in ~/.local/share/memrium/styles
+    mkdir -p $out/share/memrium/styles
+    cp chebrium/styles/*.css chebrium/assets/memrium.css $out/share/memrium/styles/
+
     # the portal backend (file dialogs, screen sharing): xdg-desktop-portal finds it by its .portal file, the bus starts it on demand
     install -Dm644 session/portal/memrium.portal $out/share/xdg-desktop-portal/portals/memrium.portal
     mkdir -p $out/share/dbus-1/services

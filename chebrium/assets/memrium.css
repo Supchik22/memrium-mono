@@ -6,15 +6,17 @@
 @define-color container tone(accent, 95.7%, 0.012);
 @define-color outline   tone(accent, 88%, 0.014);
 @define-color bed       rgb(219, 222, 232);
+@define-color surface   tone(accent, 98.5%, 0.006);
 
 @dark {
     @define-color container tone(accent, 21%, 0.016);
     @define-color outline   tone(accent, 32%, 0.016);
     @define-color bed       rgb(61, 64, 79);
+    @define-color surface   tone(accent, 17%, 0.016);
 }
 
 /* how round every control is: 0% nearly square, 100% pills */
-* { roundness: 75%; }
+* { roundness: 75%; motion: 100%; }
 
 button               { background: alpha(text, 8%); color: text; }
 button:hover         { background: alpha(text, 14%); }
@@ -27,3 +29,21 @@ slider knob { size: 16px; gap: 3px; }
 switch { look: drop; }
 
 container { background: container; border: outline; radius: 22px; }
+
+check         { background: surface; border: alpha(text, 28%); radius: 5px; }
+check:checked { background: primary; color: white; }
+
+field       { background: alpha(text, 7%); radius: 10px; }
+field:hover { background: alpha(text, 11%); }
+field:focus { border: alpha(primary, 60%); }
+
+menu          { background: surface; border: outline; radius: 12px; }
+menu:selected { background: primary; }
+
+row:hover    { background: alpha(text, 7%); }
+row:selected { background: alpha(primary, 28%); }
+
+scrollbar { color: alpha(text, 28%); width: 4px; }
+
+segmented          { background: alpha(text, 22%); }
+segmented:selected { background: primary; color: white; }

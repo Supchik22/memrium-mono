@@ -535,7 +535,8 @@ impl Library {
         if round_button(ui, cx - 58.0, cy, "skip-back", Round::ink(36.0).glyph(18.0)) {
             acts.push(Act::Prev);
         }
-        if widgets::jelly_button(ui, cx, cy, 46.0, if now.paused || !now.playing { "play" } else { "pause" }, None, 1.0) {
+        let colour = self.flowing_colour(ui, if now.playing { now.path } else { "" });
+        if widgets::jelly_button(ui, cx, cy, 46.0, if now.paused || !now.playing { "play" } else { "pause" }, Some(colour), 1.0) {
             acts.push(Act::Toggle);
         }
         if round_button(ui, cx + 58.0, cy, "skip-forward", Round::ink(36.0).glyph(18.0)) {
@@ -549,7 +550,7 @@ impl Library {
         let mut frac = self.seeking.unwrap_or(if len > 0 { now.pos_ms as f32 / len as f32 } else { 0.0 });
         ui.text(line[0] - 10.0, line[1] + 5.0, &clock((frac * len as f32) as u64), 11.0, false, ink, 0.55, Align::Right);
         ui.text(line[0] + line[2] + 10.0, line[1] + 5.0, &clock(len), 11.0, false, ink, 0.55, Align::Left);
-        let seek = widgets::wave_bar(ui, line, &mut frac, 1.0, None, ink, now.playing && !now.paused);
+        let seek = widgets::wave_bar(ui, line, &mut frac, 1.0, Some(colour), ink, now.playing && !now.paused);
         if seek.dragging {
             self.seeking = Some(frac);
         } else if let Some(f) = self.seeking.take() {
@@ -562,7 +563,7 @@ impl Library {
         ui.glyph(vx - 14.0, bar[1] + 42.0, 15.0, if vol < 0.01 { "volume-x" } else { "volume-2" }, ink, 0.6);
         let before = vol;
         // a wave, as the seek line has: the louder, the higher
-        ui.variant(chebrium::design::Variant::Wave, |ui| ui.slider_bare([vx, bar[1] + 40.0, 110.0, 4.0], &mut vol, 0.0, 1.0));
+        ui.place("volume", chebrium::design::Variant::Wave, |ui| ui.slider_bare([vx, bar[1] + 40.0, 110.0, 4.0], &mut vol, 0.0, 1.0));
         if (vol - before).abs() > 1e-4 {
             acts.push(Act::Volume(vol * 1.3));
         }
@@ -576,6 +577,23 @@ impl Library {
         let p = PathBuf::from(path);
         let (artist, album) = self.find(path).map(|t| (t.artist.clone(), t.album.clone())).unwrap_or_default();
         self.covers.get(&covers::key(&artist, &album, &p), &p)
+    }
+
+    /// The colour of the player for the song at `path`: its cover's when the settings ask for that, else (or while there
+    /// is none) `accent`.
+    pub fn cover_colour(&mut self, accent: [f32; 3], path: &str) -> [f32; 3] {
+        if !self.settings.cover_button || self.cover_of(path).is_none() {
+            return accent;
+        }
+        let p = PathBuf::from(path);
+        let (artist, album) = self.find(path).map(|t| (t.artist.clone(), t.album.clone())).unwrap_or_default();
+        self.covers.tone(&covers::key(&artist, &album, &p)).unwrap_or(accent)
+    }
+
+    /// [`Library::cover_colour`] for the controls: it flows from one song's colour into the next.
+    pub fn flowing_colour(&mut self, ui: &mut Ui<'_>, path: &str) -> [f32; 3] {
+        let want = self.cover_colour(ui.accent, path);
+        std::array::from_fn(|i| ui.ease(0x0e9b_c010 + i as u64, want[i], 7.0))
     }
 
     /// The window's own buttons over the sidebar (the caller adds the title row logic).

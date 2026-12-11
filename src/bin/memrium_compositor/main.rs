@@ -7,6 +7,7 @@
 mod damage;
 mod dock;
 mod dock_pin;
+mod tiles;
 mod pointer;
 mod pointer_hold;
 mod fileicons;

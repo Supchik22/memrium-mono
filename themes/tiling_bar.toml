@@ -1,0 +1,16 @@
+# The one bar of a tiling desktop (it stands in for the theme's panels and the Dock while any desktop tiles).
+# A theme may bring its own as `[tiling_bar]` (give the whole bar); the user edits it with a right click on it.
+name = "tiling"
+height = 30.0
+left = ["logo", "workspaces", "title"]
+# (the tray holds the applications' own icons only: the machine's status icons have widgets of their own)
+right = [
+    { kind = "tray", chevron = false, wifi = false, volume = false, battery = false, bluetooth = false },
+    "keyboard",
+    "notifications",
+    "volume",
+    "wifi",
+    "battery",
+    "control-center",
+    "clock",
+]

@@ -5,10 +5,12 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -75,6 +77,9 @@ public class MusicActivity extends Activity {
     /** The cover in a file's tags, or a cover.jpg (folder.png ...) beside it, as the computer finds it; null for none. */
     private static native byte[] nativeCover(String path);
 
+    /** The colour of a cover's RGBA pixels as `music-core` picks it (the computer asks the same); 0 for a grey one. */
+    private static native int nativeTone(byte[] rgba);
+
     /** A cover from `music-core`, made about `side` pixels across. */
     static Bitmap ownCover(String path, int side) {
         if (path.isEmpty()) return null;
@@ -118,6 +123,13 @@ public class MusicActivity extends Activity {
     private SharedPreferences prefs;
     /** The player shows a record instead of the cover (Settings). */
     private boolean vinylLook;
+    /** The play button takes the colour of the cover (Settings). */
+    private boolean coverButton;
+    /** The disc as drawn, and the colour it is dyed now (0: as drawn). */
+    private Bitmap discArt;
+    private int discTone;
+    private Bitmap tonedFrom;
+    private int tone;
     private FrameLayout root;
     private LinearLayout column;
     private LinearLayout tabs;
@@ -187,6 +199,7 @@ public class MusicActivity extends Activity {
         }
         prefs = getSharedPreferences("endorphin", MODE_PRIVATE);
         vinylLook = "vinyl".equals(prefs.getString("look", "cover"));
+        coverButton = prefs.getBoolean("cover_button", false);
         root = new FrameLayout(this);
         root.setBackgroundColor(look.page);
         column = look.column();
@@ -661,6 +674,22 @@ public class MusicActivity extends Activity {
         pair.addView(coverTile, tl);
         pair.addView(vinylTile, new LinearLayout.LayoutParams(tl));
         card.addView(pair);
+        android.widget.Switch tinted = new android.widget.Switch(this);
+        tinted.setText("Colours from the cover");
+        tinted.setTextColor(look.ink);
+        tinted.setTextSize(15);
+        tinted.setChecked(coverButton);
+        tinted.setPadding(look.dp(4), look.dp(18), look.dp(4), 0);
+        ColorStateList thumb = new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{look.accent, 0xFFB4B6BE});
+        tinted.setThumbTintList(thumb);
+        tinted.setTrackTintList(thumb);
+        tinted.setOnCheckedChangeListener((v, on) -> {
+            coverButton = on;
+            prefs.edit().putBoolean("cover_button", on).apply();
+            Song s = MusicService.current();
+            dyePlay(s == null ? null : covers.get(s.albumId));
+        });
+        card.addView(tinted, new LinearLayout.LayoutParams(-1, -2));
         settings.addView(card, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         settings.setVisibility(View.GONE);
         return settings;
@@ -1141,6 +1170,8 @@ public class MusicActivity extends Activity {
         // the plate of Endorphin's icon, round (examples/jelly_disc.rs renders it with the icon renderer)
         int disc = getResources().getIdentifier("play_disc", "drawable", getPackageName());
         nowPlay.setBackground(disc != 0 ? getDrawable(disc) : look.shape(look.accent, 36));
+        discArt = disc != 0 ? android.graphics.BitmapFactory.decodeResource(getResources(), disc) : null;
+        discTone = 0;
         nowPlay.setContentDescription("Play");
         nowPlay.setOnClickListener(v -> {
             bounce(v);
@@ -1166,6 +1197,56 @@ public class MusicActivity extends Activity {
         now.addView(controls, ctl);
         now.setVisibility(View.GONE);
         return now;
+    }
+
+    /** Dyes the play button's disc in the colour of `cover` when Settings asks for it, else leaves it as drawn. */
+    private void dyePlay(Bitmap cover) {
+        int want = 0;
+        if (coverButton && cover != null) {
+            if (cover != tonedFrom) {
+                tonedFrom = cover;
+                Bitmap small = Bitmap.createScaledBitmap(cover, 48, 48, true).copy(Bitmap.Config.ARGB_8888, false);
+                java.nio.ByteBuffer pixels = java.nio.ByteBuffer.allocate(small.getByteCount());
+                small.copyPixelsToBuffer(pixels);
+                tone = nativeTone(pixels.array());
+            }
+            want = tone;
+        }
+        if (want == discTone || discArt == null) return;
+        discTone = want;
+        nowSeek.invalidate();
+        Bitmap dyed = want == 0 ? discArt : dye(discArt, want);
+        // one colour fades into the next
+        android.graphics.drawable.TransitionDrawable fade = new android.graphics.drawable.TransitionDrawable(new android.graphics.drawable.Drawable[]{
+                last(nowPlay.getBackground()), new android.graphics.drawable.BitmapDrawable(getResources(), dyed)});
+        fade.setCrossFadeEnabled(true);
+        nowPlay.setBackground(fade);
+        fade.startTransition(320);
+    }
+
+    /** What a background shows once its fade is over. */
+    private static android.graphics.drawable.Drawable last(android.graphics.drawable.Drawable d) {
+        return d instanceof android.graphics.drawable.TransitionDrawable ? ((android.graphics.drawable.TransitionDrawable) d).getDrawable(1) : d;
+    }
+
+    /** The disc in another colour: its shading stays, hue and strength move; the grey shadow is left alone. */
+    private static Bitmap dye(Bitmap art, int colour) {
+        int w = art.getWidth(), h = art.getHeight();
+        int[] px = new int[w * h];
+        art.getPixels(px, 0, w, 0, 0, w, h);
+        float[] to = new float[3], mid = new float[3], c = new float[3];
+        Color.colorToHSV(colour, to);
+        Color.colorToHSV(px[h / 2 * w + w / 2], mid);
+        float s = to[1] / Math.max(0.1f, mid[1]), v = to[2] / Math.max(0.1f, mid[2]);
+        for (int i = 0; i < px.length; i++) {
+            Color.colorToHSV(px[i], c);
+            if (c[1] < 0.12f) continue;
+            c[0] = to[0];
+            c[1] = Math.min(1, c[1] * s);
+            c[2] = Math.min(1, c[2] * v);
+            px[i] = Color.HSVToColor(px[i] >>> 24, c);
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
     private long shownSong = -1;
@@ -1222,6 +1303,7 @@ public class MusicActivity extends Activity {
         Bitmap art = covers.get(s.albumId);
         bigVinyl.setCover(art);
         peek.setCover(art);
+        dyePlay(art);
         float played = MusicService.position() / (float) Math.max(1, s.duration);
         for (Vinyl v : new Vinyl[]{bigVinyl, peek}) {
             if (v.playing != on) v.invalidate();
@@ -1537,7 +1619,7 @@ public class MusicActivity extends Activity {
                 float taper = Math.max(0, Math.min(1, Math.min(x / calm, (end - x) / calm)));
                 path.lineTo(edge + x, cy + amp * taper * (float) Math.sin(x * 2 * Math.PI / length - phase));
             }
-            paint.setColor(look.accent);
+            paint.setColor(discTone != 0 ? discTone : look.accent);
             if (end > 0) c.drawPath(path, paint);
             // the knob: an upright pill, taller while held
             float kh = look.dp(seeking ? 26 : 20);

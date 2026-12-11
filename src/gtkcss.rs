@@ -181,6 +181,110 @@ window.csd.maximized, window.csd.fullscreen, window.csd.tiled {{ border-radius: 
         ah = hex(mix(accent, white, 0.12)),
         pop_r = (win_r * 0.6).clamp(6.0, 14.0).round()
     );
+    if let Some(sheet) = chebrium::stylesheet::for_desktop(&theme.ui.controls.own_controls()) {
+        out += &styled(sheet, theme);
+    }
+    out
+}
+
+/// The style file's values (Memrium Design or the user's own) over the rules above; later rules win in GTK. GTK has no
+/// drop or wave of ours: its switch gets the nearest thing, a small dot in a pale track.
+fn styled(sheet: &chebrium::stylesheet::Sheet, theme: &Theme) -> String {
+    let (accent, dark) = (theme.accent, theme.dark);
+    let t = chebrium::design::Tonal::new(accent, dark);
+    let r = sheet.rules(dark);
+    let css = |c: &chebrium::stylesheet::Colour| {
+        let (v, a) = c.resolve(accent, t.on_surface);
+        if a >= 0.999 { hex(v) } else { format!("alpha({}, {a:.2})", hex(v)) }
+    };
+    let corner = |h: f32| (h / 2.0 * (0.28 + 0.72 * r.roundness)).round();
+    let surface = r.window_bg.as_ref().map_or_else(|| hex(t.surface), css);
+    let (ink, container, border) = (hex(t.on_surface), css(&r.container), css(&r.border));
+    let mut out = String::from("\n/* the style file */\n");
+    for (name, value) in [("window_bg_color", &surface), ("view_bg_color", &surface), ("headerbar_bg_color", &surface), ("dialog_bg_color", &surface), ("theme_bg_color", &surface), ("theme_base_color", &surface), ("window_fg_color", &ink), ("view_fg_color", &ink), ("theme_fg_color", &ink), ("theme_text_color", &ink), ("card_bg_color", &container), ("sidebar_bg_color", &container), ("borders", &border)] {
+        out += &format!("@define-color {name} {value};\n");
+    }
+    // a knob of `knob` px over a rail of `rail` px
+    let over = ((r.knob - r.rail) / 2.0).max(0.0).round();
+    out += &format!(
+        r#"window.background {{ background-color: {surface}; color: {ink}; }}
+button.text-button, combobox button, dropdown > button {{ min-height: 34px; padding-top: 0; padding-bottom: 0; }}
+button:not(.titlebutton), .button {{ border-radius: {key}px; background-color: {button}; background-image: none; box-shadow: none; color: {button_text}; }}
+button:not(.titlebutton):hover {{ background-color: {hover}; background-image: none; }}
+button.flat, headerbar button.flat {{ background-color: transparent; }}
+button.suggested-action, button.default, button.text-button.suggested-action {{ background-color: {primary}; color: {primary_text}; }}
+button.suggested-action:hover {{ background-color: {primary_hover}; }}
+windowcontrols button, headerbar button.titlebutton {{ border-radius: 0; }}
+entry, spinbutton {{ min-height: 34px; border-radius: {field}px; background-color: {field_bg}; }}
+check {{ min-width: 18px; min-height: 18px; border-radius: {check_r:.0}px; }}
+radio {{ min-width: 18px; min-height: 18px; }}
+check, radio {{ background-color: {check_bg}; box-shadow: inset 0 0 0 1.5px {check_border}; }}
+check:checked, check:indeterminate, radio:checked {{ background-color: {check_on}; color: {check_mark}; box-shadow: none; }}
+popover > contents, menu {{ background-color: {menu_bg}; border: 1px solid {menu_border}; border-radius: {menu_r:.0}px; }}
+modelbutton:hover, popover row:hover, menuitem:hover {{ background-color: {menu_selected}; color: white; }}
+row:hover {{ background-color: {row_hover}; }}
+row:selected {{ background-color: {row_selected}; color: inherit; }}
+scrollbar slider {{ min-width: {scroll_w:.0}px; min-height: {scroll_w:.0}px; background-color: {scroll}; }}
+scale trough {{ min-height: {rail:.0}px; min-width: {rail:.0}px; background-color: {bed}; }}
+scale highlight, scale trough highlight {{ background-color: {slider}; }}
+scale slider {{ min-width: {knob:.0}px; min-height: {knob:.0}px; margin: -{over:.0}px; border: none; background-color: {slider}; box-shadow: 0 0 0 {gap:.0}px {surface}; }}
+switch {{ background-color: {bed}; padding: 4px; }}
+switch:checked {{ background-color: alpha({accent}, 0.40); }}
+switch slider {{ min-width: {knob:.0}px; min-height: {knob:.0}px; background-color: alpha(@window_fg_color, 0.45); box-shadow: none; }}
+switch:checked slider {{ background-color: {accent}; }}
+frame > border, frame, .card, list.boxed-list {{ border: 1px solid {border}; border-radius: {radius:.0}px; }}
+frame, .card, list.boxed-list {{ background-color: {container}; box-shadow: none; }}
+frame > border {{ background: none; }}
+"#,
+        key = corner(34.0),
+        field = r.field_radius,
+        field_bg = css(&r.field_bg),
+        check_r = r.check_radius,
+        check_bg = css(&r.check_bg),
+        check_border = css(&r.check_border),
+        check_on = css(&r.check_on),
+        check_mark = css(&r.check_mark),
+        menu_bg = css(&r.menu_bg),
+        menu_border = css(&r.menu_border),
+        menu_selected = css(&r.menu_selected),
+        menu_r = r.menu_radius,
+        row_hover = css(&r.row_hover),
+        row_selected = css(&r.row_selected),
+        scroll_w = r.scroll_width.max(4.0),
+        scroll = css(&r.scroll_colour),
+        button = css(&r.button),
+        button_text = css(&r.button_text),
+        hover = css(&r.button_hover),
+        primary = css(&r.primary),
+        primary_text = css(&r.primary_text),
+        primary_hover = css(&r.primary_hover),
+        rail = r.rail,
+        bed = css(&r.bed),
+        slider = css(&r.slider_colour),
+        knob = r.knob,
+        gap = r.gap,
+        radius = r.radius,
+        accent = hex(accent),
+    );
+    use std::fmt::Write;
+    // the hairlines and the knob only for a style that asks for them
+    let optional: [(&Option<chebrium::stylesheet::Colour>, &str, &str); 5] = [
+        (&r.button_border, "button:not(.titlebutton)", "border: 1px solid"),
+        (&r.button_border_hover, "button:not(.titlebutton):hover", "border-color:"),
+        (&r.field_border, "entry, spinbutton", "border: 1px solid"),
+        (&r.knob_colour, "scale slider", "background-color:"),
+        (&r.knob_border, "scale slider", "box-shadow: inset 0 0 0 1px"),
+    ];
+    if let Some(c) = &r.check_on_border {
+        let _ = writeln!(out, "check:checked, check:indeterminate, radio:checked {{ box-shadow: inset 0 0 0 1.5px {}; }}", css(c));
+    }
+    for (colour, selector, property) in optional {
+        if let Some(c) = colour {
+            let _ = writeln!(out, "{selector} {{ {property} {}; }}", css(c));
+        }
+    }
+    // (a window's own buttons are buttons too, and take no hairline)
+    let _ = writeln!(out, "windowcontrols > button:not(.titlebutton), windowcontrols > button:not(.titlebutton):hover {{ border: none; }}");
     out
 }
 
@@ -188,10 +292,13 @@ window.csd.maximized, window.csd.fullscreen, window.csd.tiled {{ border-radius: 
 /// the theme's windows draw theirs; `layout` below puts them on the matching side.
 fn window_controls(kind: DecoKind) -> String {
     let both = |rule: &str| format!("windowcontrols button{rule}, headerbar button.titlebutton{rule}");
+    let dot = |colour: &str| format!("radial-gradient(circle closest-side, {colour} 6.5px, transparent 7px)");
     match kind {
         DecoKind::Mac => format!(
-            "/* traffic lights: three round colour dots, glyphs only while the pointer is over them */\n{} {{ min-width: 13px; min-height: 13px; padding: 0; margin: 0 4px; border-radius: 999px; border: none; box-shadow: inset 0 0 0 1px alpha(black, 0.12); background-image: none; color: transparent; -gtk-icon-size: 8px; }}\n{} {{ background-color: #ff5f57; }}\n{} {{ background-color: #febc2e; }}\n{} {{ background-color: #28c840; }}\nwindowcontrols:hover button, headerbar:hover button.titlebutton {{ color: alpha(black, 0.55); }}\nwindowcontrols:backdrop button, headerbar:backdrop button.titlebutton {{ background-color: alpha(@window_fg_color, 0.18); }}\nwindowcontrols button image, headerbar button.titlebutton image {{ margin: 0; padding: 0; }}\nwindowcontrols, headerbar windowcontrols {{ margin: 0 6px; }}\nheaderbar, .titlebar {{ box-shadow: none; }}",
-            both(""), both(".close"), both(".minimize"), both(".maximize")
+            // (the dot is painted as a picture in the middle of the button: a header bar stretches the button itself to its
+            // height, and a coloured background would come out an oval)
+            "/* traffic lights: three round colour dots, glyphs only while the pointer is over them */\n{} {{ min-width: 14px; min-height: 14px; padding: 0; margin: 0 3px; border: none; box-shadow: none; background-color: transparent; color: transparent; -gtk-icon-size: 8px; }}\n{} {{ background-image: {}; }}\n{} {{ background-image: {}; }}\n{} {{ background-image: {}; }}\nwindowcontrols:hover button, headerbar:hover button.titlebutton {{ color: alpha(black, 0.55); }}\nwindowcontrols:backdrop button, headerbar:backdrop button.titlebutton {{ background-image: {}; }}\nwindowcontrols button image, headerbar button.titlebutton image {{ margin: 0; padding: 0; background: none; box-shadow: none; }}\nwindowcontrols, headerbar windowcontrols {{ margin: 0 6px; }}\nheaderbar, .titlebar {{ box-shadow: none; }}\n/* (stronger than the style file's rules for buttons, which these are too) */\nwindowcontrols > button:not(.titlebutton), windowcontrols > button:not(.titlebutton):hover {{ background-color: transparent; color: transparent; }}\nwindowcontrols:hover > button:not(.titlebutton) {{ color: alpha(black, 0.55); }}",
+            both(""), both(".close"), dot("#ff5f57"), both(".minimize"), dot("#febc2e"), both(".maximize"), dot("#28c840"), dot("alpha(@window_fg_color, 0.18)")
         ),
         DecoKind::Win11 => format!(
             "/* Fluent: flat 46 px keys, the close key goes red */\n{} {{ min-width: 46px; min-height: 32px; padding: 0; margin: 0; border-radius: 0; background-image: none; background-color: transparent; box-shadow: none; }}\n{} {{ background-color: alpha(@window_fg_color, 0.08); }}\n{} {{ background-color: #c42b1c; color: white; }}",
@@ -373,6 +480,19 @@ mod tests {
         assert_eq!(s.matches('{').count(), s.matches('}').count());
         assert!(s.contains("@define-color accent_bg_color #0080ff;"));
         assert!(!s.contains("{{") && !s.contains("}}"), "format escapes left over");
+    }
+
+    #[test]
+    fn the_design_preset_adds_the_style_files_values() {
+        let mut t = Theme::default();
+        t.ui.controls = crate::theme::ControlStyle::memrium_design();
+        let s = css(&t);
+        assert!(s.contains("/* the style file */") && s.contains("min-width: 16px"), "{s}");
+        assert_eq!(s.matches('{').count(), s.matches('}').count());
+        t.ui.controls = crate::theme::ControlStyle::default();
+        if chebrium::stylesheet::active().is_none() {
+            assert!(!css(&t).contains("/* the style file */"));
+        }
     }
 
     #[test]

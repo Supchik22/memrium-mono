@@ -43,5 +43,6 @@ pub mod display;
 pub mod deskwidgets;
 pub mod figlet;
 pub mod theme;
+pub mod tiling;
 pub mod tray;
 pub mod widget;

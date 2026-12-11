@@ -274,6 +274,11 @@ pub fn default_bars() -> Vec<BarConfig> {
     ]
 }
 
+/// The one bar of a tiling desktop, unless the theme brings its own (`[tiling_bar]`).
+pub fn tiling_bar() -> BarConfig {
+    toml::from_str(include_str!("../themes/tiling_bar.toml")).expect("themes/tiling_bar.toml")
+}
+
 /// Widgets that can be added from the edit menu: (kind, label).
 pub const CATALOG: &[(&str, &str)] = &[
     ("logo", "Logo menu"),

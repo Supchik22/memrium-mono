@@ -926,6 +926,20 @@ fn mini_preview(ui: &mut Ui, r: [f32; 4], preset: &str) {
             }
             ui.fill([x + w - 16.0, y + h - 8.0, 12.0, 6.0], 1.5, [0.8, 0.84, 0.9], 0.5);
         }
+        "tiling" => {
+            // one thin bar with the desktops, and the screen shared out among the windows
+            ui.fill(r, 8.0, [0.10, 0.11, 0.14], 1.0);
+            for i in 0..4 {
+                ui.fill([x + 4.0 + i as f32 * 8.0, y + 3.0, 6.0, 5.0], 1.5, if i == 0 { [0.23, 0.55, 1.0] } else { [0.6, 0.65, 0.75] }, if i == 0 { 1.0 } else { 0.5 });
+            }
+            let (top, tall) = (y + 11.0, h - 15.0);
+            let left = w * 0.5 - 6.0;
+            ui.fill([x + 4.0, top, left, tall], 3.0, [0.23, 0.55, 1.0], 1.0);
+            ui.fill([x + 5.0, top + 1.0, left - 2.0, tall - 2.0], 2.0, [0.19, 0.21, 0.26], 1.0);
+            let (rx, rw) = (x + 8.0 + left, w - left - 12.0);
+            ui.fill([rx, top, rw, tall / 2.0 - 2.0], 3.0, [0.19, 0.21, 0.26], 1.0);
+            ui.fill([rx, top + tall / 2.0 + 2.0, rw, tall / 2.0 - 2.0], 3.0, [0.19, 0.21, 0.26], 1.0);
+        }
         "unity" => {
             // the panel on top and the Launcher down the left side
             ui.fill([x, y, w, 7.0], 0.0, [0.17, 0.04, 0.12], 0.95);
@@ -973,6 +987,11 @@ fn accent_custom(ui: &mut Ui, ctx: &mut SettingsCtx, hsv: &mut Option<[f32; 3]>,
             ctx.theme.accent = c;
             cur = rgb_to_hsv(c);
         }
+    }
+    {
+        let r = [x + cw - 190.0 - 168.0, y - 12.0, 158.0, 24.0];
+        ui.text(r[0], r[1] + 16.0, "Follow wallpaper", 12.0, false, ui.ink, 0.75, chebrium::draw::Align::Left);
+        ui.toggle(r[0] + r[2] - 46.0, r[1], &mut ctx.theme.ui.accent_from_wall);
     }
     if let Some(w) = ctx.wall_accent {
         let r = [x + cw - 190.0, y - 14.0, 190.0, 28.0];
@@ -1858,6 +1877,24 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
     f.slider(ui, "Outline", &mut w.outline, 0.0, 0.4, "");
     f.skip(if custom { 4.0 } else { 24.0 });
     f.note(ui, "Windows already open keep their frame until the next theme change.", true);
+    // ---- automatic tiling
+    f.skip(30.0);
+    ui.section(x, f.y, "TILING");
+    f.skip(30.0);
+    let t = &mut ctx.cfg.tiling;
+    let mut all = !t.desks.is_empty();
+    f.toggle(ui, "Windows arrange themselves", &mut all);
+    // (here for every desktop at once; Super+T turns one desktop)
+    if all == t.desks.is_empty() {
+        t.desks = if all { (0..crate::tiling::WORKSPACES).collect() } else { Vec::new() };
+        ui.changed = true;
+    }
+    if all {
+        f.slider(ui, "Space between", &mut t.gap, 0.0, 32.0, "px");
+        f.toggle(ui, "Title bars", &mut t.titles);
+        f.toggle(ui, "One status bar, no Dock", &mut t.bar);
+    }
+    f.note(ui, "Super+T turns tiling for one desktop. Arrows move the focus, with Shift the window, with Ctrl a border.", true);
 }
 
 /// What an effect's row keeps free after its label: the switch, the slider and its number.

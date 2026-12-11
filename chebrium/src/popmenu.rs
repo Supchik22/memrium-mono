@@ -338,15 +338,18 @@ impl PopMenu {
         // it grows from its corner: 92 % to full size, with the spring's slight overshoot
         let s = 0.92 + 0.08 * grow.clamp(0.0, 1.06);
         let card = [r[0], r[1], r[2] * s, r[3] * s];
-        let card_bg = if dark { BG_DARK } else { BG_LIGHT };
+        let styled = ui.style_rules();
+        let card_bg = styled.map_or(if dark { BG_DARK } else { BG_LIGHT }, |s| ui.style_colour(&s.menu_bg).0);
+        let radius = styled.map_or(RADIUS, |s| s.menu_radius);
         for (i, a) in [0.05f32, 0.035, 0.02].iter().enumerate() {
             let g = 2.0 + i as f32 * 3.0;
-            ui.fill([card[0] - g, card[1] - g + 3.0, card[2] + 2.0 * g, card[3] + 2.0 * g], RADIUS + g, [0.0; 3], a * fade * if dark { 2.0 } else { 1.0 });
+            ui.fill([card[0] - g, card[1] - g + 3.0, card[2] + 2.0 * g, card[3] + 2.0 * g], radius + g, [0.0; 3], a * fade * if dark { 2.0 } else { 1.0 });
         }
         // frosted glass in the liquid style, else (or over a picture this window cannot read) a solid sheet
-        if self.solid || !ui.menu_glass(card, RADIUS, fade) {
-            ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], RADIUS + 1.0, ink, (if dark { 0.16 } else { 0.10 }) * fade);
-            ui.fill(card, RADIUS, card_bg, 0.98 * fade);
+        if self.solid || !ui.menu_glass(card, radius, fade) {
+            let (edge, a) = styled.map_or((ink, if dark { 0.16 } else { 0.10 }), |s| ui.style_colour(&s.menu_border));
+            ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], radius + 1.0, edge, a * fade);
+            ui.fill(card, radius, card_bg, 0.98 * fade);
         }
         if fade < 0.05 {
             return None;
@@ -433,7 +436,7 @@ impl PopMenu {
         let (hy, ha) = (g.y.x, g.a.x.clamp(0.0, 1.0));
         let danger = target.is_some_and(|(_, d)| d);
         if ha > 0.01 {
-            crate::widgets::selection_bar(ui, [r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS, if danger { DANGER } else { accent }, ha * fade);
+            crate::widgets::selection_bar(ui, [r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS.min(radius), if danger { DANGER } else { styled.map_or(accent, |s| ui.style_colour(&s.menu_selected).0) }, ha * fade);
         }
         for (i, it) in items.iter().enumerate() {
             let row = rows[i];

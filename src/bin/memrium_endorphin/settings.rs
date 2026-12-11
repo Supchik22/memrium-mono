@@ -24,11 +24,13 @@ pub struct Settings {
     pub covers: bool,
     /// the playing screen of music: the record, or the plain picture
     pub record: bool,
+    /// the play button, the seek line and the record take the colour of the cover (off: the accent)
+    pub cover_button: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: Theme::System, glass_bar: true, covers: true, record: true }
+        Settings { theme: Theme::System, glass_bar: true, covers: true, record: true, cover_button: false }
     }
 }
 

@@ -462,7 +462,7 @@ impl State {
             // a maximised or full-screen window takes its own size again
             let back = w.fs.take().map(|f| f.0).or_else(|| w.restore.take());
             if let Some(r) = back {
-                (w.restore, w.tile) = (None, 0);
+                (w.restore, w.tile) = (None, crate::state::Placed::Snapped(0));
                 let size = (((r[2] - w.ins[0] - w.ins[2]) as i32).max(1), ((r[3] - w.ins[1] - w.ins[3]) as i32).max(1));
                 w.role.configure(Some(size), ((x + w.ins[0]) as i32, (y + w.ins[1]) as i32), Some(false), Some(false));
             }

@@ -1,0 +1,51 @@
+/* Breeze: the look of KDE Plasma's own style, light and dark. Its blue is #3daee9: pick it as the accent for the exact
+   look, any other accent takes its place everywhere, as in Plasma. */
+@define-color window #eff0f1;
+@define-color view   #ffffff;
+@define-color key    #fcfcfc;
+@define-color line   #bcbebf;
+@define-color groove #c9cbcd;
+@define-color ink    #232629;
+
+@dark {
+    @define-color window #202326;
+    @define-color view   #141618;
+    @define-color key    #292c30;
+    @define-color line   #53575b;
+    @define-color groove #43474c;
+    @define-color ink    #fcfcfc;
+}
+
+* { roundness: 0%; motion: 130%; }
+
+window { background: window; }
+
+button               { background: key; color: ink; border: line; }
+button:hover         { background: key; border: accent; }
+button.primary       { background: mix(key, accent, 28%); color: ink; }
+button.primary:hover { background: mix(key, accent, 42%); }
+
+slider      { look: disc; rail: 6px; color: accent; bed: groove; }
+slider knob { size: 16px; gap: 0px; color: key; border: line; }
+
+switch { look: classic; }
+
+container { background: view; border: line; radius: 5px; }
+
+check         { background: view; border: line; radius: 3px; }
+check:checked { background: mix(view, accent, 35%); border: accent; color: ink; }
+
+field       { background: view; border: line; radius: 5px; }
+field:hover { background: view; }
+field:focus { border: accent; }
+
+menu          { background: window; border: line; radius: 5px; }
+menu:selected { background: accent; }
+
+row:hover    { background: alpha(accent, 16%); }
+row:selected { background: alpha(accent, 38%); }
+
+scrollbar { color: alpha(ink, 38%); width: 6px; }
+
+segmented          { background: alpha(ink, 10%); }
+segmented:selected { background: mix(key, accent, 40%); color: ink; }

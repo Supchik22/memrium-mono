@@ -1,5 +1,6 @@
 //! Editing the panels (bars): the right-click menu, and an edit mode where widgets can be dragged around,
-//! removed or added. Everything goes through the theme's `bars`, so it is saved with the rest of the config.
+//! removed or added. Everything goes through the theme (`bars`, or `tiling_bar` while tiling shows that one), so it is
+//! saved with the rest of the config.
 
 use crate::state::{MenuFor, State};
 use memrium_de::menu::MenuItem;
@@ -43,6 +44,25 @@ impl State {
         self.apply_theme(t);
     }
 
+    /// The settings of the bar shown as number `bar`.
+    fn shown_bar(&self, bar: usize) -> Option<&BarConfig> {
+        if self.config.tiling.status_bar() {
+            (bar == 0).then_some(&self.theme.tiling_bar)
+        } else {
+            self.theme.bars.get(bar)
+        }
+    }
+
+    /// Change the settings of the bar shown as number `bar`.
+    fn edit_bar(&mut self, bar: usize, f: impl FnOnce(&mut BarConfig)) {
+        let tiling = self.config.tiling.status_bar();
+        self.edit_theme(|t| {
+            if let Some(b) = if tiling { (bar == 0).then_some(&mut t.tiling_bar) } else { t.bars.get_mut(bar) } {
+                f(b);
+            }
+        });
+    }
+
     /// Widget rectangles of a bar: (widget index, rect, kind).
     pub(crate) fn panel_widgets(&self, bar: usize) -> Vec<(usize, [f32; 4], &'static str)> {
         self.with_bar_ctx(|ctx| self.bars.get(bar).map(|b| b.widget_rects(ctx)).unwrap_or_default())
@@ -56,7 +76,7 @@ impl State {
 
     /// Right click on a panel.
     pub fn open_panel_menu(&mut self, bar: usize) {
-        let Some(cfg) = self.theme.bars.get(bar).cloned() else { return };
+        let Some(cfg) = self.shown_bar(bar).cloned() else { return };
         let widget = self.panel_widget_at(bar, self.mouse);
         let look = cfg.look.clone().unwrap_or_else(|| self.theme.menubar.clone());
         let mut items = vec![MenuItem::new(P_EDIT, if self.panel_edit == Some(bar) { "Finish Editing" } else { "Edit Panel" }).icon("pencil"), MenuItem::sep()];
@@ -100,10 +120,15 @@ impl State {
             P_EDIT => self.panel_edit = if self.panel_edit == Some(bar) { None } else { Some(bar) },
             i if (P_KIND..P_KIND + 4).contains(&i) => {
                 let kind = KINDS[(i - P_KIND) as usize].0;
-                self.edit_theme(|t| match t.bars.get_mut(bar).and_then(|b| b.look.as_mut()) {
-                    Some(look) => look.kind = kind,
-                    None => t.menubar.kind = kind,
-                });
+                if self.shown_bar(bar).is_some_and(|b| b.look.is_some()) {
+                    self.edit_bar(bar, |b| {
+                        if let Some(look) = &mut b.look {
+                            look.kind = kind;
+                        }
+                    });
+                } else {
+                    self.edit_theme(|t| t.menubar.kind = kind);
+                }
             }
             P_TOP | P_BOTTOM | P_EDGE_LEFT | P_EDGE_RIGHT => {
                 let edge = match id {
@@ -112,27 +137,15 @@ impl State {
                     P_EDGE_RIGHT => Edge::Right,
                     _ => Edge::Bottom,
                 };
-                self.edit_theme(|t| {
-                    if let Some(b) = t.bars.get_mut(bar) {
-                        b.edge = edge;
-                    }
-                });
+                self.edit_bar(bar, |b| b.edge = edge);
             }
             i if (P_HIDE..P_HIDE + 2).contains(&i) => {
                 let mode = [widget::AutoHide::Off, widget::AutoHide::Always][(i - P_HIDE) as usize];
-                self.edit_theme(|t| {
-                    if let Some(b) = t.bars.get_mut(bar) {
-                        b.autohide = mode;
-                    }
-                });
+                self.edit_bar(bar, |b| b.autohide = mode);
             }
             P_STRIP | P_FLOATING => {
                 let shape = if id == P_STRIP { BarShape::Strip } else { BarShape::Floating };
-                self.edit_theme(|t| {
-                    if let Some(b) = t.bars.get_mut(bar) {
-                        b.shape = shape;
-                    }
-                });
+                self.edit_bar(bar, |b| b.shape = shape);
             }
             i if (P_ADD..P_ADD + widget::CATALOG.len() as u32).contains(&i) => {
                 let kind = widget::CATALOG[(i - P_ADD) as usize].0;
@@ -150,9 +163,11 @@ impl State {
             }
             P_RESET => {
                 self.panel_edit = None;
-                self.edit_theme(|t| {
-                    t.bars = widget::default_bars();
-                });
+                if self.config.tiling.status_bar() {
+                    self.edit_theme(|t| t.tiling_bar = widget::tiling_bar());
+                } else {
+                    self.edit_theme(|t| t.bars = widget::default_bars());
+                }
             }
             _ => {}
         }
@@ -175,38 +190,32 @@ impl State {
             }
             k => WidgetSpec::new(k),
         };
-        self.edit_theme(|t| {
-            if let Some(b) = t.bars.get_mut(bar) {
-                let zone = if b.shape == BarShape::Floating { 1 } else { 2 };
-                // before the clock when there is one, so new icons sit with the other status icons
-                let list = b.zone_mut(zone);
-                let at = list.iter().position(|w| w.kind == "clock").unwrap_or(list.len());
-                list.insert(at, spec);
-            }
+        self.edit_bar(bar, |b| {
+            let zone = if b.shape == BarShape::Floating { 1 } else { 2 };
+            // before the clock when there is one, so new icons sit with the other status icons
+            let list = b.zone_mut(zone);
+            let at = list.iter().position(|w| w.kind == "clock").unwrap_or(list.len());
+            list.insert(at, spec);
         });
     }
 
     fn remove_widget(&mut self, bar: usize, widget: usize) {
         let Some((z, i)) = self.bars.get(bar).map(|b| b.origin(widget)) else { return };
-        self.edit_theme(|t| {
-            if let Some(b) = t.bars.get_mut(bar) {
-                let list = b.zone_mut(z);
-                if i < list.len() {
-                    list.remove(i);
-                }
+        self.edit_bar(bar, |b| {
+            let list = b.zone_mut(z);
+            if i < list.len() {
+                list.remove(i);
             }
         });
     }
 
     fn nudge_widget(&mut self, bar: usize, widget: usize, d: i32) {
         let Some((z, i)) = self.bars.get(bar).map(|b| b.origin(widget)) else { return };
-        self.edit_theme(|t| {
-            if let Some(b) = t.bars.get_mut(bar) {
-                let list = b.zone_mut(z);
-                let j = i as i32 + d;
-                if j >= 0 && (j as usize) < list.len() {
-                    list.swap(i, j as usize);
-                }
+        self.edit_bar(bar, |b| {
+            let list = b.zone_mut(z);
+            let j = i as i32 + d;
+            if j >= 0 && (j as usize) < list.len() {
+                list.swap(i, j as usize);
             }
         });
     }
@@ -226,8 +235,7 @@ impl State {
         };
         let after = x > rect[0] + rect[2] / 2.0;
         let (tz, ti) = b.origin(target);
-        self.edit_theme(|t| {
-            let Some(cfg) = t.bars.get_mut(bar) else { return };
+        self.edit_bar(bar, |cfg| {
             if si >= cfg.zone_mut(sz).len() {
                 return;
             }
@@ -245,7 +253,7 @@ impl State {
 
     fn toolbar(&self, bar: usize) -> Option<([f32; 4], [f32; 4])> {
         let r = self.with_bar_ctx(|ctx| self.bars.get(bar).map(|b| b.rect(ctx)))?;
-        let cfg = self.theme.bars.get(bar)?;
+        let cfg = self.shown_bar(bar)?;
         let (cx, cy) = match cfg.edge {
             Edge::Top => (self.size[0] / 2.0, r[1] + r[3] + 30.0),
             Edge::Left => (r[0] + r[2] + 150.0, self.size[1] / 2.0),

@@ -1,0 +1,53 @@
+name = "Tiling"
+layout = "macos"
+dark = true
+accent = [0.23, 0.55, 1.0]
+# choosing this template tiles every desktop (and choosing another one ends that)
+tiling = true
+
+# quiet, flat surfaces: nothing to look at but the windows
+[glass]
+blur = 14.0
+refraction = 0.0
+bezel = 8.0
+dispersion = 0.0
+rim = 0.0
+rim_sharp = 0.0
+gloss = 0.0
+saturation = 1.05
+adapt = 0.0
+tint = [0.08, 0.09, 0.11, 0.78]
+border = [1.0, 1.0, 1.0, 0.08]
+shadow = [0.18, 16.0, 6.0]
+
+[window]
+decoration = "minimal"
+radius = 10.0
+titlebar = 28.0
+shadow = [0.22, 20.0, 6.0]
+shadow_idle = [0.12, 14.0, 4.0]
+client_opacity = 0.97
+
+[menubar]
+height = 30.0
+bar = true
+kind = "solid"
+opacity = 0.96
+blur = 0.0
+border = false
+show_title = true
+
+# the bar left when tiling is turned off by hand
+[[bars]]
+name = "menubar"
+edge = "top"
+shape = "strip"
+left = ["logo", "workspaces", "title"]
+right = ["keyboard", "volume", "wifi", "battery", "control-center", "clock"]
+
+# quick: a tiling desktop should not make one wait
+[animations]
+speed = 1.6
+switch = "fade"
+switch_ms = 220
+rim = false

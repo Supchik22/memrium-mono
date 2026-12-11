@@ -685,6 +685,8 @@ pub struct UiStyle {
     pub sidebar: SidebarSize,
     /// let the wallpaper colour tint shell windows
     pub wall_tint: bool,
+    /// take the accent from the wallpaper, whenever it changes
+    pub accent_from_wall: bool,
     pub scrollbars: ScrollShow,
     pub scroll_click: ScrollClick,
     /// colour of selections; none = the accent colour
@@ -709,7 +711,7 @@ pub struct UiStyle {
 
 impl Default for UiStyle {
     fn default() -> Self {
-        UiStyle { sidebar: SidebarSize::Medium, wall_tint: true, scrollbars: ScrollShow::Auto, scroll_click: ScrollClick::Page, highlight: None, controls: ControlStyle::default(), follow_gtk: false, style_apps: true, icon_theme: None, clock: ClockPrefs::default(), popup_opacity: 0.0, slide: true, corners: 0.6 }
+        UiStyle { sidebar: SidebarSize::Medium, wall_tint: true, accent_from_wall: false, scrollbars: ScrollShow::Auto, scroll_click: ScrollClick::Page, highlight: None, controls: ControlStyle::default(), follow_gtk: false, style_apps: true, icon_theme: None, clock: ClockPrefs::default(), popup_opacity: 0.0, slide: true, corners: 0.6 }
     }
 }
 
@@ -990,6 +992,16 @@ impl ControlStyle {
     }
 
     pub fn to_chebrium(&self) -> chebrium::style::Controls {
+        let own = self.own_controls();
+        // a chosen style file stands over these settings, in the shell as in the programs
+        match chebrium::stylesheet::active() {
+            Some(sheet) => sheet.apply(own),
+            None => own,
+        }
+    }
+
+    /// The controls as the settings here say, with no style file.
+    pub fn own_controls(&self) -> chebrium::style::Controls {
         chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look(), parts: self.parts, sheet: None }
     }
 }
@@ -1361,6 +1373,10 @@ pub struct Theme {
     pub wallpaper: WallpaperSpec,
     /// the file manager preset this template brings ("Dolphin", "Icons", "Details", "Minimal")
     pub files: Option<String>,
+    /// the template tiles every desktop
+    pub tiling: bool,
+    /// the status bar shown instead of `bars` while a desktop tiles
+    pub tiling_bar: crate::widget::BarConfig,
     pub animations: AnimStyle,
     pub ui: UiStyle,
     /// follow the time of day: dark in the evening and at night (the `dark` field is then set by the shell)
@@ -1390,6 +1406,8 @@ impl Default for Theme {
             icons: IconStyle::default(),
             wallpaper: WallpaperSpec::default(),
             files: None,
+            tiling: false,
+            tiling_bar: crate::widget::tiling_bar(),
             animations: AnimStyle::default(),
             ui: UiStyle::default(),
             auto_dark: false,
@@ -1588,13 +1606,14 @@ impl Theme {
 
 // ------------------------------------------------------------------ presets and config
 
-pub const PRESETS: [(&str, &str); 6] = [
+pub const PRESETS: [(&str, &str); 7] = [
     ("macos", include_str!("../themes/macos.toml")),
     ("unity", include_str!("../themes/unity.toml")),
     ("gnome", include_str!("../themes/gnome.toml")),
     ("windows11", include_str!("../themes/windows11.toml")),
     ("windows7", include_str!("../themes/windows7.toml")),
     ("plasma", include_str!("../themes/plasma.toml")),
+    ("tiling", include_str!("../themes/tiling.toml")),
 ];
 
 fn parse_theme(text: &str) -> Result<Theme, toml::de::Error> {
@@ -1632,6 +1651,9 @@ pub fn appearance_text(theme: &Theme, language: &str) -> String {
         theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.ui.controls.switch.look().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, format!("{}{}", parts_text(&theme.ui.controls), crate::decor::chrome_text(theme))
     );
     text.push_str(&drop);
+    if let Some(sheet) = chebrium::stylesheet::for_desktop(&theme.ui.controls.own_controls()) {
+        text.push_str(&sheet.export(theme.accent));
+    }
     text
 }
 
@@ -1679,6 +1701,8 @@ pub struct Config {
     pub power: crate::idle::IdlePrefs,
     /// keyboard shortcuts of the shell
     pub keys: crate::keys::KeyBinds,
+    /// which desktops tile their windows by themselves
+    pub tiling: crate::tiling::TilingPrefs,
     /// city for the weather in the widgets panel (empty = no weather, nothing is fetched)
     pub weather_city: String,
     /// monitors: which is the main one, where the others sit, scale, modes
@@ -1699,7 +1723,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { theme: "macos".into(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
+        Config { theme: "macos".into(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), tiling: Default::default(), weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
     }
 }
 
@@ -1988,6 +2012,19 @@ mod tests {
     }
 
     #[test]
+    fn the_tiling_bar_is_edited_and_kept_like_the_others() {
+        let mut cfg = Config::default();
+        let mut t = cfg.resolve();
+        assert_eq!(t.tiling_bar, crate::widget::tiling_bar());
+        t.tiling_bar.edge = Edge::Bottom;
+        t.tiling_bar.right.retain(|w| w.kind != "wifi");
+        cfg.set_from(&t);
+        let saved: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(saved.resolve().tiling_bar, t.tiling_bar);
+        assert_eq!(saved.resolve().bars, Config::default().resolve().bars);
+    }
+
+    #[test]
     fn panel_overrides_round_trip_through_the_config() {
         let mut cfg = Config::default();
         cfg.select("windows11");
@@ -2119,7 +2156,7 @@ mod appearance_contract {
                         let what = format!("{id}, dark {dark}, {deco:?}, {look:?}");
                         for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
                             let key = line.split('=').next().unwrap().trim();
-                            assert!(READ_BY_CHEBRIUM.contains(&key) || READ_BY_QT_STYLE_ONLY.contains(&key), "{what}: `{key}` is written but nobody reads it");
+                            assert!(READ_BY_CHEBRIUM.contains(&key) || READ_BY_QT_STYLE_ONLY.contains(&key) || key.starts_with("style_"), "{what}: `{key}` is written but nobody reads it");
                         }
                         assert!(text.parse::<toml::Table>().is_ok(), "{what}: not TOML:\n{text}");
                         let a = Appearance::parse(&text);
@@ -2148,8 +2185,9 @@ mod appearance_contract {
                         } else {
                             assert_eq!(a.glass_drop, None, "{what}: a style that is no droplet");
                         }
-                        let c = &t.ui.controls;
-                        assert_eq!((a.controls.kind, a.controls.flavour), (look.kind(), c.flavour.flavour()), "{what}");
+                        // (as the shell itself draws them: a style file chosen on this machine stands over the template)
+                        let c = &t.ui.controls.to_chebrium();
+                        assert_eq!((a.controls.kind, a.controls.flavour), (c.kind, c.flavour), "{what}");
                         assert_eq!((a.controls.accent_pick, a.controls.multi), (c.accent_pick, c.multi), "{what}");
                         assert!(close(a.controls.depth, c.depth.clamp(0.0, 1.5)) && close(a.controls.round, c.round.clamp(0.0, 1.0)), "{what}: controls");
                         assert!(close(a.controls.thickness, c.thickness.clamp(0.0, 1.0)), "{what}: thickness");
