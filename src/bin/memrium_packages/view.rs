@@ -48,13 +48,8 @@ fn paint_icon(ui: &mut Ui<'_>, pic: Option<Arc<Pic>>, glyph: &str, cx: f32, cy: 
     }
 }
 
-/// A small pill with a word in it, its right edge at `right`; returns its left edge.
 pub(crate) fn badge(ui: &mut Ui<'_>, right: f32, cy: f32, text: &str, colour: [f32; 3]) -> f32 {
-    let tw = ui.measure(text, 10.5, true);
-    let r = [right - tw - 16.0, cy - 9.0, tw + 16.0, 18.0];
-    ui.fill(r, 9.0, colour, if ui.dark { 0.24 } else { 0.14 });
-    ui.text(r[0] + 8.0, cy + 3.8, text, 10.5, true, colour, 1.0, Align::Left);
-    r[0]
+    chebrium::design::badge(ui, right, cy, text, colour)
 }
 
 /// Lines of at most `max_w`, at most `max_lines` of them (the last cut with an ellipsis).
@@ -105,34 +100,6 @@ fn spinner(ui: &mut Ui<'_>, cx: f32, cy: f32, radius: f32, t: f32, colour: [f32;
         let (x, y) = (cx + a.cos() * radius, cy + a.sin() * radius);
         ui.fill([x - d / 2.0, y - d / 2.0, d, d], d / 2.0, colour, 0.15 + 0.75 * (1.0 - behind));
     }
-}
-
-/// Glide a highlight's springs to `target` (snapping when it is the first time or far away); returns where it is.
-pub(crate) fn glide(springs: &mut [chebrium::spring::Spring; 5], init: &mut bool, target: Option<[f32; 4]>, dt: f32, far: f32, host: &mut Host) -> ([f32; 4], f32) {
-    match target {
-        Some(t) => {
-            let jump = !*init || (springs[1].x - t[1]).abs() > far;
-            for (s, v) in springs.iter_mut().zip(t) {
-                s.target = v;
-            }
-            springs[4].target = 1.0;
-            if jump {
-                for s in springs.iter_mut().take(4) {
-                    s.snap();
-                }
-                if !*init {
-                    springs[4].x = 0.0;
-                }
-                *init = true;
-            }
-        }
-        None => springs[4].target = 0.0,
-    }
-    for s in springs.iter_mut() {
-        s.update(dt);
-    }
-    host.redraw |= springs.iter().any(|s| !s.at_rest());
-    ([springs[0].x, springs[1].x, springs[2].x.max(0.0), springs[3].x.max(0.0)], springs[4].x.clamp(0.0, 1.0))
 }
 
 impl PackagesApp {
@@ -346,10 +313,9 @@ impl PackagesApp {
         let (rx, rw) = (list[0] + 10.0, list[2] - 20.0);
         // one highlight glides to the selected row
         let target = cursor.map(|c| [rx, PAD + c as f32 * ROW_H, rw, ROW_H - 4.0]);
-        let (hl, ha) = glide(&mut self.list_hl, &mut self.hl_init[1], target, ui.dt(), ROW_H * 8.0, host);
-        if ha > 0.01 {
-            ui.fill([hl[0], area.y(hl[1]), hl[2], hl[3]], 12.0, accent, ha * if ui.dark { 0.34 } else { 0.22 });
-        }
+        host.redraw |= self.list_hl.follow(target, ui.dt(), ROW_H * 8.0);
+        let strength = if ui.dark { 0.34 } else { 0.22 };
+        self.list_hl.paint_with(ui, 12.0, accent, strength, |y| area.y(y));
         let mut chosen = None;
         let mut copy = false;
         for i in area.rows(ROW_H, n) {
@@ -1246,10 +1212,8 @@ impl PackagesApp {
         let rx = 16.0;
         let rw = SIDE_W - 32.0;
         let target = entries.iter().find(|(v, _)| *v == self.view).map(|(_, y)| [rx, *y, rw, SIDE_PITCH - 2.0]);
-        let (hl, ha) = glide(&mut self.side_hl, &mut self.hl_init[0], target, ui.dt(), 1e9, host);
-        if ha > 0.01 {
-            ui.fill([hl[0], area.y(hl[1]), hl[2], hl[3]], 10.0, ink, 0.09 * ha);
-        }
+        host.redraw |= self.side_hl.follow(target, ui.dt(), f32::MAX);
+        self.side_hl.paint_with(ui, 10.0, ink, 0.09, |y| area.y(y));
         for (t, ty) in headers {
             ui.text(26.0, area.y(ty), t, 10.5, true, ink, 0.4, Align::Left);
         }

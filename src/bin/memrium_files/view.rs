@@ -1168,31 +1168,9 @@ impl FilesApp {
 
     /// The sidebar's one highlight: it glides on springs to the row of the place the window is in (`None` fades it out).
     pub fn glide_highlight(&mut self, ui: &mut Ui<'_>, host: &mut Host, target: Option<[f32; 4]>) {
-        match target {
-            Some(r) => {
-                for (s, v) in self.side_hl.iter_mut().zip(r) {
-                    s.target = v;
-                }
-                self.side_hl[4].target = 1.0;
-                if !self.side_hl_init {
-                    self.side_hl_init = true;
-                    for s in self.side_hl.iter_mut() {
-                        s.snap();
-                    }
-                    self.side_hl[4].x = 0.0;
-                }
-            }
-            None => self.side_hl[4].target = 0.0,
-        }
-        let dt = ui.dt();
-        for s in self.side_hl.iter_mut() {
-            s.update(dt);
-        }
-        host.redraw |= self.side_hl.iter().any(|s| !s.at_rest());
-        let a = self.side_hl[4].x.clamp(0.0, 1.0);
-        let [hx, hy, hw, hh] = [self.side_hl[0].x, self.side_hl[1].x, self.side_hl[2].x.max(0.0), self.side_hl[3].x.max(0.0)];
+        host.redraw |= self.side_hl.follow(target, ui.dt(), f32::MAX);
         let ink = ui.ink;
-        ui.fill([hx, hy, hw, hh], 8.0, ink, 0.09 * a);
+        self.side_hl.paint(ui, 8.0, ink, 0.09);
     }
 
     fn draw_sidebar(&mut self, ui: &mut Ui<'_>, h: f32, side_w: f32, drop_hot: Option<&PathBuf>, host: &mut Host) {

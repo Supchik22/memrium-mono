@@ -365,8 +365,7 @@ pub struct Settings {
     gtk_note: String,
     anim_page: Option<Page>,
     /// where the rail's highlight is (it glides to the chosen item) and whether it is still on its way
-    rail_y: Option<f32>,
-    rail_head: Option<f32>,
+    rail: chebrium::glide::Highlight,
     rail_moving: bool,
     /// Displays page: the monitor being edited
     display_sel: usize,
@@ -407,7 +406,7 @@ struct PanelsState {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail_y: None, rail_head: None, rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
+        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail: Default::default(), rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
     }
 }
 
@@ -539,7 +538,7 @@ impl Settings {
 
     /// Is something of the window still gliding? (A program drawing only when asked wants one more frame while it is.)
     pub fn animating(&mut self) -> bool {
-        self.ui.animating() | self.rail_moving
+        self.ui.animating() | self.rail_moving | self.tabs.moving()
     }
 
     /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
@@ -602,7 +601,7 @@ impl Settings {
         let (rx, rw) = (x + 14.0, SIDEBAR - 28.0);
         let top = list_top - self.side_scroll.x;
         // (the same bed as the tabs' pill: the accent's tonal container)
-        ui.fill([rx, top, rw, rail_h], rw / 2.0, chebrium::design::Tonal::new(accent, dark).container, 1.0);
+        ui.fill([rx, top, rw, rail_h], rw / 2.0, chebrium::design::Tonal::new(accent, dark).container_high, 1.0);
         // (the search first, then each group, set apart by a little room)
         let mut items: Vec<(Option<&'static Entry>, f32)> = vec![(None, 0.0)];
         for (_, entries) in SIDE {
@@ -629,25 +628,9 @@ impl Settings {
                 }
             }
         }
-        if let Some(wy) = want_y {
-            // (its own values: opening a page wipes the ui's glides) the front edge runs ahead, the back one lags, so the pill
-            // stretches while it travels and squeezes back into a circle when it arrives
-            let (mut head, mut tail) = self.rail_head.zip(self.rail_y).unwrap_or((wy, wy));
-            head += (wy - head) * (1.0 - (-24.0 * dt).exp());
-            tail += (wy - tail) * (1.0 - (-9.0 * dt).exp());
-            if (head - wy).abs() < 0.3 { head = wy; }
-            if (tail - wy).abs() < 0.3 { tail = wy; }
-            self.rail_moving = head != wy || tail != wy;
-            self.rail_head = Some(head);
-            self.rail_y = Some(tail);
-            let (top_y, bot_y) = (head.min(tail), head.max(tail));
-            let stretch = bot_y - top_y;
-            let w = 38.0 - (stretch * 0.10).min(7.0);
-            let r = [rx + rw / 2.0 - w / 2.0, top_y - 19.0, w, stretch + 38.0];
-            if (top_y + bot_y) / 2.0 >= list_top - 4.0 && (top_y + bot_y) / 2.0 <= list_bot + 4.0 {
-                ui.fill(r, w / 2.0, accent, 1.0);
-            }
-        }
+        // (its own state: opening a page wipes the ui's glides)
+        self.rail_moving = self.rail.follow(want_y.map(|wy| [rx + rw / 2.0 - 19.0, wy - 19.0, 38.0, 38.0]), dt, f32::MAX);
+        self.rail.paint(&mut ui, 19.0, accent, 1.0);
         for (entry, gap) in items {
             cy += gap;
             let c = [rx + rw / 2.0, cy + ITEM / 2.0];
@@ -936,9 +919,7 @@ impl Settings {
             self.max_scroll = 0.0;
         }
         if let Some((hy, name)) = self.side_hint.clone() {
-            let w = ui.measure(&name, 12.5, false) + 24.0;
-            ui.fill([x + SIDEBAR - 8.0, hy - 15.0, w, 30.0], 10.0, [0.10, 0.12, 0.18], 0.94);
-            ui.text(x + SIDEBAR + 4.0, hy + 4.5, &name, 12.5, false, [1.0; 3], 1.0, Align::Left);
+            chebrium::design::tooltip(&mut ui, [x + SIDEBAR - 12.0, hy], chebrium::design::Side::Right, &name);
         }
         let edit_seen = ui.edit_seen;
         // (choosing a tab changes no setting)

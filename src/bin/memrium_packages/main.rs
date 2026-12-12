@@ -44,9 +44,6 @@ pub enum Status {
 
 const SPRING: f32 = 2200.0;
 
-fn springs() -> [Spring; 5] {
-    [Spring::new(0.0, SPRING, 1.0), Spring::new(0.0, SPRING, 1.0), Spring::new(0.0, SPRING, 1.0), Spring::new(0.0, SPRING, 1.0), Spring::new(0.0, 2400.0, 1.0)]
-}
 
 /// Which programs have plugins in the list, and which.
 fn plugin_map(pkgs: &[Pkg]) -> HashMap<u32, Vec<u32>> {
@@ -153,9 +150,8 @@ pub struct PackagesApp {
     /// a short note at the bottom ("Copied"), and since when
     pub toast: Option<(String, Instant)>,
     /// the sidebar's and the list's gliding highlights: x, y, w, h (content coordinates) and opacity
-    pub side_hl: [Spring; 5],
-    pub list_hl: [Spring; 5],
-    pub hl_init: [bool; 2],
+    pub side_hl: chebrium::glide::Highlight,
+    pub list_hl: chebrium::glide::Highlight,
     /// the rows as last drawn (for the tests and the pointer): package index and rectangle
     pub rows: Vec<(u32, [f32; 4])>,
     pub side_rows: Vec<(View, [f32; 4])>,
@@ -234,9 +230,8 @@ impl PackagesApp {
             waker: None,
             icons: icons::Icons::new(),
             toast: None,
-            side_hl: springs(),
-            list_hl: springs(),
-            hl_init: [false; 2],
+            side_hl: Default::default(),
+            list_hl: Default::default(),
             rows: Vec::new(),
             side_rows: Vec::new(),
             list_rect: [0.0; 4],

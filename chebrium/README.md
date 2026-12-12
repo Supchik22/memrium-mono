@@ -76,6 +76,7 @@ Four complete programs live in the desktop crate:
 | `i18n` | `tr` and `trf`: every text a widget shows goes through the catalogue (English is the key); `Ui::text_raw` shows data (names, titles, numbers) as it is |
 | `chrome` | a window header in the desktop's style (macOS lights, GNOME circles, Fluent flat) for programs that draw their own, plus resize borders |
 | `input`, `style` | the keys the widgets understand; ink, accent and dark/light |
+| `glide` | `Highlight`: the plate that slides to the chosen row of a sidebar or list, stretching while it travels; one look for every program (see `docs/DEVELOPING.md`, "the shared ones") |
 | `find` | `Finder`, the one search for every list a person types into: Latin finds Cyrillic and back (`zhadan sobaky` → "Жадан і Собаки", `Mariia` → "Марія"), a wrong keyboard layout is read the right way (`rflfyjd` → "каданов"), every word typed has to be there, and what matches as written ranks above what only sounds alike. Plain Rust, no dependencies: the phone app runs it over JNI |
 
 ### Widgets

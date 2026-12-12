@@ -45,6 +45,7 @@ pub mod design;
 pub mod draw;
 pub mod find;
 pub mod form;
+pub mod glide;
 pub mod glyphs;
 pub mod i18n;
 pub mod input;

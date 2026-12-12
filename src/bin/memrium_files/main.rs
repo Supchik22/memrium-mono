@@ -147,8 +147,7 @@ pub(crate) struct FilesApp {
     /// the answer was given: close the window on the next chance
     pub done: bool,
     /// the sidebar's one highlight: x, y, w, h and opacity
-    pub side_hl: [Spring; 5],
-    pub side_hl_init: bool,
+    pub side_hl: chebrium::glide::Highlight,
     /// how far the Places panel of the Dolphin layout is scrolled (when its rows do not fit)
     pub side_scroll: f32,
     /// the desktop's global menu shows the menus (Plasma's), so the header draws none
@@ -241,8 +240,7 @@ impl FilesApp {
             waker: None,
             chooser,
             done: false,
-            side_hl: [Spring::new(0.0, 2200.0, 1.0), Spring::new(0.0, 2200.0, 1.0), Spring::new(0.0, 2200.0, 1.0), Spring::new(0.0, 2200.0, 1.0), Spring::new(0.0, 2400.0, 1.0)],
-            side_hl_init: false,
+side_hl: Default::default(),
             side_scroll: 0.0,
             global_menu: false,
             header_row: false,

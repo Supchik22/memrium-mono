@@ -136,6 +136,30 @@ Use these instead of drawing your own; they keep the programs alike.
 - `widgets::fit(ui, text, size, bold, max_w)` / `fit_start(..)`: text cut with an ellipsis at the end / start.
 - `widgets::facts_panel(ui, x, y, w, &[("Name", value)])`: glass card of name/value lines (photo or film details).
 
+### Before you write a UI piece of your own: the shared ones (`chebrium::design`, `chebrium::glide`)
+
+**Rule: look here first. If a program needs something that another program also draws, it belongs in `chebrium`, with a line in this
+list; never a second copy in a `bin/`.** (In December 2026 four programs each had their own sliding sidebar highlight, six had their own
+`card`, three their own chip, and the tooltips of the rail, the tabs and the dock all looked different. This section is what came of it.)
+
+| Need | Use | Notes |
+|---|---|---|
+| Highlight that slides to the chosen row of a list or sidebar | `glide::Highlight` | `hl.follow(Some(rect), ui.dt(), far) -> moving` then `hl.paint(ui, radius, colour, alpha)`; `paint_with(.., \|y\| area.y(y))` for a scrolled list. The edge it heads for runs ahead and the other lags, so it stretches while it travels and squeezes back; `far` = rows after which it jumps instead of gliding (`f32::MAX` never). Add `host.redraw \|= moving`. Keep it in your own state: `ui.anims` is cleared when a page opens |
+| Tooltip | `design::tooltip(ui, at, Side::Right/Below/Above, "text")` | a plate with a small point towards what it names; `at` is the edge of that thing |
+| Pill with a word | `design::chip(ui, x, y, text, tint) -> width` | quiet grey, or tinted |
+| Tag at the end of a row ("Installed") | `design::badge(ui, right, cy, text, colour) -> left` | |
+| Tab bar with icons, the open one showing its name letter by letter | `design::TabPill` | check `moving()` when you draw only on demand |
+| Box for a group of rows | `ui.card(rect, radius)` | follows the control texture the user chose; do not paint your own fill + hairline |
+| Colours of a surface, a card, a chosen row | `design::Tonal::new(accent, dark)` | tinted by the accent: `surface` (page), `container` (cards, sidebars), `container_high`, `primary_container` |
+| Search in any list | `find::Finder` | see "Searching a list" |
+| Scrolling, round buttons, seek lines, rows | `widgets::*` | see above |
+
+When you add a piece: put it in `chebrium`, give it a doc comment with a usage example, add a row above, and move the programs that
+had their own over to it in the same change. Programs that draw only when asked need a way to know the piece is still moving (a
+`moving()` or the return value of `follow`) and must set `host.redraw` from it.
+
+Finding copies: `grep -rn "fn card(\|fn chip(\|fn badge(\|side_hl\|Spring::new" src/bin` shows what has not moved yet.
+
 ### Context menus and drops
 
 `chebrium::popmenu::PopMenu::new(at, Vec<appmenu::Item>)` is a right-click menu drawn in the window (submenus on hover,

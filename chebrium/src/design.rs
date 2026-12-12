@@ -290,11 +290,70 @@ mod tests {
 /// Compact tabs, for the pages of one place: a small pill of signs, centred, where only the open one has its name, in
 /// the accent, and the others tell theirs under the pointer. The widths glide from one tab to the next.
 ///
+/// A small pill with a word in it, left edge at `x`, top at `y`; `tint` colours it (quiet grey when `None`). Returns the
+/// room it took, with a gap for the next one.
+pub fn chip(ui: &mut Ui<'_>, x: f32, y: f32, label: &str, tint: Option<[f32; 3]>) -> f32 {
+    let w = ui.measure_raw(label, 11.5, true) + 16.0;
+    let (ink, col) = (ui.ink, tint.unwrap_or(ui.ink));
+    ui.fill([x, y, w, 20.0], 10.0, col, if tint.is_some() { 0.18 } else { 0.08 });
+    ui.text_raw(x + 8.0, y + 14.5, label, 11.5, true, if tint.is_some() { col } else { ink }, if tint.is_some() { 1.0 } else { 0.62 }, Align::Left);
+    w + 6.0
+}
+
+/// A tinted tag such as "Installed" at the end of a row: its right edge at `right`, centred on `cy`. Returns its left edge.
+pub fn badge(ui: &mut Ui<'_>, right: f32, cy: f32, label: &str, colour: [f32; 3]) -> f32 {
+    let tw = ui.measure(label, 10.5, true);
+    let r = [right - tw - 16.0, cy - 9.0, tw + 16.0, 18.0];
+    ui.fill(r, 9.0, colour, if ui.dark { 0.24 } else { 0.14 });
+    ui.text(r[0] + 8.0, cy + 3.8, label, 10.5, true, colour, 1.0, Align::Left);
+    r[0]
+}
+
+/// Which side of the thing it names a tooltip stands on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Right,
+    Below,
+    Above,
+}
+
+/// The one tooltip of every program: a plate with a small point towards what it names. `at` is the edge of that thing the
+/// plate touches (the middle of its right side for `Right`, of its bottom for `Below`, of its top for `Above`).
+pub fn tooltip(ui: &mut Ui<'_>, at: [f32; 2], side: Side, text: &str) {
+    const POINT: f32 = 6.0;
+    const GAP: f32 = 2.0;
+    let (h, pad) = (26.0, 10.0);
+    let w = ui.measure(text, self::text::LABEL.0, false) + 2.0 * pad;
+    let (plate, alpha) = (ui.ink, 0.92);
+    let ink_on = if ui.dark { [0.08; 3] } else { [1.0; 3] };
+    let r = match side {
+        Side::Right => [at[0] + GAP + POINT, at[1] - h / 2.0, w, h],
+        Side::Below => [at[0] - w / 2.0, at[1] + GAP + POINT, w, h],
+        Side::Above => [at[0] - w / 2.0, at[1] - GAP - POINT - h, w, h],
+    };
+    ui.fill(r, radius::S, plate, alpha);
+    // the point is built of one-pixel lines, widest where it meets the plate
+    let rows = 11;
+    for k in 0..rows {
+        let len = (POINT * (1.0 - (k as f32 - (rows as f32 - 1.0) / 2.0).abs() / (rows as f32 / 2.0 + 0.5))).ceil().max(1.0);
+        let off = k as f32 - (rows as f32 - 1.0) / 2.0;
+        let line = match side {
+            Side::Right => [r[0] - len, at[1] + off - 0.5, len + 0.5, 1.0],
+            Side::Below => [at[0] + off - 0.5, r[1] - len, 1.0, len + 0.5],
+            Side::Above => [at[0] + off - 0.5, r[1] + r[3] - 0.5, 1.0, len + 0.5],
+        };
+        ui.fill(line, 0.0, plate, alpha);
+    }
+    ui.text(r[0] + r[2] / 2.0, r[1] + h / 2.0 + 4.5, text, self::text::LABEL.0, false, ink_on, 1.0, Align::Center);
+}
+
 /// The caller keeps the `TabPill` for as long as the tabs are on screen.
 #[derive(Default)]
 pub struct TabPill {
     /// the tabs drawn last, by name, with each one's width on its way
     widths: Vec<(String, f32)>,
+    /// some tab was still opening or closing in the last frame
+    moving: bool,
 }
 
 impl TabPill {
@@ -302,6 +361,11 @@ impl TabPill {
     pub const HEIGHT: f32 = TARGET;
     /// A closed tab.
     const TAB: f32 = 46.0;
+
+    /// Is a tab still opening or closing? (A program that draws only when asked wants another frame while it is.)
+    pub fn moving(&self) -> bool {
+        self.moving
+    }
 
     /// Draw `tabs` (sign, name) in the middle of `r`, `open` being the chosen one; returns the one that was clicked.
     pub fn draw(&mut self, ui: &mut Ui<'_>, r: [f32; 4], tabs: &[(&str, &str)], open: usize) -> Option<usize> {
@@ -313,10 +377,13 @@ impl TabPill {
             self.widths = tabs.iter().enumerate().map(|(i, t)| (t.1.to_string(), want(i))).collect();
         }
         let glide = 1.0 - (-16.0 * ui.dt).exp();
+        self.moving = false;
         for (i, w) in self.widths.iter_mut().enumerate() {
             w.1 += (want(i) - w.1) * glide;
             if (want(i) - w.1).abs() < 0.3 {
                 w.1 = want(i);
+            } else {
+                self.moving = true;
             }
         }
         let total: f32 = self.widths.iter().map(|w| w.1).sum::<f32>() + 2.0 * space::XS;
@@ -332,9 +399,22 @@ impl TabPill {
             if i == open {
                 ui.fill(c, c[3] / 2.0, accent, 1.0);
                 ui.glyph(x + 22.0, mid, 17.0, icon, [1.0; 3], 1.0);
-                // (the name shows once there is room for it)
-                if w.1 > full[i] - space::S {
-                    ui.text(x + 40.0, mid + 4.5, name, text::BODY.0, true, [1.0; 3], 1.0, Align::Left);
+                // the name comes out letter by letter as the tab opens: each one rises from below, a little after the one before
+                let p = ((w.1 - Self::TAB) / (full[i] - Self::TAB).max(1.0)).clamp(0.0, 1.0);
+                if p > 0.02 {
+                    let chars: Vec<char> = name.chars().collect();
+                    let n = chars.len().max(1) as f32;
+                    let mut prefix = String::new();
+                    for (k, ch) in chars.iter().enumerate() {
+                        let start = k as f32 / n * 0.55;
+                        let q = ((p - start) / 0.45).clamp(0.0, 1.0);
+                        let q = q * q * (3.0 - 2.0 * q);
+                        if q > 0.0 && !ch.is_whitespace() {
+                            let off = ui.measure(&prefix, text::BODY.0, true);
+                            ui.text(x + 40.0 + off, mid + 4.5 + (1.0 - q) * 11.0, &ch.to_string(), text::BODY.0, true, [1.0; 3], q, Align::Left);
+                        }
+                        prefix.push(*ch);
+                    }
                 }
             } else {
                 if hov {
@@ -351,9 +431,7 @@ impl TabPill {
         }
         // the name of a closed tab under the pointer
         if let Some((cx, name)) = hint {
-            let w = ui.measure(name, text::LABEL.0, false) + 18.0;
-            ui.fill([cx - w / 2.0, r[1] + h + space::XS, w, 24.0], radius::S, ink, 0.92);
-            ui.text(cx, r[1] + h + space::XS + 16.0, name, text::LABEL.0, false, if ui.dark { [0.08; 3] } else { [1.0; 3] }, 1.0, Align::Center);
+            tooltip(ui, [cx, r[1] + h], Side::Below, name);
         }
         clicked
     }

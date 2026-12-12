@@ -117,9 +117,10 @@ impl App for SettingsApp {
         ui.dark = self.theme.dark;
         ui.accent = self.theme.accent;
         let dark = ui.dark;
-        // the rail's side is calmer than the page, as in the shell's window
-        ui.fill([0.0, 0.0, w, h], 0.0, if dark { [0.15, 0.15, 0.16] } else { [0.93, 0.94, 0.97] }, 1.0);
-        ui.fill([SIDEBAR, 0.0, w - SIDEBAR, h], 0.0, if dark { [0.12, 0.12, 0.12] } else { [0.97, 0.98, 1.0] }, 1.0);
+        // both beds are tinted by the accent, as the tabs' pill is: the rail's side a little deeper than the page
+        let tone = chebrium::design::Tonal::new(ui.accent, dark);
+        ui.fill([0.0, 0.0, w, h], 0.0, tone.container, 1.0);
+        ui.fill([SIDEBAR, 0.0, w - SIDEBAR, h], 0.0, tone.surface, 1.0);
         self.settings.chrome = Some(chrome::button_room(host));
         let (mut want_icons, mut actions) = (Vec::new(), Vec::new());
         let no_icon = |_: &str| None;

@@ -167,8 +167,7 @@ struct Monitor {
     /// the Performance page scrolls as a whole when its cards do not fit
     perf_scroll: f32,
     /// the sidebar's one highlight: x, y, w, h and opacity
-    side_hl: [Spring; 5],
-    side_hl_init: bool,
+    side_hl: chebrium::glide::Highlight,
     disks: disks::Page,
 }
 
@@ -181,7 +180,7 @@ fn push(hist: &mut Vec<f32>, v: f32) {
 
 impl Monitor {
     fn new() -> Monitor {
-        Monitor { rx: None, icons: HashMap::new(), snap: Snapshot::default(), view: Vec::new(), tab: 0, sort: Col::Cpu, desc: true, filter: String::new(), sel: None, scroll: 0.0, note: String::new(), cpu_hist: Vec::new(), mem_hist: Vec::new(), rx_hist: Vec::new(), tx_hist: Vec::new(), temp_hist: Vec::new(), watt_hist: Vec::new(), dgpu_hist: Vec::new(), dirty: true, reveal: None, perf_scroll: 0.0, side_hl: [Spring::new(0.0, 2200.0, 1.0); 5], side_hl_init: false, disks: disks::Page::default() }
+        Monitor { rx: None, icons: HashMap::new(), snap: Snapshot::default(), view: Vec::new(), tab: 0, sort: Col::Cpu, desc: true, filter: String::new(), sel: None, scroll: 0.0, note: String::new(), cpu_hist: Vec::new(), mem_hist: Vec::new(), rx_hist: Vec::new(), tx_hist: Vec::new(), temp_hist: Vec::new(), watt_hist: Vec::new(), dgpu_hist: Vec::new(), dirty: true, reveal: None, perf_scroll: 0.0, side_hl: Default::default(), disks: disks::Page::default() }
     }
 
     fn rebuild(&mut self) {
@@ -383,25 +382,8 @@ impl Monitor {
         ui.fill(panel, 18.0, paper, if dark { 0.06 } else { 0.42 });
         ui.fill([panel[0] + 18.0, panel[1], panel[2] - 36.0, 1.0], 0.0, [1.0; 3], if dark { 0.05 } else { 0.5 });
         let row = |i: usize| [16.0, 56.0 + i as f32 * 36.0, SIDE_W - 32.0, 32.0];
-        for (s, v) in self.side_hl.iter_mut().zip(row(self.tab)) {
-            s.target = v;
-        }
-        self.side_hl[4].target = 1.0;
-        if !self.side_hl_init {
-            // the first frame puts it in place instead of flying in from the corner
-            self.side_hl_init = true;
-            for s in self.side_hl.iter_mut() {
-                s.snap();
-            }
-        }
-        let dt = ui.dt();
-        for s in self.side_hl.iter_mut() {
-            s.update(dt);
-        }
-        host.redraw |= self.side_hl.iter().any(|s| !s.at_rest());
-        let a = self.side_hl[4].x.clamp(0.0, 1.0);
-        let [hx, hy, hw, hh] = [self.side_hl[0].x, self.side_hl[1].x, self.side_hl[2].x.max(0.0), self.side_hl[3].x.max(0.0)];
-        ui.fill([hx, hy, hw, hh], 10.0, ink, 0.09 * a);
+        host.redraw |= self.side_hl.follow(Some(row(self.tab)), ui.dt(), f32::MAX);
+        self.side_hl.paint(ui, 10.0, ink, 0.09);
         for (i, (name, icon)) in PAGES.iter().enumerate() {
             let r = row(i);
             let here = self.tab == i;
