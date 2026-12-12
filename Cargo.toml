@@ -27,15 +27,8 @@ path = "src/main.rs"
 chebrium = { path = "chebrium" }
 # what programs share with the shell (apps, files, thumbnails, archives, icons ...), re-exported by the library
 memrium-core = { path = "core" }
-# Memrium Web's records, their merging and the exchange folder the Link daemon shares with the browser
-memrium-web-core = { path = "web/core" }
-# Memrium Music: the library, the listening journal and its rules (also used by the phone)
-music-core = { path = "music/core" }
-# H.264 of a phone's live window, decoded frame by frame with no delay (Cisco's decoder, built from source)
-openh264 = "0.9"
 # QR codes on the screen (Live Text, the Copilot key)
 rqrr = { version = "0.11", default-features = false }
-qrcodegen = "1.8"
 wgpu = { version = "25" }
 pollster = "0.4"
 winit = "0.30"
@@ -48,15 +41,8 @@ libloading = "0.8"
 zbus = "5"
 blocking = "1"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
-alacritty_terminal = "0.26"
 smithay-client-toolkit = "0.19"
 wayland-client = "0.31"
-# the first page of a PDF for its thumbnail in Files (pure Rust; 0.6 is the last that builds on rustc 1.91, see vendor/vello_*)
-hayro = "=0.6.0"
-# file names of the shared thumbnail cache (~/.cache/thumbnails: the MD5 of the file's URI)
-md-5 = "0.10"
-# the text fields of the thumbnails kept on disk (Thumb::URI, Thumb::MTime), the same version the image crate uses
-png = "0.17"
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
 libc = "0.2"
 wayland-scanner = "0.31"
@@ -66,39 +52,16 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 wayland-backend = { version = "0.3", features = ["client_system"] }
 # the screen-sharing portal feeds a PipeWire stream
 pipewire = "0.9"
-# hand landmarks for Blink's gesture effects: a pure-Rust ONNX runtime, no native library
-tract-onnx = "0.21"
-# the same models much faster when onnxruntime is installed (found at run time; tract is the fallback): the viewer's object cut-out
-ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "std", "api-22"] }
 # fast, well-mixed hasher for the per-frame change detection
 foldhash = "0.1"
 x11rb = { version = "0.13", default-features = false }
 drm = "0.14"
-drm-fourcc = "2"
 input = "0.9"
 libseat = "0.2"
 rustix = { version = "1", features = ["event", "fs"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
-# Memrium Web's ad blocker: Brave's parser of filter lists, turned into WebKit's content rules
-adblock = { version = "0.13", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
-# Flathub's catalogue (appstream.xml) in Memrium Packages
-roxmltree = "0.20"
-# drawing a font in itself (Memrium Packages)
-ttf-parser = "0.25"
-# archives (the archive manager and the "Extract" / "Compress" entries of Files)
-zip = { version = "2", default-features = false, features = ["deflate", "bzip2"] }
-tar = "0.4"
-flate2 = "1"
-bzip2 = "0.5"
-xz2 = "0.1"
-zstd = "0.13"
-sevenz-rust2 = { version = "0.13", default-features = false, features = ["compress"] }
-# Memrium Legramium (Telegram client): MTProto through grammers on a tokio runtime in its own thread
-grammers-client = "0.11"
-grammers-session = { version = "0.11", default-features = false, features = ["serde"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 
 # a copy of grammers-client that keeps how the login code was delivered and can resend it (vendor/grammers-client)
 [patch.crates-io]

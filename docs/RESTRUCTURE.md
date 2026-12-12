@@ -56,10 +56,13 @@ One repository and one workspace stay: a change to a shared piece and to the pro
 - A new program goes into both `members` and `default-members` of the root `Cargo.toml`, or the installation leaves it out.
 - Keep builds light on the laptop: `nice -n 19 cargo check --release -j 4` to verify, full builds only when the files are needed.
 
+- 2026-12-12: notes, web and phone moved too (21 programs in `apps/`). `notes`, `remind` and `speech` were already in
+  `memrium-core` (the shell only re-exports them), so Notes and Web now use it directly; only Portal and Settings still need the shell.
+- 2026-12-12: 24 dependencies the shell package no longer used were removed from it (`cargo check` passes).
+
 ## Still to do
 
-- The root package still lists dependencies that only the moved programs used (prune).
 - `split/<repo>/Cargo.toml` are behind `apps/<name>/Cargo.toml` (endorphin lacked serde, toml, serde_json): make the sync use the
   real manifests.
-- Steps 0 (measure the `dist` profile) and 2-5.
+- Step 0: measure the `dist` profile. Step 2: cut `memrium-core` into crates. Steps 4-5: `shell/`, the folder name.
 
