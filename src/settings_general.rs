@@ -936,8 +936,8 @@ pub(super) fn page_cursor(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw
 }
 
 pub(super) fn page_themes(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, actions: &mut Vec<SettingsAction>, share: &mut (String, String)) {
-    ui.text(x, y + 52.0, "Themes", 22.0, true, ui.ink, 0.97, Align::Left);
-    ui.section(x, y + 86.0, "TEMPLATES");
+    ui.text(x, y + 52.0, "Templates", 22.0, true, ui.ink, 0.97, Align::Left);
+    ui.section(x, y + 86.0, "READY-MADE LOOKS");
     let gap = 14.0;
     let cardw = (cw - gap * 2.0) / 3.0;
     for (i, (id, name)) in ctx.presets.iter().take(9).enumerate() {
@@ -968,9 +968,9 @@ pub(super) fn page_themes(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw
         actions.push(SettingsAction::SaveTemplate(share.0.trim().to_string()));
     }
     yy += 44.0;
-    ui.row(x, yy, "Theme file");
+    ui.row(x, yy, "Template file");
     ui.text_field([x + 110.0, yy - 13.0, field_w, 26.0], "share-file", &mut share.1);
-    if ui.button([x + cw - btn_w, yy - 14.0, btn_w, 28.0], "Import a theme file", false) && !share.1.trim().is_empty() {
+    if ui.button([x + cw - btn_w, yy - 14.0, btn_w, 28.0], "Import a template file", false) && !share.1.trim().is_empty() {
         actions.push(SettingsAction::ImportTemplate(share.1.trim().to_string()));
     }
     let mut f = Form::new(x, yy + 36.0, cw, 42.0);

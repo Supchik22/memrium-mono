@@ -62,7 +62,7 @@ enum Page {
 
 const PAGES: [(Page, &str, &str); 29] = [
     (Page::General, "General", "settings"),
-    (Page::Themes, "Themes", "layers"),
+    (Page::Themes, "Templates", "layers"),
     (Page::Displays, "Displays", "monitor"),
     (Page::Appearance, "Appearance", "layout-grid"),
     (Page::Glass, "Glass", "droplet"),
@@ -106,7 +106,7 @@ const fn entry(name: &'static str, face: Page, tabs: &'static [(Page, &'static s
 /// The sidebar: what belongs together is one row with tabs.
 const SIDE: &[(&str, &[Entry])] = &[
     ("LOOK", &[
-        entry("Appearance", Page::Appearance, &[(Page::Themes, "Themes"), (Page::Appearance, "Colours"), (Page::Controls, "Controls"), (Page::Glass, "Glass"), (Page::Icons, "Icons"), (Page::Programs, "Programs")]),
+        entry("Appearance", Page::Appearance, &[(Page::Themes, "Templates"), (Page::Appearance, "Colours"), (Page::Controls, "Controls"), (Page::Glass, "Glass"), (Page::Icons, "Icons"), (Page::Programs, "Programs")]),
         entry("Desktop", Page::Wallpaper, &[(Page::Wallpaper, "Wallpaper"), (Page::Desktop, "Desktop")]),
     ]),
     ("DESKTOP", &[
