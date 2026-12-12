@@ -113,6 +113,9 @@ impl App for SettingsApp {
 
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
         let [w, h] = size;
+        // the window wears the theme being edited, not the system's light or dark
+        ui.dark = self.theme.dark;
+        ui.accent = self.theme.accent;
         let dark = ui.dark;
         // the rail's side is calmer than the page, as in the shell's window
         ui.fill([0.0, 0.0, w, h], 0.0, if dark { [0.15, 0.15, 0.16] } else { [0.93, 0.94, 0.97] }, 1.0);
@@ -160,6 +163,8 @@ impl App for SettingsApp {
             }
             self.sent_theme = t;
             self.theme = theme;
+            // (the next frame wears the new colours)
+            host.redraw = true;
         }
         if c != self.sent_cfg {
             if let Some(s) = &self.shell {
