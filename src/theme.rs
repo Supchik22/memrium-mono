@@ -1684,8 +1684,11 @@ pub fn config_dir() -> PathBuf {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// preset id, or the file name (without .toml) of a theme in ~/.config/memrium/themes/
+    /// the template: preset id, or the file name (without .toml) of a file in ~/.config/memrium/themes/. It brings how the
+    /// desktop is worked with (panels, tiling, animations, launcher, scrolling), and the look too unless `look` names another
     pub theme: String,
+    /// the theme: whose colours, glass, windows, icons and wallpaper to wear (an id like `theme`); empty = the template's own
+    pub look: String,
     /// any Theme fields, merged over the chosen theme
     #[serde(rename = "override")]
     pub overrides: toml::Table,
@@ -1723,8 +1726,44 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { theme: "macos".into(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), tiling: Default::default(), weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
+        Config { theme: "macos".into(), look: String::new(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), tiling: Default::default(), weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
     }
+}
+
+/// Fields that make up a theme (how the desktop looks); every other field belongs to the template (how it works).
+const LOOK_TOP: &[&str] = &["dark", "accent", "auto_dark", "glass", "window", "menubar", "dock", "icons", "wallpaper", "quick", "quick_backing", "quick_grow"];
+/// the same inside `ui`
+const LOOK_UI: &[&str] = &["controls", "sidebar", "wall_tint", "accent_from_wall", "follow_gtk", "style_apps", "icon_theme", "popup_opacity", "corners", "highlight"];
+
+/// A full table cut in two: (the theme's fields, the template's fields).
+pub fn split_look(full: &toml::Table) -> (toml::Table, toml::Table) {
+    let (mut look, mut work) = (toml::Table::new(), toml::Table::new());
+    for (k, v) in full {
+        if k == "ui" {
+            if let toml::Value::Table(ui) = v {
+                let (mut l, mut w) = (toml::Table::new(), toml::Table::new());
+                for (uk, uv) in ui {
+                    if LOOK_UI.contains(&uk.as_str()) { l.insert(uk.clone(), uv.clone()); } else { w.insert(uk.clone(), uv.clone()); }
+                }
+                look.insert(k.clone(), toml::Value::Table(l));
+                work.insert(k.clone(), toml::Value::Table(w));
+                continue;
+            }
+        }
+        if LOOK_TOP.contains(&k.as_str()) { look.insert(k.clone(), v.clone()); } else { work.insert(k.clone(), v.clone()); }
+    }
+    (look, work)
+}
+
+/// The template's way of working with the theme's look on top (just the template, when it wears its own look).
+fn combined_table(template: &str, look: &str) -> toml::Table {
+    let mut t = base_table(template);
+    if look.is_empty() || look == template {
+        return t;
+    }
+    let (face, _) = split_look(&base_table(look));
+    merge(&mut t, &face);
+    t
 }
 
 fn merge(base: &mut toml::Table, over: &toml::Table) {
@@ -1815,7 +1854,7 @@ shadow = [0.1836, 22.0, 8.0]
 impl Config {
     /// The resolved theme: preset + overrides. A broken config falls back to the macOS preset.
     pub fn resolve(&self) -> Theme {
-        let mut t = base_table(&self.theme);
+        let mut t = combined_table(&self.theme, &self.look);
         let base_liquid = t.get("glass").and_then(|g| g.get("mode")).and_then(|m| m.as_str()) == Some("liquid");
         merge(&mut t, &self.overrides);
         // glass tuned by hand before the macOS template became liquid glass was saved without its mode (it was the
@@ -1850,7 +1889,7 @@ impl Config {
 
     /// Store `current` as base theme + minimal overrides.
     pub fn set_from(&mut self, current: &Theme) {
-        let base = base_table(&self.theme);
+        let base = combined_table(&self.theme, &self.look);
         if let Ok(toml::Value::Table(cur)) = toml::Value::try_from(current) {
             self.overrides = diff(&base, &cur);
             // changed glass always says its mode, so that glass without one can be told to come from older builds
@@ -1978,6 +2017,32 @@ mod tests {
         l.glass.set_mode(GlassMode::Liquid);
         cfg.set_from(&l);
         assert_eq!(cfg.resolve().glass.mode, GlassMode::Liquid);
+    }
+
+    #[test]
+    fn theme_and_template_are_chosen_apart() {
+        let presets: Vec<&str> = PRESETS.iter().map(|(id, _)| *id).collect();
+        assert!(presets.len() >= 2, "needs two presets");
+        let (a, b) = (presets[0], presets[1]);
+        let own = |id: &str| Config { theme: id.into(), ..Config::default() }.resolve();
+        let (ta, tb) = (own(a), own(b));
+        // template b worn with the theme of a: b's panels and tiling, a's colours and glass
+        let mut cfg = Config::default();
+        cfg.theme = b.into();
+        cfg.look = a.into();
+        let t = cfg.resolve();
+        assert_eq!(t.glass, ta.glass);
+        assert_eq!(t.accent, ta.accent);
+        assert_eq!(t.layout, tb.layout);
+        assert_eq!(t.tiling, tb.tiling);
+        assert_eq!(t.bars.len(), tb.bars.len());
+        // changes made on top are kept as the difference from that mix
+        let mut changed = t.clone();
+        changed.accent = [0.9, 0.1, 0.1];
+        cfg.set_from(&changed);
+        assert_eq!(cfg.resolve().accent, [0.9, 0.1, 0.1]);
+        // no theme named: the template wears its own look
+        assert_eq!(own(b).glass, tb.glass);
     }
 
     #[test]

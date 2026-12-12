@@ -192,15 +192,16 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
     // ---- accent colour
     let ay = gy + 104.0 + 34.0;
     ui.row(px, ay, "Accent colour");
+    // (our own set: the blue, teal and pink the shell grew up with, and some less usual ones)
     let accents: [(&str, [f32; 3]); 8] = [
-        ("Blue", [0.04, 0.52, 1.0]),
-        ("Purple", [0.55, 0.30, 0.85]),
+        ("Blue", [0.17, 0.47, 0.96]),
+        ("Teal", [0.315, 0.633, 0.70]),
         ("Pink", [0.95, 0.30, 0.60]),
-        ("Red", [0.95, 0.28, 0.25]),
-        ("Orange", [1.0, 0.58, 0.10]),
-        ("Yellow", [1.0, 0.80, 0.10]),
-        ("Green", [0.20, 0.72, 0.40]),
-        ("Graphite", [0.45, 0.47, 0.52]),
+        ("Lilac", [0.64, 0.56, 0.95]),
+        ("Coral", [1.0, 0.46, 0.36]),
+        ("Lime", [0.62, 0.82, 0.25]),
+        ("Sand", [0.86, 0.70, 0.42]),
+        ("Slate", [0.45, 0.47, 0.52]),
     ];
     let slots = accents.len() + 1;
     let named = accents.iter().position(|(_, c)| (ctx.theme.accent[0] - c[0]).abs() < 0.01 && (ctx.theme.accent[1] - c[1]).abs() < 0.01 && (ctx.theme.accent[2] - c[2]).abs() < 0.01);
