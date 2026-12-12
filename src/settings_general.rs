@@ -241,7 +241,6 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
 
     // ---- the rest of the group
     let mut f = Form::new(px, gy + 104.0 + 74.0 + 24.0, pw, 46.0);
-    f.pick(ui, "Highlight colour", &mut ctx.theme.ui.highlight, &[(None, "Accent"), (Some([0.55, 0.57, 0.62]), "Graphite"), (Some([0.95, 0.72, 0.15]), "Gold")]);
     f.pick(ui, "Sidebar icon size", &mut ctx.theme.ui.sidebar, &[(SidebarSize::Small, "Small"), (SidebarSize::Medium, "Medium"), (SidebarSize::Large, "Large")]);
     f.toggle(ui, "Allow wallpaper tinting in windows", &mut ctx.theme.ui.wall_tint);
 

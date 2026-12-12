@@ -366,7 +366,7 @@ impl Menu {
         self.layout(theme, screen, measure);
         let dark = theme.dark;
         let ink = if dark { [0.94, 0.95, 0.98] } else { [0.10, 0.12, 0.17] };
-        let accent = theme.ui.highlight.unwrap_or(theme.accent);
+        let accent = theme.accent;
         // the highlighted row decides where the sliding highlight goes
         let mut target = None;
         let mut red = false;
