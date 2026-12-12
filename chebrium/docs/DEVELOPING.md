@@ -152,6 +152,9 @@ list; never a second copy in a `bin/`.** (In December 2026 four programs each ha
 | Box for a group of rows | `ui.card(rect, radius)` | follows the control texture the user chose; do not paint your own fill + hairline |
 | Colours of a surface, a card, a chosen row | `design::Tonal::new(accent, dark)` | tinted by the accent: `surface` (page), `container` (cards, sidebars), `container_high`, `primary_container` |
 | Search in any list | `find::Finder` | see "Searching a list" |
+| Cut an object out of a picture, read its text, search pictures by meaning | crate `memrium-vision` (`crates/vision`) | carries the neural networks: link it only if the program looks into pictures |
+| Dictation / voice to text | `memrium_core::speech` | whisper.cpp on this computer; the same for the shell and Notes |
+| Reminders in text, the notes store | `memrium_core::remind`, `memrium_core::notes` | |
 | Scrolling, round buttons, seek lines, rows | `widgets::*` | see above |
 
 When you add a piece: put it in `chebrium`, give it a doc comment with a usage example, add a row above, and move the programs that

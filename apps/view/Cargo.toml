@@ -15,3 +15,4 @@ chebrium = { path = "../../chebrium" }
 memrium-core = { path = "../../core" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
+memrium-vision = { path = "../../crates/vision" }

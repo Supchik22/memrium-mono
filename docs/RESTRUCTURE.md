@@ -60,6 +60,14 @@ One repository and one workspace stay: a change to a shared piece and to the pro
   `memrium-core` (the shell only re-exports them), so Notes and Web now use it directly; only Portal and Settings still need the shell.
 - 2026-12-12: 24 dependencies the shell package no longer used were removed from it (`cargo check` passes).
 
+- 2026-12-12, step 2 begun: `cutout`, `ocr`, `semsearch` became `crates/vision` (`memrium-vision`). Only the viewer and the shell
+  carry tract/onnxruntime now; `memrium-core` does not. `cargo check` passes.
+
+## Do not run `tools/sync-github --push` yet
+
+The split repositories do not know the new layout: `memrium-core` mirrors `core/` only (vision is missing), the manifests in
+`split/` are behind `apps/*/Cargo.toml`, and `chebrium` gained modules. Sort the map out first.
+
 ## Still to do
 
 - `split/<repo>/Cargo.toml` are behind `apps/<name>/Cargo.toml` (endorphin lacked serde, toml, serde_json): make the sync use the

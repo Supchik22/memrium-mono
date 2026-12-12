@@ -3060,9 +3060,7 @@ dependencies = [
  "hayro",
  "image",
  "libc",
- "libloading 0.8.9",
  "md-5",
- "ort",
  "png 0.17.16",
  "pollster",
  "resvg",
@@ -3072,7 +3070,6 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "toml 0.8.23",
- "tract-onnx",
  "ttf-parser",
  "wgpu",
  "xz2",
@@ -3098,6 +3095,7 @@ dependencies = [
  "libloading 0.8.9",
  "libseat",
  "memrium-core",
+ "memrium-vision",
  "pipewire",
  "pollster",
  "resvg",
@@ -3294,7 +3292,19 @@ dependencies = [
  "chebrium",
  "image",
  "memrium-core",
+ "memrium-vision",
  "resvg",
+]
+
+[[package]]
+name = "memrium-vision"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libloading 0.8.9",
+ "ort",
+ "serde_json",
+ "tract-onnx",
 ]
 
 [[package]]
