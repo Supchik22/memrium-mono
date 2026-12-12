@@ -246,8 +246,9 @@ impl Library {
     }
 
     fn rebuild(&mut self) {
-        let q = self.search.trim().to_lowercase();
-        let hit = |t: &Track| q.is_empty() || [&t.title, &t.artist, &t.album].iter().any(|f| f.to_lowercase().contains(&q));
+        // (across the alphabets: "kadanov" finds "Каданов")
+        let finder = chebrium::find::Finder::new(&self.search);
+        let hit = |t: &Track| finder.is_empty() || finder.matches(&format!("{} {} {}", t.title, t.artist, t.album));
         self.rows.clear();
         match self.view {
             View::Songs => {

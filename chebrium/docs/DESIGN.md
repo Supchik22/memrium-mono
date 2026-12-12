@@ -37,6 +37,23 @@ A design language for the Memrium desktop and every Chebrium program: **between 
 
 `design::container(ui, &tonal, rect, radius::L)`: the `container` tone with a hairline of `outline_variant` round it.
 
+## Tabs: the compact pill
+
+For the pages of one place (the tabs of a Settings entry), `design::TabPill`: a pill `TARGET` tall, centred over the
+page, where each tab is only its sign and the open one also has its name, filled with the accent.
+
+* It stays at the top while the page scrolls under it.
+* A closed tab says its name under the pointer, so every tab needs both a sign and a name, and no two signs alike.
+* The widths glide to the new tab; nothing bounces.
+* Up to about six tabs. For two or three choices that are values rather than places, use `Ui::segmented`.
+
+```rust
+// self.tabs: TabPill, kept by the program
+if let Some(i) = self.tabs.draw(ui, [x, y, w, TabPill::HEIGHT], &[("layers", "Themes"), ("palette", "Colours")], open) {
+    open = i;
+}
+```
+
 ## Variants of the slider and the switch
 
 `design::Variant` has seven, and they are meant to be used side by side:

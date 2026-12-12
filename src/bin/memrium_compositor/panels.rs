@@ -4,26 +4,20 @@
 
 use crate::state::{MenuFor, State};
 use memrium_de::menu::MenuItem;
+use memrium_de::theme::Edge;
 use memrium_de::renderer::{Align, Label, Panel};
-use memrium_de::theme::{Edge, MenubarKind};
 use memrium_de::widget::{self, BarConfig, BarShape, WidgetSpec};
 
 const P_EDIT: u32 = 7000;
-const P_KIND: u32 = 7010; // + 0..4: glass, solid, fade, none
-const P_TOP: u32 = 7020;
-const P_BOTTOM: u32 = 7021;
-const P_STRIP: u32 = 7022;
-const P_FLOATING: u32 = 7023;
-const P_EDGE_LEFT: u32 = 7024;
-const P_EDGE_RIGHT: u32 = 7025;
 const P_REMOVE: u32 = 7030;
 const P_LEFT: u32 = 7031;
 const P_RIGHT: u32 = 7032;
 const P_RESET: u32 = 7040;
-const P_HIDE: u32 = 7050; // + 0..3: off, at the edge, smart
 const P_ADD: u32 = 7100; // + catalog index
+const P_MORE: u32 = 7041;
+const P_OPT: u32 = 8000; // + 32 * the widget's option + the choice
+const P_PROP: u32 = 7200; // + 16 * the property in `PANEL_PROPS` + the choice
 
-const KINDS: [(MenubarKind, &str); 4] = [(MenubarKind::Glass, "Glass"), (MenubarKind::Solid, "Solid"), (MenubarKind::Fade, "Gradient blur"), (MenubarKind::Clear, "None")];
 
 /// A widget being dragged to a new place.
 pub struct PanelDrag {
@@ -74,32 +68,65 @@ impl State {
 
     // ------------------------------------------------------------ the context menu
 
+    /// What can be chosen about a panel, as menu items (the same table the Panels page is made from).
+    fn panel_prop_items(&self, bar: usize) -> Vec<MenuItem> {
+        let Some(cfg) = self.shown_bar(bar) else { return Vec::new() };
+        let mut items = Vec::new();
+        for (pi, p) in widget::PANEL_PROPS.iter().enumerate().filter(|(_, p)| (p.shown)(cfg)) {
+            let now = (p.get)(cfg, &self.theme.menubar);
+            let sub: Vec<MenuItem> = p.choices.iter().enumerate().map(|(ci, name)| MenuItem::new(P_PROP + (pi * 16 + ci) as u32, *name).checked(now == ci)).collect();
+            items.push(MenuItem::new(0, p.name).icon(p.icon).sub(sub));
+        }
+        items
+    }
+
+    /// Architect mode: the menu of the panel itself, opened from its toolbar.
+    fn open_architect_panel_menu(&mut self, bar: usize, at: [f32; 2]) {
+        let mut items = self.panel_prop_items(bar);
+        let add: Vec<MenuItem> = widget::CATALOG.iter().enumerate().map(|(i, (_, name))| MenuItem::new(P_ADD + i as u32, *name)).collect();
+        items.push(MenuItem::sep());
+        items.push(MenuItem::new(0, "Add Widget").icon("plus").sub(add));
+        self.arch_at = at;
+        self.menu_for = MenuFor::Panel(bar, None);
+        self.menu.open_at(at, items);
+    }
+
+    /// Architect mode: the menu of one widget. What it has that is a choice or a switch is in the menu itself; the rest
+    /// (numbers, text) is in its page of Settings, one item away.
+    fn open_architect_widget_menu(&mut self, bar: usize, widget: usize, at: [f32; 2]) {
+        let Some(mut cfg) = self.shown_bar(bar).cloned() else { return };
+        let Some((z, i)) = self.bars.get(bar).map(|b| b.origin(widget)) else { return };
+        let Some(spec) = cfg.zone_mut(z).get(i).cloned() else { return };
+        let mut items = vec![MenuItem::new(0, widget::CATALOG.iter().find(|(k, _)| *k == spec.kind).map(|(_, l)| l.to_string()).unwrap_or_else(|| spec.kind.clone())).enabled(false)];
+        for (oi, o) in widget::options(&spec.kind).iter().enumerate() {
+            match o.kind {
+                widget::OptKind::Bool(_) => items.push(MenuItem::new(P_OPT + (oi * 32) as u32, o.label).checked(spec.opt_bool(o))),
+                widget::OptKind::Choice(choices, _) => {
+                    let now = spec.opt_choice(o);
+                    let sub: Vec<MenuItem> = choices.iter().enumerate().take(32).map(|(ci, (_, name))| MenuItem::new(P_OPT + (oi * 32 + ci) as u32, *name).checked(now == ci)).collect();
+                    items.push(MenuItem::new(0, o.label).sub(sub));
+                }
+                _ => {}
+            }
+        }
+        items.push(MenuItem::sep());
+        if !self.config.tiling.status_bar() {
+            items.push(MenuItem::new(P_MORE, "All Settings…").icon("settings"));
+        }
+        items.push(MenuItem::new(P_LEFT, "Move Left").icon("arrow-left"));
+        items.push(MenuItem::new(P_RIGHT, "Move Right").icon("arrow-right"));
+        items.push(MenuItem::new(P_REMOVE, "Remove").icon("trash-2"));
+        self.arch_at = at;
+        self.menu_for = MenuFor::Panel(bar, Some(widget));
+        self.menu.open_at(at, items);
+    }
+
     /// Right click on a panel.
     pub fn open_panel_menu(&mut self, bar: usize) {
         let Some(cfg) = self.shown_bar(bar).cloned() else { return };
         let widget = self.panel_widget_at(bar, self.mouse);
-        let look = cfg.look.clone().unwrap_or_else(|| self.theme.menubar.clone());
-        let mut items = vec![MenuItem::new(P_EDIT, if self.panel_edit == Some(bar) { "Finish Editing" } else { "Edit Panel" }).icon("pencil"), MenuItem::sep()];
-        if cfg.shape == BarShape::Strip {
-            let sub: Vec<MenuItem> = KINDS.iter().enumerate().map(|(i, (k, name))| MenuItem::new(P_KIND + i as u32, *name).checked(look.kind == *k)).collect();
-            items.push(MenuItem::new(0, "Background").icon("layers").sub(sub));
-        }
-        items.push(
-            MenuItem::new(0, "Position")
-                .icon("move")
-                .sub(vec![MenuItem::new(P_TOP, "Top").checked(cfg.edge == Edge::Top), MenuItem::new(P_BOTTOM, "Bottom").checked(cfg.edge == Edge::Bottom), MenuItem::new(P_EDGE_LEFT, "Left").checked(cfg.edge == Edge::Left), MenuItem::new(P_EDGE_RIGHT, "Right").checked(cfg.edge == Edge::Right)]),
-        );
-        items.push(
-            MenuItem::new(0, "Shape")
-                .icon("panel-top")
-                .sub(vec![MenuItem::new(P_STRIP, "Full-width strip").checked(cfg.shape == BarShape::Strip), MenuItem::new(P_FLOATING, "Floating").checked(cfg.shape == BarShape::Floating)]),
-        );
-        let hide: Vec<MenuItem> = [(widget::AutoHide::Off, "Off"), (widget::AutoHide::Always, "At the edge")]
-            .iter()
-            .enumerate()
-            .map(|(i, (m, name))| MenuItem::new(P_HIDE + i as u32, *name).checked(cfg.autohide == *m))
-            .collect();
-        items.push(MenuItem::new(0, "Auto-hide").icon("eye").sub(hide));
+        let mut items = vec![MenuItem::new(P_EDIT, if self.panel_edit == Some(bar) { "Leave Architect Mode" } else { "Architect Mode" }).icon("pencil"), MenuItem::sep()];
+        items.extend(self.panel_prop_items(bar));
         let add: Vec<MenuItem> = widget::CATALOG.iter().enumerate().map(|(i, (_, name))| MenuItem::new(P_ADD + i as u32, *name)).collect();
         items.push(MenuItem::new(0, "Add Widget").icon("plus").sub(add));
         if let Some(w) = widget {
@@ -118,34 +145,54 @@ impl State {
     pub fn panel_menu_command(&mut self, id: u32, bar: usize, widget: Option<usize>) {
         match id {
             P_EDIT => self.panel_edit = if self.panel_edit == Some(bar) { None } else { Some(bar) },
-            i if (P_KIND..P_KIND + 4).contains(&i) => {
-                let kind = KINDS[(i - P_KIND) as usize].0;
-                if self.shown_bar(bar).is_some_and(|b| b.look.is_some()) {
-                    self.edit_bar(bar, |b| {
-                        if let Some(look) = &mut b.look {
-                            look.kind = kind;
-                        }
-                    });
-                } else {
-                    self.edit_theme(|t| t.menubar.kind = kind);
+            i if (P_PROP..P_PROP + 16 * widget::PANEL_PROPS.len() as u32).contains(&i) => {
+                let n = (i - P_PROP) as usize;
+                let tiling = self.config.tiling.status_bar();
+                self.edit_theme(|t| {
+                    let b = if tiling { (bar == 0).then_some(&mut t.tiling_bar) } else { t.bars.get_mut(bar) };
+                    if let Some(b) = b {
+                        (widget::PANEL_PROPS[n / 16].set)(b, &mut t.menubar, n % 16);
+                    }
+                });
+                // (in Architect mode the menu stays, to change the next thing)
+                if self.panel_edit == Some(bar) {
+                    self.open_architect_panel_menu(bar, self.arch_at);
                 }
             }
-            P_TOP | P_BOTTOM | P_EDGE_LEFT | P_EDGE_RIGHT => {
-                let edge = match id {
-                    P_TOP => Edge::Top,
-                    P_EDGE_LEFT => Edge::Left,
-                    P_EDGE_RIGHT => Edge::Right,
-                    _ => Edge::Bottom,
-                };
-                self.edit_bar(bar, |b| b.edge = edge);
+            i if (P_OPT..P_OPT + 32 * 32).contains(&i) => {
+                let n = (i - P_OPT) as usize;
+                let Some(w) = widget else { return };
+                let Some((z, at)) = self.bars.get(bar).map(|b| b.origin(w)) else { return };
+                let Some(kind) = self.shown_bar(bar).and_then(|c| c.clone().zone_mut(z).get(at).map(|s| s.kind.clone())) else { return };
+                let opts = widget::options(&kind);
+                if let Some(o) = opts.get(n / 32) {
+                    self.edit_bar(bar, |b| {
+                        if let Some(spec) = b.zone_mut(z).get_mut(at) {
+                            match o.kind {
+                                widget::OptKind::Bool(_) => {
+                                    let now = spec.opt_bool(o);
+                                    spec.set_bool(o.key, !now);
+                                }
+                                widget::OptKind::Choice(choices, _) => {
+                                    if let Some((value, _)) = choices.get(n % 32) {
+                                        spec.set_str(o.key, value);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                }
+                if self.panel_edit == Some(bar) {
+                    self.open_architect_widget_menu(bar, w, self.arch_at);
+                }
             }
-            i if (P_HIDE..P_HIDE + 2).contains(&i) => {
-                let mode = [widget::AutoHide::Off, widget::AutoHide::Always][(i - P_HIDE) as usize];
-                self.edit_bar(bar, |b| b.autohide = mode);
-            }
-            P_STRIP | P_FLOATING => {
-                let shape = if id == P_STRIP { BarShape::Strip } else { BarShape::Floating };
-                self.edit_bar(bar, |b| b.shape = shape);
+            P_MORE => {
+                if let (Some(w), Some((z, at))) = (widget, widget.and_then(|w| self.bars.get(bar).map(|b| b.origin(w)))) {
+                    let _ = w;
+                    self.open_shell(crate::state::Sw::Settings);
+                    self.settings.open_panel(bar, z, at);
+                }
             }
             i if (P_ADD..P_ADD + widget::CATALOG.len() as u32).contains(&i) => {
                 let kind = widget::CATALOG[(i - P_ADD) as usize].0;
@@ -251,7 +298,8 @@ impl State {
 
     // ------------------------------------------------------------ edit mode
 
-    fn toolbar(&self, bar: usize) -> Option<([f32; 4], [f32; 4])> {
+    /// The buttons of Architect mode's toolbar: add a widget, the panel's own menu, done.
+    fn toolbar(&self, bar: usize) -> Option<[[f32; 4]; 3]> {
         let r = self.with_bar_ctx(|ctx| self.bars.get(bar).map(|b| b.rect(ctx)))?;
         let cfg = self.shown_bar(bar)?;
         let (cx, cy) = match cfg.edge {
@@ -260,7 +308,8 @@ impl State {
             Edge::Right => (r[0] - 150.0, self.size[1] / 2.0),
             Edge::Bottom => (self.size[0] / 2.0, r[1] - 34.0),
         };
-        Some(([cx - 118.0, cy - 15.0, 150.0, 30.0], [cx + 40.0, cy - 15.0, 78.0, 30.0]))
+        let x0 = cx - 150.0;
+        Some([[x0, cy - 15.0, 126.0, 30.0], [x0 + 132.0, cy - 15.0, 96.0, 30.0], [x0 + 234.0, cy - 15.0, 66.0, 30.0]])
     }
 
     /// Outlines, remove badges and the toolbar of the panel being edited.
@@ -284,17 +333,20 @@ impl State {
                 l.push(Label::new(kind, x + w / 2.0, y + h + 11.0, 10.5, false, [1.0; 3], 0.8, Align::Center));
             }
         }
-        if let Some((tr, ok)) = self.toolbar(bar) {
-            let bg = [tr[0] - 8.0, tr[1] - 4.0, ok[0] + ok[2] - tr[0] + 16.0, tr[3] + 8.0];
+        if let Some([add, menu, done]) = self.toolbar(bar) {
+            let bg = [add[0] - 8.0, add[1] - 4.0, done[0] + done[2] - add[0] + 16.0, add[3] + 8.0];
             let mut g = self.theme.glass.panel(bg[0] + bg[2] / 2.0, bg[1] + bg[3] / 2.0, bg[2], bg[3], 19.0).tinted([0.06, 0.08, 0.14, 0.62]);
             g.extra[0] = 0.25;
             p.push(g);
             let hover = |r: [f32; 4]| inside(self.mouse, r);
-            p.push(Panel::solid(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0, tr[2], tr[3], 15.0, [1.0; 3], [1.0; 3]).flat().alpha(if hover(tr) { 0.28 } else { 0.12 }));
-            p.push(Panel::solid(ok[0] + ok[2] / 2.0, ok[1] + ok[3] / 2.0, ok[2], ok[3], 15.0, acc, acc).flat().alpha(if hover(ok) { 1.0 } else { 0.85 }));
-            p.push(Panel::glyph(tr[0] + 20.0, tr[1] + tr[3] / 2.0, 14.0, "plus", [1.0; 3], 0.95));
-            l.push(Label::new("Add widget", tr[0] + 38.0, tr[1] + tr[3] / 2.0 + 4.5, 13.0, true, [1.0; 3], 0.95, Align::Left));
-            l.push(Label::new("Done", ok[0] + ok[2] / 2.0, ok[1] + ok[3] / 2.0 + 4.5, 13.0, true, [1.0; 3], 1.0, Align::Center));
+            for (r, glyph, name) in [(add, "plus", "Add widget"), (menu, "sliders-horizontal", "Panel")] {
+                p.push(Panel::solid(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, r[2], r[3], 15.0, [1.0; 3], [1.0; 3]).flat().alpha(if hover(r) { 0.28 } else { 0.12 }));
+                p.push(Panel::glyph(r[0] + 20.0, r[1] + r[3] / 2.0, 14.0, glyph, [1.0; 3], 0.95));
+                l.push(Label::new(name, r[0] + 38.0, r[1] + r[3] / 2.0 + 4.5, 13.0, true, [1.0; 3], 0.95, Align::Left));
+            }
+            p.push(Panel::solid(done[0] + done[2] / 2.0, done[1] + done[3] / 2.0, done[2], done[3], 15.0, acc, acc).flat().alpha(if hover(done) { 1.0 } else { 0.85 }));
+            l.push(Label::new("Done", done[0] + done[2] / 2.0, done[1] + done[3] / 2.0 + 4.5, 13.0, true, [1.0; 3], 1.0, Align::Center));
+            l.push(Label::new("Architect mode", add[0] + 4.0, add[1] - 10.0, 11.0, true, [1.0; 3], 0.75, Align::Left));
         }
         (p, l)
     }
@@ -303,7 +355,7 @@ impl State {
     pub fn panel_edit_press(&mut self) -> bool {
         let Some(bar) = self.panel_edit else { return false };
         let m = self.mouse;
-        if let Some((add, done)) = self.toolbar(bar) {
+        if let Some([add, menu, done]) = self.toolbar(bar) {
             if inside(m, done) {
                 self.panel_edit = None;
                 return true;
@@ -312,6 +364,10 @@ impl State {
                 let items: Vec<MenuItem> = widget::CATALOG.iter().enumerate().map(|(i, (_, name))| MenuItem::new(P_ADD + i as u32, *name)).collect();
                 self.menu_for = MenuFor::Panel(bar, None);
                 self.menu.open_at([add[0], add[1] + add[3] + 4.0], items);
+                return true;
+            }
+            if inside(m, menu) {
+                self.open_architect_panel_menu(bar, [menu[0], menu[1] + menu[3] + 4.0]);
                 return true;
             }
         }
@@ -352,6 +408,10 @@ impl State {
         let Some(d) = self.panel_drag.take() else { return false };
         if d.active {
             self.move_widget(d.bar, d.widget, self.mouse[0]);
+        } else {
+            // a click that did not drag: this widget's menu, where it is
+            let at = self.panel_widgets(d.bar).into_iter().find(|(i, _, _)| *i == d.widget).map(|(_, r, _)| [r[0], r[1] + r[3] + 4.0]).unwrap_or(self.mouse);
+            self.open_architect_widget_menu(d.bar, d.widget, at);
         }
         true
     }

@@ -85,12 +85,12 @@ impl Legramium {
         }
 
         // the chats that match
-        let needle = self.search.to_lowercase();
+        let finder = chebrium::find::Finder::new(&self.search).sound_from(2);
         let folder = self.folder.checked_sub(1).and_then(|i| self.folders.get(i)).cloned();
         let shown: Vec<usize> = (0..self.chats.list.len())
             .filter(|&i| {
                 let c = &self.chats.list[i];
-                folder.as_ref().map_or(true, |f| f.matches(c)) && (needle.is_empty() || c.title.to_lowercase().contains(&needle))
+                folder.as_ref().map_or(true, |f| f.matches(c)) && finder.matches(&c.title)
             })
             .collect();
         let list = [panel[0], LIST_TOP, panel[2], (h - 8.0 - FOOT_H - LIST_TOP).max(ROW_H)];

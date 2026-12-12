@@ -11,6 +11,7 @@
 
 use crate::style::{Controls, ControlKind, SwitchLook};
 use crate::ui::texture::{from_oklch, oklch};
+use crate::draw::Align;
 use crate::ui::Ui;
 
 /// The spacing scale, on a 4 px grid.
@@ -283,5 +284,77 @@ mod tests {
         assert_eq!(t.elevated(0), t.surface);
         assert_eq!(t.elevated(5), t.container_high);
         assert!(lum(t.elevated(2)) > lum(t.elevated(1)));
+    }
+}
+
+/// Compact tabs, for the pages of one place: a small pill of signs, centred, where only the open one has its name, in
+/// the accent, and the others tell theirs under the pointer. The widths glide from one tab to the next.
+///
+/// The caller keeps the `TabPill` for as long as the tabs are on screen.
+#[derive(Default)]
+pub struct TabPill {
+    /// the tabs drawn last, by name, with each one's width on its way
+    widths: Vec<(String, f32)>,
+}
+
+impl TabPill {
+    /// How tall the pill is.
+    pub const HEIGHT: f32 = TARGET;
+    /// A closed tab.
+    const TAB: f32 = 46.0;
+
+    /// Draw `tabs` (sign, name) in the middle of `r`, `open` being the chosen one; returns the one that was clicked.
+    pub fn draw(&mut self, ui: &mut Ui<'_>, r: [f32; 4], tabs: &[(&str, &str)], open: usize) -> Option<usize> {
+        let (ink, accent, h) = (ui.ink, ui.accent, Self::HEIGHT);
+        let full: Vec<f32> = tabs.iter().map(|&(_, name)| Self::TAB + space::M + ui.measure(name, text::BODY.0, true)).collect();
+        let want = |i: usize| if i == open { full[i] } else { Self::TAB };
+        // (another set of tabs starts as it should be, without sliding there)
+        if self.widths.len() != tabs.len() || self.widths.iter().zip(tabs).any(|(w, t)| w.0 != t.1) {
+            self.widths = tabs.iter().enumerate().map(|(i, t)| (t.1.to_string(), want(i))).collect();
+        }
+        let glide = 1.0 - (-16.0 * ui.dt).exp();
+        for (i, w) in self.widths.iter_mut().enumerate() {
+            w.1 += (want(i) - w.1) * glide;
+            if (want(i) - w.1).abs() < 0.3 {
+                w.1 = want(i);
+            }
+        }
+        let total: f32 = self.widths.iter().map(|w| w.1).sum::<f32>() + 2.0 * space::XS;
+        let mut x = (r[0] + (r[2] - total) / 2.0).round();
+        // an opaque bed, so a page can scroll under it
+        ui.fill([x, r[1], total, h], h / 2.0, Tonal::new(accent, ui.dark).container, 1.0);
+        x += space::XS;
+        let (mut clicked, mut hint) = (None, None);
+        for (i, (&(icon, name), w)) in tabs.iter().zip(&self.widths).enumerate() {
+            let c = [x, r[1] + space::XS, w.1, h - 2.0 * space::XS];
+            let hov = ui.hit(c);
+            let mid = c[1] + c[3] / 2.0;
+            if i == open {
+                ui.fill(c, c[3] / 2.0, accent, 1.0);
+                ui.glyph(x + 22.0, mid, 17.0, icon, [1.0; 3], 1.0);
+                // (the name shows once there is room for it)
+                if w.1 > full[i] - space::S {
+                    ui.text(x + 40.0, mid + 4.5, name, text::BODY.0, true, [1.0; 3], 1.0, Align::Left);
+                }
+            } else {
+                if hov {
+                    ui.fill(c, c[3] / 2.0, ink, 0.08);
+                    ui.want_cursor(crate::ui::Cursor::Pointer);
+                    hint = Some((x + w.1 / 2.0, name));
+                    if ui.click {
+                        clicked = Some(i);
+                    }
+                }
+                ui.glyph(x + w.1 / 2.0, mid, 17.0, icon, ink, if hov { 0.95 } else { 0.7 });
+            }
+            x += w.1;
+        }
+        // the name of a closed tab under the pointer
+        if let Some((cx, name)) = hint {
+            let w = ui.measure(name, text::LABEL.0, false) + 18.0;
+            ui.fill([cx - w / 2.0, r[1] + h + space::XS, w, 24.0], radius::S, ink, 0.92);
+            ui.text(cx, r[1] + h + space::XS + 16.0, name, text::LABEL.0, false, if ui.dark { [0.08; 3] } else { [1.0; 3] }, 1.0, Align::Center);
+        }
+        clicked
     }
 }

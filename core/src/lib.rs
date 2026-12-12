@@ -12,6 +12,7 @@ pub mod appscope;
 pub mod archive;
 pub mod colour;
 pub mod cutout;
+pub mod disks;
 pub mod files;
 pub mod fsops;
 pub mod gpu;

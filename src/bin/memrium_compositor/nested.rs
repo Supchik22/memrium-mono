@@ -143,8 +143,9 @@ pub fn apply_test_hooks(state: &mut State, args: &mut Args, socket: &str) {
         Ok("edit") => state.panel_edit = Some(0),
         Ok("add") => {
             state.add_widget(0, "button");
-            state.panel_menu_command(7011, 0, None);
-            state.panel_menu_command(7010 + 2, 0, None);
+            // Background: Solid, then Gradient blur
+            state.panel_menu_command(7200 + 2 * 16 + 2, 0, None);
+            state.panel_menu_command(7200 + 2 * 16 + 3, 0, None);
         }
         Ok("menu") => {
             state.mouse = [1560.0, 20.0];
@@ -273,6 +274,7 @@ impl ApplicationHandler for App {
         state.start_notifications();
         state.tray.start();
         state.appmenu.start();
+        state.settings_service.start();
         state.start_xwayland(calloop.handle());
         window.request_redraw();
         // take the keyboard's shortcuts from the desktop around, as a virtual machine does (MEMRIUM_NO_GRAB=1 does not)

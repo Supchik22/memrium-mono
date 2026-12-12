@@ -71,6 +71,7 @@ draws nothing.
 | `record` | the frame store behind `app`: widgets are recorded, an unchanged frame is skipped, a change repaints only its box |
 | `picture` | decoded pictures and video frames drawn scaled and cropped (bilinear, with mips so shrinking stays clean) |
 | `input`, `style` | keys the widgets understand, ink and accent colours |
+| `find` | the search every program shares: finds across alphabets (`kadanov` → "Каданов"), by sound, and forgives a wrong keyboard layout (`rflfyjd`) |
 | `app` | the window runtime for a program: one `App` impl and `app::run`; redraws only on input and while animating |
 
 More in [`chebrium/README.md`](chebrium/README.md).

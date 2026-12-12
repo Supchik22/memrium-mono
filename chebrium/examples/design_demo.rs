@@ -6,7 +6,7 @@
 
 use chebrium::app::{self, App, Config, Host};
 use chebrium::canvas::Canvas;
-use chebrium::design::{self, motion, radius, space, text, Tonal, Variant};
+use chebrium::design::{self, motion, radius, space, text, TabPill, Tonal, Variant};
 use chebrium::draw::Align;
 use chebrium::soft::{Gfx, SoftDraw};
 use chebrium::style::Style;
@@ -26,6 +26,8 @@ struct Demo {
     check: bool,
     radio: usize,
     seg: usize,
+    tabs: TabPill,
+    tab: usize,
     volume: f32,
     name: String,
     /// one value and one switch per variant
@@ -37,7 +39,7 @@ struct Demo {
 
 impl Demo {
     fn new() -> Demo {
-        Demo { dark: std::env::var_os("DEMO_DARK").is_some() as usize, accent: 0, sync: true, wifi: false, check: true, radio: 0, seg: 1, volume: 62.0, name: "Memrium".into(), levels: [62.0, 40.0, 70.0, 55.0, 60.0, 45.0, 66.0], flags: [true; 7], played: None }
+        Demo { dark: std::env::var_os("DEMO_DARK").is_some() as usize, accent: 0, sync: true, wifi: false, check: true, radio: 0, seg: 1, tabs: TabPill::default(), tab: 2, volume: 62.0, name: "Memrium".into(), levels: [62.0, 40.0, 70.0, 55.0, 60.0, 45.0, 66.0], flags: [true; 7], played: None }
     }
 }
 
@@ -249,6 +251,10 @@ fn page(ui: &mut Ui<'_>, v: &mut Demo) {
         }
     }
     ui.segmented([W as f32 - space::XL - 190.0, 27.0, 190.0, design::CONTROL], &["Light", "Dark"], &mut v.dark);
+    let pages = [("layers", "Themes"), ("palette", "Colours"), ("sliders-horizontal", "Controls"), ("droplet", "Glass"), ("shapes", "Icons")];
+    if let Some(i) = v.tabs.draw(ui, [0.0, 24.0, W as f32, TabPill::HEIGHT], &pages, v.tab) {
+        v.tab = i;
+    }
 
     let (y, h) = (88.0, H as f32 - 88.0 - space::XL);
     let w = (W as f32 - 2.0 * space::XL - 3.0 * space::L) / 4.0;

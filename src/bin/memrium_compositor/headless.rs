@@ -51,6 +51,7 @@ pub fn run(mut args: Args) {
     state.start_notifications();
     state.tray.start();
     state.appmenu.start();
+    state.settings_service.start();
     state.start_xwayland(calloop.handle());
 
     // test hook: `MEMRIUM_VMON=1` offers the phone's monitor here too (a program connects to its socket)

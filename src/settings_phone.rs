@@ -34,7 +34,8 @@ pub(super) fn page_phone(ui: &mut Ui, x: f32, y: f32, cw: f32, st: &mut PhonePag
         let picking = st.picking.as_deref() == Some(package.as_str());
         let offered: Vec<(String, String)> = if picking {
             let q = st.query.to_lowercase();
-            st.programs.iter().filter(|(i, n)| q.is_empty() || n.to_lowercase().contains(&q) || i.to_lowercase().contains(&q)).take(OFFERED).cloned().collect()
+            let finder = chebrium::find::Finder::new(&st.query).sound_from(2);
+            st.programs.iter().filter(|(i, n)| q.is_empty() || n.to_lowercase().contains(&q) || i.to_lowercase().contains(&q) || finder.matches(n)).take(OFFERED).cloned().collect()
         } else {
             Vec::new()
         };

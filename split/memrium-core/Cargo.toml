@@ -17,6 +17,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
 libc = "0.2"
+# the drives (disks.rs): UDisks over the system bus
+zbus = "5"
 # the icon renderer on the graphics card (iconrender/gpu.rs)
 wgpu = { version = "25" }
 pollster = "0.4"

@@ -287,6 +287,22 @@ Your own drawing on the card — `chebrium::scene` (feature `gpu`)
 - Keep a module per feature next to `main.rs` (`src/bin/<app>/<module>.rs`, `mod x;`) instead of growing `main.rs`
   (memrium_icons main.rs is already ~3800 lines).
 
+### Searching a list: `chebrium::find`
+
+Do not filter a list with `to_lowercase().contains(..)`: that misses `kadanov` for "Каданов" and every word typed in
+the wrong keyboard layout. Every list a person types into uses `Finder`, so all the programs agree:
+
+```rust
+let finder = chebrium::find::Finder::new(&self.search);       // once per change of the text
+let shown: Vec<usize> = finder.rank(&names);                  // matching indices, best first
+let ok = finder.matches(&format!("{} {}", title, artist));    // or one text at a time
+```
+
+`score` is 0 for no match; as written beats by sound, the start of a word beats the middle. An empty search matches
+everything (`is_empty`). Texts that belong together (a song's title, artist and album) go in as one string. On the
+phone, `MusicActivity.best(typed, texts)` asks the same code over JNI (`nativeScores`). `find::skeleton` is the sound of
+a text, if you need to index by it.
+
 ## 12. Desktop widgets that are programs of their own
 
 A widget on the desktop does not have to be compiled into the shell. Any chebrium app can be one; the shell starts it, puts

@@ -101,6 +101,7 @@ impl Covers {
         std::thread::spawn(move || {
             for (key, path) in asked {
                 let px = load(&key, &path);
+                eprintln!("covers: loaded {:?} ({})", key.replace('\u{1}', " / "), if px.is_some() { "found" } else { "none" });
                 if tell.send((key, px)).is_err() {
                     break;
                 }
@@ -118,6 +119,7 @@ impl Covers {
             Some(Slot::Asked) => None,
             None => {
                 if let Some(ask) = &self.ask {
+                    eprintln!("covers: asked for {:?}", key.replace('\u{1}', " / "));
                     if ask.send((key.to_string(), path.to_path_buf())).is_ok() {
                         self.slots.insert(key.to_string(), Slot::Asked);
                     }
@@ -145,6 +147,7 @@ impl Covers {
                     (Arc::new(Pic::from_rgba(SIDE, SIDE, &px)), tone)
                 });
                 any |= pic.is_some();
+                eprintln!("covers: taken in {:?}, redraw={}", key.replace('\u{1}', " / "), pic.is_some());
                 self.slots.insert(key, Slot::Done(pic));
             }
         }

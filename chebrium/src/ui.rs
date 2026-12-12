@@ -295,7 +295,7 @@ pub struct Ui<'a> {
     pub changed: bool,
     anim: &'a mut Anims,
     cursor: &'a mut Cursor,
-    dt: f32,
+    pub(crate) dt: f32,
 }
 
 impl<'a> Ui<'a> {

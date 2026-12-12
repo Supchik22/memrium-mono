@@ -45,6 +45,10 @@ shape = "strip"
 left = ["logo", "workspaces", "title"]
 right = ["keyboard", "volume", "wifi", "battery", "control-center", "clock"]
 
+# the grid of apps on Alt+Space (the search is on Super+S whatever this says)
+[launcher]
+style = "launchpad"
+
 # quick: a tiling desktop should not make one wait
 [animations]
 speed = 1.6

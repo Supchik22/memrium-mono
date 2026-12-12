@@ -2,6 +2,7 @@
 //! first, deeper matches stream in after it), stays on the folder's disk, skips hidden folders unless they are shown,
 //! and stops at a few thousand matches. A new query or leaving the folder stops the walk.
 
+use chebrium::find::Finder;
 use chebrium::app::Waker;
 use memrium_core::fsops::Entry;
 use std::collections::VecDeque;
@@ -29,14 +30,16 @@ pub struct Search {
     pub taken: usize,
 }
 
-/// Whether a name matches: every word of the query is in it (case does not matter).
-pub fn matches(name: &str, words: &[String]) -> bool {
-    let n = name.to_lowercase();
-    words.iter().all(|w| n.contains(w.as_str()))
+/// Whether a name matches: every word of the query is in it (case does not matter; Latin finds Cyrillic and back, see
+/// `chebrium::find`).
+pub fn matches(name: &str, words: &Finder) -> bool {
+    words.matches(name)
 }
 
-pub fn words(query: &str) -> Vec<String> {
-    query.split_whitespace().map(str::to_lowercase).collect()
+/// The query as a search. A word under three letters has to be in the name as written: in a folder tree, sound alone
+/// would find far too much.
+pub fn words(query: &str) -> Finder {
+    Finder::new(query).sound_from(3)
 }
 
 impl Search {
@@ -86,7 +89,7 @@ fn dev(p: &Path) -> Option<u64> {
     std::fs::symlink_metadata(p).map(|m| m.dev()).ok()
 }
 
-fn walk(root: &Path, words: &[String], hidden: bool, sh: &Shared, waker: Option<&Waker>) {
+fn walk(root: &Path, words: &Finder, hidden: bool, sh: &Shared, waker: Option<&Waker>) {
     let disk = dev(root);
     let mut queue: VecDeque<PathBuf> = VecDeque::from([root.to_path_buf()]);
     let mut batch: Vec<Entry> = Vec::new();
@@ -163,6 +166,10 @@ mod tests {
         let names: Vec<String> = s.take_new().into_iter().map(|e| e.name).collect();
         assert_eq!(names, vec!["Report one.txt", "report two.md"]);
         assert!(matches("My Holiday Photo.jpg", &words("photo holiday")));
+        // across the alphabets, but a word of one or two letters only as written
+        assert!(matches("Жадан - Рогань.opus", &words("zhadan rohan")));
+        assert!(!matches("Жадан.opus", &words("zh")));
+        assert!(matches("Жадан.opus", &words("ж")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

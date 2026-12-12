@@ -362,7 +362,8 @@ pub(super) fn page_programs(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, 
     let mut py = y0 + 30.0 + ROW + 6.0;
     let q = new_name.trim().to_lowercase();
     let mut picked = None;
-    for a in installed_apps().iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q)).take(PICK_ROWS) {
+    let finder = chebrium::find::Finder::new(&q).sound_from(2);
+    for a in installed_apps().iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q) || finder.matches(&a.name)).take(PICK_ROWS) {
         let key = if a.wm_class.is_empty() { a.id.clone() } else { a.wm_class.clone() };
         let have = rules.rules().iter().any(|r| r.name == key.to_lowercase());
         match (ctx.app_icon)(&a.id) {

@@ -49,7 +49,8 @@ fn wave(ui: &mut Ui<'_>, x0: f32, x1: f32, y: f32, amp: f32, phase: f32, thick: 
     while x <= x1 {
         let calm = ((x - x0).min(x1 - x) / 12.0).clamp(0.0, 1.0);
         dot(ui, x, y + ((x - x0) * TAU / 24.0 - phase).sin() * amp * calm, thick / 2.0, c);
-        x += 0.8;
+        // (every dot is a shape the renderer has to go through: no closer than the stroke needs to look whole)
+        x += thick * 0.4;
     }
 }
 

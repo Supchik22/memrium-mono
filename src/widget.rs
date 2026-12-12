@@ -174,6 +174,75 @@ pub enum BarSurface {
     Glass,
 }
 
+/// One thing about a panel that is chosen from a short list. It is written once here: the right-click menu and the Panels
+/// page are both made from this table, so they offer the same things in the same words.
+pub struct PanelProp {
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub choices: &'static [&'static str],
+    /// which choice the panel has now (`MenubarStyle`: the theme's menu bar, which a panel without a look of its own follows)
+    pub get: fn(&BarConfig, &crate::theme::MenubarStyle) -> usize,
+    pub set: fn(&mut BarConfig, &mut crate::theme::MenubarStyle, usize),
+    /// whether it means anything for this panel
+    pub shown: fn(&BarConfig) -> bool,
+}
+
+const EDGES: [crate::theme::Edge; 4] = [crate::theme::Edge::Top, crate::theme::Edge::Bottom, crate::theme::Edge::Left, crate::theme::Edge::Right];
+const KINDS: [crate::theme::MenubarKind; 4] = [crate::theme::MenubarKind::Glass, crate::theme::MenubarKind::Solid, crate::theme::MenubarKind::Fade, crate::theme::MenubarKind::Clear];
+
+pub const PANEL_PROPS: [PanelProp; 4] = [
+    PanelProp {
+        name: "Position",
+        icon: "move",
+        choices: &["Top", "Bottom", "Left", "Right"],
+        get: |b, _| EDGES.iter().position(|e| *e == b.edge).unwrap_or(0),
+        set: |b, _, i| b.edge = EDGES[i.min(3)],
+        shown: |_| true,
+    },
+    PanelProp {
+        name: "Shape",
+        icon: "panel-top",
+        choices: &["Full width", "Floating"],
+        get: |b, _| (b.shape == BarShape::Floating) as usize,
+        set: |b, _, i| b.shape = if i == 0 { BarShape::Strip } else { BarShape::Floating },
+        shown: |_| true,
+    },
+    // a glass panel with its own radius, or a band whose material is chosen: one list for what the panel is made of
+    PanelProp {
+        name: "Background",
+        icon: "layers",
+        choices: &["Glass panel", "Glass band", "Solid", "Gradient blur", "None"],
+        get: |b, mb| {
+            if b.surface == BarSurface::Glass {
+                return 0;
+            }
+            1 + KINDS.iter().position(|k| *k == b.look.as_ref().unwrap_or(mb).kind).unwrap_or(0)
+        },
+        set: |b, mb, i| {
+            if i == 0 {
+                b.surface = BarSurface::Glass;
+                return;
+            }
+            b.surface = BarSurface::Look;
+            let kind = KINDS[(i - 1).min(3)];
+            // (a panel with no look of its own takes the theme's: the choice is made there, as it always was)
+            match &mut b.look {
+                Some(l) => l.kind = kind,
+                None => mb.kind = kind,
+            }
+        },
+        shown: |b| b.shape == BarShape::Strip,
+    },
+    PanelProp {
+        name: "Auto-hide",
+        icon: "eye",
+        choices: &["Off", "At the edge"],
+        get: |b, _| (b.autohide != AutoHide::Off) as usize,
+        set: |b, _, i| b.autohide = if i == 0 { AutoHide::Off } else { AutoHide::Always },
+        shown: |_| true,
+    },
+];
+
 /// When a bar gets out of the way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

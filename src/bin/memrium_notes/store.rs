@@ -422,11 +422,13 @@ impl Store {
 
     /// The notes matching `query` (words that must all be found; `#word` must be a tag), among `notes`.
     pub fn matches(n: &Note, query: &str) -> bool {
+        // (a word's title is found across the alphabets, by sound; the text only as it is written: sound over a whole
+        // note would find nearly everything)
         query.split_whitespace().all(|w| {
             let w = w.to_lowercase();
             match w.strip_prefix('#') {
                 Some(t) if !t.is_empty() => n.tags.iter().any(|x| x == t || x.starts_with(&format!("{t}/"))),
-                _ => n.lower.contains(&w) || n.title.to_lowercase().contains(&w),
+                _ => n.lower.contains(&w) || n.title.to_lowercase().contains(&w) || chebrium::find::Finder::new(&w).sound_from(3).matches(&n.title),
             }
         })
     }

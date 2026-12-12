@@ -159,8 +159,8 @@ fn rainbow(ui: &mut Ui, cx: f32, cy: f32) {
     ui.fill([cx - 5.0, cy - 5.0, 10.0, 10.0], 5.0, [1.0; 3], 0.9);
 }
 
-pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, hsv: &mut Option<[f32; 3]>, open: &mut bool, gtk_note: &mut String) {
-    ui.text(x, y + 52.0, "Appearance", 22.0, true, ui.ink, 0.97, Align::Left);
+pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, hsv: &mut Option<[f32; 3]>, open: &mut bool) {
+    ui.text(x, y + 52.0, "Colours", 22.0, true, ui.ink, 0.97, Align::Left);
     let gy = y + 76.0;
     group(ui, [x, gy, cw, 314.0]);
     let (px, pw) = (x + 16.0, cw - 32.0);
@@ -268,43 +268,56 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
             ui.changed = true;
         }
     }
+}
 
+/// How the controls look: the style file, or, without one, each part chosen by hand; then what other programs get.
+pub(super) fn page_controls(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, gtk_note: &mut String) {
+    ui.text(x, y + 52.0, "Controls", 22.0, true, ui.ink, 0.97, Align::Left);
+    let (px, pw) = (x + 16.0, cw - 32.0);
     // ---- the style file: one chosen look for every program, and its measures to turn
-    let top = sy + 232.0 + 16.0;
+    let top = y + 76.0;
     let cy = top + style_file(ui, ctx, x, top, cw) + 16.0;
-    group(ui, [x, cy, cw, 418.0 + 6.0 * 46.0 + 2.0 * 34.0 + 332.0]);
-    ui.section(px, cy + 26.0, "CONTROLS");
-    let c = &mut ctx.theme.ui.controls;
-    let mut f = Form::new(px, cy + 60.0, pw, 46.0);
-    // a whole look in one go: the controls of Memrium Design (flat tonal fills, a handle slider, pill buttons, filled fields)
-    let mut preset = 0u8;
-    if f.pick(ui, "Preset", &mut preset, &[(0, "Custom"), (1, "Memrium Design"), (2, "Adwaita")]) && preset != 0 {
-        *c = if preset == 2 { crate::theme::ControlStyle::adwaita() } else { crate::theme::ControlStyle::memrium_design() };
-    }
-    f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Mono, "Mono"), (ControlLook::Jelly, "Jelly")]);
-    // the shape is a preset of the two sliders below and of the corner smoothing of the whole desktop: a squircle is a rounded square whose
-    // corners bend in gradually (not a circle's arc)
-    let corners = &mut ctx.theme.ui.corners;
-    let mut shape = control_shape(c.round, *corners);
-    if f.pick(ui, "Shape", &mut shape, &[(0, "Pill"), (1, "Squircle"), (2, "Rounded"), (3, "Square")]) {
-        let (round, smooth) = shape_values(shape, *corners);
-        c.round = round;
-        *corners = smooth;
-    }
-    f.pick(ui, "Mono flavour", &mut c.flavour, &[(ControlFlavour::Plain, "Plain"), (ControlFlavour::Halo, "Halo"), (ControlFlavour::Edge, "Edge"), (ControlFlavour::Aurora, "Aurora"), (ControlFlavour::Line, "Line"), (ControlFlavour::Tint, "Tint")]);
-    for (i, p) in chebrium::style::PARTS.iter().enumerate() {
-        let looks: Vec<(u8, &str)> = p.2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
-        f.pick(ui, p.1, &mut c.parts[i], &looks);
-    }
-    f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick"), (ControlSwitch::Drop, "Drop"), (ControlSwitch::Wave, "Wave"), (ControlSwitch::Comb, "Comb"), (ControlSwitch::Beads, "Beads"), (ControlSwitch::Orbit, "Arc"), (ControlSwitch::Ink, "Ink")]);
-    f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
-    f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");
-    f.slider(ui, "Thickness", &mut c.thickness, 0.0, 1.0, "");
-    f.pick(ui, "Chosen segment", &mut c.accent_pick, &[(false, "Light"), (true, "Accent")]);
-    f.toggle(ui, "Several accent colours", &mut c.multi);
-    separator(ui, x, f.y - 14.0, cw);
-    ui.section(px, f.y + 12.0, "GTK THEME");
-    f.skip(30.0);
+    // with a style file the choices below would change nothing, so they are not offered
+    let gy = if chebrium::stylesheet::active().is_some() {
+        ui.text(px, cy + 6.0, "The style file sets the controls. Choose Off above to pick each part by hand.", 12.0, false, ui.ink, 0.55, Align::Left);
+        cy + 26.0
+    } else {
+        let tall = 60.0 + (10 + chebrium::style::PARTS.len()) as f32 * 46.0 + 2.0 * 34.0 - 14.0;
+        group(ui, [x, cy, cw, tall]);
+        ui.section(px, cy + 26.0, "CONTROLS");
+        let c = &mut ctx.theme.ui.controls;
+        let mut f = Form::new(px, cy + 60.0, pw, 46.0);
+        // a whole look in one go: the controls of Memrium Design (flat tonal fills, a handle slider, pill buttons, filled fields)
+        let mut preset = 0u8;
+        if f.pick(ui, "Preset", &mut preset, &[(0, "Custom"), (1, "Memrium Design"), (2, "Adwaita")]) && preset != 0 {
+            *c = if preset == 2 { crate::theme::ControlStyle::adwaita() } else { crate::theme::ControlStyle::memrium_design() };
+        }
+        f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Mono, "Mono"), (ControlLook::Jelly, "Jelly")]);
+        // the shape is a preset of the two sliders below and of the corner smoothing of the whole desktop: a squircle is a rounded square whose
+        // corners bend in gradually (not a circle's arc)
+        let corners = &mut ctx.theme.ui.corners;
+        let mut shape = control_shape(c.round, *corners);
+        if f.pick(ui, "Shape", &mut shape, &[(0, "Pill"), (1, "Squircle"), (2, "Rounded"), (3, "Square")]) {
+            let (round, smooth) = shape_values(shape, *corners);
+            c.round = round;
+            *corners = smooth;
+        }
+        f.pick(ui, "Mono flavour", &mut c.flavour, &[(ControlFlavour::Plain, "Plain"), (ControlFlavour::Halo, "Halo"), (ControlFlavour::Edge, "Edge"), (ControlFlavour::Aurora, "Aurora"), (ControlFlavour::Line, "Line"), (ControlFlavour::Tint, "Tint")]);
+        for (i, p) in chebrium::style::PARTS.iter().enumerate() {
+            let looks: Vec<(u8, &str)> = p.2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
+            f.pick(ui, p.1, &mut c.parts[i], &looks);
+        }
+        f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick"), (ControlSwitch::Drop, "Drop"), (ControlSwitch::Wave, "Wave"), (ControlSwitch::Comb, "Comb"), (ControlSwitch::Beads, "Beads"), (ControlSwitch::Orbit, "Arc"), (ControlSwitch::Ink, "Ink")]);
+        f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
+        f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");
+        f.slider(ui, "Thickness", &mut c.thickness, 0.0, 1.0, "");
+        f.pick(ui, "Chosen segment", &mut c.accent_pick, &[(false, "Light"), (true, "Accent")]);
+        f.toggle(ui, "Several accent colours", &mut c.multi);
+        cy + tall + 16.0
+    };
+    group(ui, [x, gy, cw, 320.0]);
+    ui.section(px, gy + 26.0, "GTK THEME");
+    let mut f = Form::new(px, gy + 60.0, pw, 46.0);
     ui.row(px, f.y, "Take light or dark and the accent");
     if ui.button([x + cw - 16.0 - 176.0, f.y - 15.0, 176.0, 30.0], "Take from the GTK theme", false) {
         *gtk_note = match crate::gtk::read() {

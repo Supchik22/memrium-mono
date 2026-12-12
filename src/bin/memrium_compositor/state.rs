@@ -611,6 +611,8 @@ pub struct State {
     pub bars: Vec<Bar>,
     /// the panel being edited (widgets draggable / removable)
     pub panel_edit: Option<usize>,
+    /// where the Architect mode menu was opened, so it can come back after a choice
+    pub arch_at: [f32; 2],
     pub panel_drag: Option<crate::panels::PanelDrag>,
     pub fileicons: crate::fileicons::IconCache,
     pub desktop: memrium_de::desktop::Desktop,
@@ -777,6 +779,8 @@ pub struct State {
     pub tray_expanded: bool,
     /// the menu bar's service for programs, and the program whose menu is open
     pub appmenu: crate::appmenu_service::AppMenuService,
+    /// the state and the changes of the Settings program (`settings_service.rs`)
+    pub settings_service: crate::settings_service::SettingsService,
     /// what was last handed to other programs (see `appstyle.rs`)
     pub appstyle_last: Option<crate::appstyle::AppStyle>,
     /// the events being handled come from the desktop's icons (see `handle_desktop_events`)
@@ -5428,6 +5432,16 @@ impl State {
                 self.invalidate();
             }
         }
+        // what the Settings program sent over D-Bus is treated as the built-in window's changes are
+        let (remote_theme, remote_config, remote_actions) = self.settings_service.take();
+        if let Some(cfg) = remote_config {
+            self.merge_settings_config(cfg);
+        }
+        if let Some(theme) = remote_theme.filter(|t| *t != self.base_theme) {
+            self.pending_theme = Some(theme);
+        }
+        self.pending_actions.extend(remote_actions.iter().filter_map(|(name, arg)| crate::settings_service::action_of(name, arg)));
+        self.settings_service.publish(&self.base_theme, &self.config, &self.config.theme, &self.presets, &self.config.language);
         if let Some(theme) = self.pending_theme.take() {
             self.apply_theme(theme);
         }
@@ -5508,6 +5522,38 @@ impl State {
                 self.config.save();
                 self.cfg_dirty = None;
             }
+        }
+    }
+
+    /// A changed copy of the config from the Settings pages (the built-in window or the program): keep what changed.
+    pub fn merge_settings_config(&mut self, mut cfg: memrium_de::theme::Config) {
+        let tidy = |k: &mut memrium_de::keys::KeyBinds| k.commands.retain(|c| !(c.keys.trim().is_empty() && c.run.trim().is_empty()));
+        tidy(&mut cfg.keys);
+        let mut had = self.config.keys.clone();
+        tidy(&mut had);
+        if cfg.screenshots != self.config.screenshots || cfg.power != self.config.power || cfg.keys != had || cfg.weather_city != self.config.weather_city || cfg.display != self.config.display || cfg.input != self.config.input || cfg.notifications != self.config.notifications || cfg.desktop != self.config.desktop || cfg.osd != self.config.osd || cfg.privacy != self.config.privacy || cfg.tiling != self.config.tiling {
+            self.desktop.prefs = cfg.desktop.clone();
+            self.config.desktop = cfg.desktop;
+            self.config.screenshots = cfg.screenshots;
+            self.config.power = cfg.power;
+            self.config.tiling = cfg.tiling;
+            memrium_de::keys::set_style(&cfg.keys.style);
+            self.config.keys = cfg.keys;
+            self.config.weather_city = cfg.weather_city;
+            self.config.notifications = cfg.notifications;
+            // (the Indicator page: without this its changes were thrown away the next frame)
+            self.config.osd = cfg.osd;
+            // (Privacy: camera, reactions, search by meaning; likewise thrown away before)
+            self.config.privacy = cfg.privacy;
+            self.config.display = cfg.display;
+            // pointer speed and the like reach the devices on the next turn of the session's loop
+            self.input_dirty = cfg.input != self.config.input;
+            let keymap_was = memrium_de::input::xkb_settings(&self.config.input);
+            self.config.input = cfg.input;
+            if memrium_de::input::xkb_settings(&self.config.input) != keymap_was {
+                self.apply_keymap();
+            }
+            self.cfg_dirty = Some(Instant::now());
         }
     }
 
@@ -5674,34 +5720,7 @@ impl State {
                     }
                 }
                 // the pages edit a copy of the config; keep what changed
-                let tidy = |k: &mut memrium_de::keys::KeyBinds| k.commands.retain(|c| !(c.keys.trim().is_empty() && c.run.trim().is_empty()));
-                tidy(&mut cfg.keys);
-                let mut had = self.config.keys.clone();
-                tidy(&mut had);
-                if cfg.screenshots != self.config.screenshots || cfg.power != self.config.power || cfg.keys != had || cfg.weather_city != self.config.weather_city || cfg.display != self.config.display || cfg.input != self.config.input || cfg.notifications != self.config.notifications || cfg.desktop != self.config.desktop || cfg.osd != self.config.osd || cfg.privacy != self.config.privacy || cfg.tiling != self.config.tiling {
-                    self.desktop.prefs = cfg.desktop.clone();
-                    self.config.desktop = cfg.desktop;
-                    self.config.screenshots = cfg.screenshots;
-                    self.config.power = cfg.power;
-                    self.config.tiling = cfg.tiling;
-                    memrium_de::keys::set_style(&cfg.keys.style);
-                    self.config.keys = cfg.keys;
-                    self.config.weather_city = cfg.weather_city;
-                    self.config.notifications = cfg.notifications;
-                    // (the Indicator page: without this its changes were thrown away the next frame)
-                    self.config.osd = cfg.osd;
-                    // (Privacy: camera, reactions, search by meaning; likewise thrown away before)
-                    self.config.privacy = cfg.privacy;
-                    self.config.display = cfg.display;
-                    // pointer speed and the like reach the devices on the next turn of the session's loop
-                    self.input_dirty = cfg.input != self.config.input;
-                    let keymap_was = memrium_de::input::xkb_settings(&self.config.input);
-                    self.config.input = cfg.input;
-                    if memrium_de::input::xkb_settings(&self.config.input) != keymap_was {
-                        self.apply_keymap();
-                    }
-                    self.cfg_dirty = Some(Instant::now());
-                }
+                self.merge_settings_config(cfg);
                 panels.extend(cp);
                 panels.extend(self.renderer.label_panels(&cl));
                 if theme != self.base_theme {

@@ -80,6 +80,26 @@ public class MusicActivity extends Activity {
     /** The colour of a cover's RGBA pixels as `music-core` picks it (the computer asks the same); 0 for a grey one. */
     private static native int nativeTone(byte[] rgba);
 
+    /** How well each text answers what was typed (0 none), by the search every Memrium program shares. */
+    private static native int[] nativeScores(String query, String[] texts);
+
+    /** The indices of `texts` that answer `typed`, best first; all of them for nothing typed. */
+    private static List<Integer> best(String typed, List<String> texts) {
+        List<Integer> out = new ArrayList<>();
+        int[] score = null;
+        try {
+            score = nativeScores(typed, texts.toArray(new String[0]));
+        } catch (Throwable e) {
+            // (no native library: a plain search)
+        }
+        for (int i = 0; i < texts.size(); i++) {
+            if (score != null ? score[i] > 0 : texts.get(i).toLowerCase(Locale.ROOT).contains(typed.toLowerCase(Locale.ROOT))) out.add(i);
+        }
+        final int[] sc = score;
+        if (sc != null) out.sort((a, b) -> sc[b] - sc[a]);
+        return out;
+    }
+
     /** A cover from `music-core`, made about `side` pixels across. */
     static Bitmap ownCover(String path, int side) {
         if (path.isEmpty()) return null;
@@ -119,6 +139,29 @@ public class MusicActivity extends Activity {
     /** A list opened from Albums or Artists: its title and its songs; null for the tab itself. */
     private String openTitle;
     private List<Song> openSongs;
+    /** The artist whose page is open (the list is then laid out like a streaming service's), or null. */
+    private String artistPage;
+
+    /** The top of an artist's page, and the small headings between its parts. */
+    private static final class Hero {
+        final String name;
+        final List<Song> songs;
+        final int albums;
+
+        Hero(String name, List<Song> songs, int albums) {
+            this.name = name;
+            this.songs = songs;
+            this.albums = albums;
+        }
+    }
+
+    private static final class Label {
+        final String text;
+
+        Label(String text) {
+            this.text = text;
+        }
+    }
 
     private SharedPreferences prefs;
     /** The player shows a record instead of the cover (Settings). */
@@ -132,6 +175,11 @@ public class MusicActivity extends Activity {
     private int tone;
     private FrameLayout root;
     private LinearLayout column;
+    /** The search: the field under the title, what is typed in it, and whether it is open. */
+    private LinearLayout searchRow;
+    private android.widget.EditText searchField;
+    private String query = "";
+    private boolean searching;
     private LinearLayout tabs;
     private LinearLayout back;
     private TextView backTitle;
@@ -155,14 +203,14 @@ public class MusicActivity extends Activity {
     private ImageView tileCover;
     private Vinyl tileVinyl;
     private ImageView nowCover, nowPlay, nowShuffle, nowRepeat;
-    private TextView nowTitle, nowArtist, nowAt, nowLength;
+    private TextView nowTitle, nowArtist, nowAlbum, nowDot, nowAt, nowLength;
     private Wave nowSeek;
     private boolean seeking;
 
     /** The span of the Statistics page: 0 month, 1 year, 2 all time. */
     private int spanKind = 1, spanYear, spanMonth;
 
-    private final LruCache<Long, Bitmap> covers = new LruCache<Long, Bitmap>(24 << 20) {
+    private final LruCache<Long, Bitmap> covers = new LruCache<Long, Bitmap>(64 << 20) {
         @Override
         protected int sizeOf(Long key, Bitmap b) {
             return b.getByteCount();
@@ -172,7 +220,7 @@ public class MusicActivity extends Activity {
     private FrameLayout content;
     private FrameLayout nowCoverBox;
     private final Set<Long> asked = new HashSet<>();
-    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private final ExecutorService loader = Executors.newFixedThreadPool(3);
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -211,8 +259,44 @@ public class MusicActivity extends Activity {
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(look.dp(48), look.dp(48));
         gl.setMargins(0, look.dp(12), look.dp(10), 0);
+        LinearLayout.LayoutParams sl0 = new LinearLayout.LayoutParams(look.dp(48), look.dp(48));
+        sl0.setMargins(0, look.dp(12), 0, 0);
+        head.addView(look.button("search", "Search", v -> { if (searching) closeSearch(); else openSearch(); }), sl0);
         head.addView(look.button("tune", "Settings", v -> openSettings()), gl);
         column.addView(head);
+
+        searchRow = look.row();
+        searchRow.setPadding(look.dp(16), 0, look.dp(16), look.dp(6));
+        searchField = new android.widget.EditText(this);
+        searchField.setSingleLine(true);
+        searchField.setHint("Songs, albums, artists");
+        searchField.setHintTextColor(look.dim);
+        searchField.setTextColor(look.ink);
+        searchField.setTextSize(16);
+        searchField.setPadding(look.dp(18), 0, look.dp(18), 0);
+        searchField.setBackground(look.shape(look.bar, 24));
+        searchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchField.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                query = s.toString().trim();
+                if (searching && openSongs == null) {
+                    rows.fill();
+                    list.setSelection(0);
+                }
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        searchRow.addView(searchField, new LinearLayout.LayoutParams(0, look.dp(48), 1f));
+        searchRow.setVisibility(View.GONE);
+        column.addView(searchRow);
 
         tabs = look.row();
         tabs.setPadding(look.dp(14), look.dp(4), look.dp(14), look.dp(8));
@@ -322,6 +406,8 @@ public class MusicActivity extends Activity {
             closeNow();
         } else if (openSongs != null) {
             closeList();
+        } else if (searching) {
+            closeSearch();
         } else {
             super.onBackPressed();
         }
@@ -428,14 +514,48 @@ public class MusicActivity extends Activity {
         return s.artist.isEmpty() ? "Unknown artist" : s.artist;
     }
 
+    /** The artists of a song: "Каданов, Кононов" is two of them, each with the song on their page. */
+    private static List<String> artistNames(Song s) {
+        List<String> out = new ArrayList<>();
+        for (String part : artistOf(s).split("\\s*[,;]\\s*")) {
+            // (YouTube names its automatic channels "Artist - Topic")
+            String n = part.trim().replaceAll("(?i)\\s+-\\s+topic$", "");
+            if (!n.isEmpty() && !out.contains(n)) out.add(n);
+        }
+        if (out.isEmpty()) out.add(artistOf(s));
+        return out;
+    }
+
     // ---- the lists ----
 
+    private void openSearch() {
+        if (tab == 3) showTab(0);
+        searching = true;
+        searchRow.setVisibility(View.VISIBLE);
+        searchField.requestFocus();
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.showSoftInput(searchField, 0);
+        rows.fill();
+    }
+
+    private void closeSearch() {
+        searching = false;
+        query = "";
+        searchField.setText("");
+        searchRow.setVisibility(View.GONE);
+        android.view.inputmethod.InputMethodManager im = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(searchField.getWindowToken(), 0);
+        if (openSongs == null) rows.fill();
+    }
+
     private void showTab(int t) {
+        if (searching) closeSearch();
         tab = t;
         // the history is read again each time the page is opened
         if (t == 3) buildStats();
         openSongs = null;
         openTitle = null;
+        artistPage = null;
         for (int i = 0; i < tabs.getChildCount(); i++) {
             TextView chip = (TextView) tabs.getChildAt(i);
             boolean on = i == t;
@@ -769,6 +889,7 @@ public class MusicActivity extends Activity {
     }
 
     private void openList(String title, List<Song> of) {
+        artistPage = null;
         openTitle = title;
         openSongs = of;
         backTitle.setText(title);
@@ -779,7 +900,38 @@ public class MusicActivity extends Activity {
         enter(back, look.dp(48), 0);
     }
 
+    /** From the big player to the page of an artist: all their songs, as in Artists. */
+    private void showArtist(String name) {
+        List<Song> of = new ArrayList<>();
+        for (Song s : songs) if (artistNames(s).contains(name)) of.add(s);
+        if (of.isEmpty()) return;
+        of.sort(Comparator.comparing((Song s) -> s.album.toLowerCase(Locale.ROOT)).thenComparingInt(s -> s.track));
+        closeNow();
+        showTab(2);
+        openArtist(name, of);
+    }
+
+    /** An artist's page: who they are, their albums, then all their songs. */
+    private void openArtist(String name, List<Song> of) {
+        openList("Artists", of);
+        artistPage = name;
+        rows.fill();
+        list.setSelection(0);
+    }
+
+    /** From the big player to the page of an album: its songs in track order, as in Albums. */
+    private void showAlbum(long album, String name) {
+        List<Song> of = new ArrayList<>();
+        for (Song s : songs) if (s.albumId == album) of.add(s);
+        if (of.isEmpty()) return;
+        of.sort(Comparator.comparingInt((Song s) -> s.track).thenComparing(s -> s.title));
+        closeNow();
+        showTab(1);
+        openList(name, of);
+    }
+
     private void closeList() {
+        artistPage = null;
         openSongs = null;
         openTitle = null;
         back.setVisibility(View.GONE);
@@ -815,7 +967,65 @@ public class MusicActivity extends Activity {
             items.clear();
             groups.clear();
             emptyText = null;
-            if (openSongs != null) {
+            if (searching && !query.isEmpty() && openSongs == null) {
+                // names, album titles and songs are all asked in one go each (the matching is native)
+                Map<String, List<Song>> allArtists = new LinkedHashMap<>();
+                Map<Long, List<Song>> allAlbums = new LinkedHashMap<>();
+                for (Song s : songs) {
+                    for (String n : artistNames(s)) allArtists.computeIfAbsent(n, k -> new ArrayList<>()).add(s);
+                    if (!s.album.isEmpty()) allAlbums.computeIfAbsent(s.albumId, k -> new ArrayList<>()).add(s);
+                }
+                Map<String, List<Song>> artists = new LinkedHashMap<>();
+                List<String> artistKeys = new ArrayList<>(allArtists.keySet());
+                for (int i : best(query, artistKeys)) artists.put(artistKeys.get(i), allArtists.get(artistKeys.get(i)));
+                Map<Long, List<Song>> albums = new LinkedHashMap<>();
+                List<Long> albumKeys = new ArrayList<>(allAlbums.keySet());
+                List<String> albumNames = new ArrayList<>();
+                for (Long k : albumKeys) albumNames.add(allAlbums.get(k).get(0).album);
+                for (int i : best(query, albumNames)) albums.put(albumKeys.get(i), allAlbums.get(albumKeys.get(i)));
+                List<Song> found = new ArrayList<>();
+                List<String> lines = new ArrayList<>();
+                for (Song s : songs) lines.add(s.title + " " + artistOf(s) + " " + s.album);
+                for (int i : best(query, lines)) found.add(songs.get(i));
+                if (!artists.isEmpty()) {
+                    items.add(new Label("Artists"));
+                    for (Map.Entry<String, List<Song>> e : artists.entrySet()) {
+                        items.add(e.getKey());
+                        groups.put(e.getKey(), e.getValue());
+                    }
+                }
+                if (!albums.isEmpty()) {
+                    items.add(new Label("Albums"));
+                    for (List<Song> a : albums.values()) {
+                        a.sort(Comparator.comparingInt((Song s) -> s.track).thenComparing(s -> s.title));
+                        items.add(a);
+                        groups.put(a, a);
+                    }
+                }
+                if (!found.isEmpty()) {
+                    items.add(new Label("Songs"));
+                    items.addAll(found);
+                }
+                if (items.isEmpty()) emptyText = "Nothing found";
+                index();
+                notifyDataSetChanged();
+                return;
+            }
+            if (openSongs != null && artistPage != null) {
+                Map<Long, List<Song>> albums = new LinkedHashMap<>();
+                for (Song s : openSongs) albums.computeIfAbsent(s.albumId, k -> new ArrayList<>()).add(s);
+                items.add(new Hero(artistPage, openSongs, albums.size()));
+                if (albums.size() > 1) {
+                    items.add(new Label("Albums"));
+                    for (List<Song> a : albums.values()) {
+                        a.sort(Comparator.comparingInt((Song s) -> s.track).thenComparing(s -> s.title));
+                        items.add(a);
+                        groups.put(a, a);
+                    }
+                }
+                items.add(new Label("Songs"));
+                items.addAll(openSongs);
+            } else if (openSongs != null) {
                 items.addAll(openSongs);
             } else if (tab == 0) {
                 items.addAll(songs);
@@ -834,7 +1044,7 @@ public class MusicActivity extends Activity {
                 }
             } else if (tab == 2) {
                 Map<String, List<Song>> artists = new HashMap<>();
-                for (Song s : songs) artists.computeIfAbsent(artistOf(s), k -> new ArrayList<>()).add(s);
+                for (Song s : songs) for (String n : artistNames(s)) artists.computeIfAbsent(n, k -> new ArrayList<>()).add(s);
                 List<String> names = new ArrayList<>(artists.keySet());
                 names.sort(MusicActivity::byName);
                 for (String n : names) {
@@ -858,6 +1068,7 @@ public class MusicActivity extends Activity {
         private String sortedBy(Object o) {
             if (o instanceof Song) return ((Song) o).title;
             if (o instanceof String) return (String) o;
+            if (o instanceof Hero || o instanceof Label) return "";
             @SuppressWarnings("unchecked") List<Song> a = (List<Song>) o;
             return artistOf(a.get(0));
         }
@@ -903,8 +1114,10 @@ public class MusicActivity extends Activity {
                 List<Song> shown = new ArrayList<>();
                 for (Object x : items) if (x instanceof Song) shown.add((Song) x);
                 MusicService.play(MusicActivity.this, shown, shown.indexOf(o));
+            } else if (o instanceof Hero || o instanceof Label) {
+                return;
             } else if (o instanceof String) {
-                openList((String) o, groups.get(o));
+                openArtist((String) o, groups.get(o));
             } else {
                 @SuppressWarnings("unchecked") List<Song> a = (List<Song>) o;
                 openList(a.get(0).album.isEmpty() ? "Unknown album" : a.get(0).album, a);
@@ -928,7 +1141,19 @@ public class MusicActivity extends Activity {
 
         @Override
         public boolean isEnabled(int i) {
-            return emptyText == null;
+            return emptyText == null && i < items.size() && !(items.get(i) instanceof Hero) && !(items.get(i) instanceof Label);
+        }
+
+        @Override
+        public int getViewTypeCount() {
+            return 4;
+        }
+
+        @Override
+        public int getItemViewType(int i) {
+            if (emptyText != null || i >= items.size()) return 3;
+            Object o = items.get(i);
+            return o instanceof Hero ? 1 : o instanceof Label ? 2 : 0;
         }
 
         @Override
@@ -939,8 +1164,14 @@ public class MusicActivity extends Activity {
                 t.setPadding(look.dp(32), look.dp(80), look.dp(32), 0);
                 return t;
             }
-            Row r = old instanceof Row ? (Row) old : new Row();
             Object o = items.get(i);
+            if (o instanceof Hero) return hero((Hero) o);
+            if (o instanceof Label) {
+                TextView h = look.bold(((Label) o).text, 20);
+                h.setPadding(look.dp(18), look.dp(22), look.dp(18), look.dp(6));
+                return h;
+            }
+            Row r = old instanceof Row ? (Row) old : new Row();
             Song playing = MusicService.current();
             if (o instanceof Song) {
                 Song s = (Song) o;
@@ -955,6 +1186,62 @@ public class MusicActivity extends Activity {
             }
             return r;
         }
+    }
+
+    /** The top of an artist's page: a round picture, the name, how much there is, and Play and Shuffle. */
+    private View hero(Hero h) {
+        LinearLayout col = look.column();
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(look.dp(18), look.dp(8), look.dp(18), look.dp(4));
+        ImageView pic = new ImageView(this);
+        int side = look.dp(168);
+        pic.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline o) {
+                o.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        pic.setClipToOutline(true);
+        showCover(pic, h.songs.get(0), 168);
+        col.addView(pic, new LinearLayout.LayoutParams(side, side));
+        TextView name = look.bold(h.name, 28);
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, look.dp(16), 0, look.dp(2));
+        col.addView(name, new LinearLayout.LayoutParams(-1, -2));
+        int n = h.songs.size();
+        String about = n + (n == 1 ? " song" : " songs") + (h.albums > 0 ? " · " + h.albums + (h.albums == 1 ? " album" : " albums") : "");
+        TextView sub = look.line(about, 14, look.dim);
+        sub.setGravity(Gravity.CENTER);
+        col.addView(sub, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout buttons = look.row();
+        buttons.setGravity(Gravity.CENTER);
+        buttons.setPadding(0, look.dp(16), 0, 0);
+        TextView play = pill("Play", true);
+        play.setOnClickListener(v -> {
+            MusicService.setShuffle(false);
+            MusicService.play(this, h.songs, 0);
+        });
+        TextView mix = pill("Shuffle", false);
+        mix.setOnClickListener(v -> {
+            MusicService.setShuffle(true);
+            List<Song> mixed = new ArrayList<>(h.songs);
+            Collections.shuffle(mixed);
+            MusicService.play(this, mixed, 0);
+        });
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(0, look.dp(46), 1f);
+        bl.setMargins(look.dp(5), 0, look.dp(5), 0);
+        buttons.addView(play, bl);
+        buttons.addView(mix, new LinearLayout.LayoutParams(bl));
+        col.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        return col;
+    }
+
+    private TextView pill(String label, boolean main) {
+        TextView b = look.text(label, 15, main ? (look.dark ? 0xFF101114 : 0xFFFFFFFF) : look.ink);
+        b.setTypeface(b.getTypeface(), android.graphics.Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(look.pressable(look.shape(main ? look.accent : look.bar, 23), 23));
+        return b;
     }
 
     /** One line of the list: a cover, two lines of text and the length. */
@@ -1046,16 +1333,26 @@ public class MusicActivity extends Activity {
         final long album = s.albumId;
         final android.net.Uri uri = s.uri();
         final String path = s.path;
+        // the other songs of the album: any of them may be the one that carries the picture
+        final List<String> mates = new ArrayList<>();
+        for (Song o : songs) if (o.albumId == album && o.path != null && !o.path.equals(path)) mates.add(o.path);
         loader.execute(() -> {
-            Bitmap got = null;
-            try {
-                got = resolver.loadThumbnail(uri, new Size(320, 320), null);
-            } catch (Exception e) {
-                // Android found none (it reads none from Ogg and Opus): ours looks in the tags and beside the file
-                got = ownCover(path, 320);
+            // ours first (the same reader as on the computer, fast, and it never waits on the system); Android's
+            // thumbnail only when ours finds nothing
+            Bitmap got = ownCover(path, 320);
+            if (got == null) {
+                try {
+                    got = resolver.loadThumbnail(uri, new Size(320, 320), null);
+                } catch (Exception e) {
+                    got = null;
+                }
             }
+            for (int i = 0; got == null && i < mates.size() && i < 6; i++) got = ownCover(mates.get(i), 320);
+            if (got == null) android.util.Log.w("memrium", "no cover for album " + album + " (" + path + ")");
             final Bitmap done = got;
             handler.post(() -> {
+                // (asked = on its way: a cover the cache let go of is asked for again when it is needed)
+                asked.remove(album);
                 if (done == null) {
                     noCover.add(album);
                     return;
@@ -1140,8 +1437,44 @@ public class MusicActivity extends Activity {
         nowTitle.setEllipsize(TextUtils.TruncateAt.END);
         nowTitle.setPadding(0, look.dp(28), 0, look.dp(2));
         now.addView(nowTitle);
+        // the artist and the album are two links: each goes to its own page
+        LinearLayout names = look.row();
         nowArtist = look.line("", 16, look.dim);
-        now.addView(nowArtist);
+        nowArtist.setSingleLine(true);
+        nowArtist.setEllipsize(TextUtils.TruncateAt.END);
+        nowArtist.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 11 / 20);
+        nowArtist.setOnClickListener(v -> {
+            Song s = MusicService.current();
+            if (s == null) return;
+            List<String> who = artistNames(s);
+            if (who.size() == 1) {
+                showArtist(who.get(0));
+                return;
+            }
+            // several artists: choose whose page
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, nowArtist);
+            for (int i = 0; i < who.size(); i++) menu.getMenu().add(0, i, i, who.get(i));
+            menu.setOnMenuItemClickListener(item -> {
+                showArtist(who.get(item.getItemId()));
+                return true;
+            });
+            menu.show();
+        });
+        nowDot = look.line(" · ", 16, look.dim);
+        nowAlbum = look.line("", 16, look.dim);
+        nowAlbum.setSingleLine(true);
+        nowAlbum.setEllipsize(TextUtils.TruncateAt.END);
+        nowAlbum.setOnClickListener(v -> {
+            Song s = MusicService.current();
+            if (s != null && !s.album.isEmpty()) showAlbum(s.albumId, s.album);
+        });
+        for (TextView link : new TextView[]{nowArtist, nowAlbum}) {
+            link.setPadding(0, look.dp(6), 0, look.dp(6));
+        }
+        names.addView(nowArtist, new LinearLayout.LayoutParams(-2, -2));
+        names.addView(nowDot, new LinearLayout.LayoutParams(-2, -2));
+        names.addView(nowAlbum, new LinearLayout.LayoutParams(0, -2, 1f));
+        now.addView(names);
         nowSeek = new Wave();
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, look.dp(40));
         sl.topMargin = look.dp(20);
@@ -1279,7 +1612,7 @@ public class MusicActivity extends Activity {
         }
         if (s.id != shownSong && shownSong != -1) {
             // another song: its names slide in, its cover fades up
-            for (View v : new View[]{barTitle, barArtist, nowTitle, nowArtist}) enter(v, look.dp(28), 0);
+            for (View v : new View[]{barTitle, barArtist, nowTitle, nowArtist, nowDot, nowAlbum}) enter(v, look.dp(28), 0);
             nowCover.setAlpha(0.2f);
             nowCover.animate().alpha(1f).setDuration(360).start();
         }
@@ -1289,7 +1622,10 @@ public class MusicActivity extends Activity {
             barTitle.setText(s.title);
             barArtist.setText(artistOf(s));
             nowTitle.setText(s.title);
-            nowArtist.setText(artistOf(s) + (s.album.isEmpty() ? "" : " · " + s.album));
+            nowArtist.setText(artistOf(s));
+            nowDot.setVisibility(s.album.isEmpty() ? View.GONE : View.VISIBLE);
+            nowAlbum.setVisibility(s.album.isEmpty() ? View.GONE : View.VISIBLE);
+            nowAlbum.setText(s.album);
             nowLength.setText(time(s.duration));
             nowSeek.max = Math.max(1, s.duration);
             barPlay.setImageDrawable(new Look.Glyph(on ? "pause" : "play", look.ink, look.dp(22)));

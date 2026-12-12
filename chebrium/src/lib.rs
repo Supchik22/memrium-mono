@@ -43,6 +43,7 @@ mod shadow;
 pub mod chrome;
 pub mod design;
 pub mod draw;
+pub mod find;
 pub mod form;
 pub mod glyphs;
 pub mod i18n;

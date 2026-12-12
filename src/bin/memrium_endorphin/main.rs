@@ -327,7 +327,14 @@ impl Player {
                 })
                 .collect();
         }
-        self.cur_path = m.get_string("path").unwrap_or_default();
+        let path_now = m.get_string("path").unwrap_or_default();
+        if path_now != self.cur_path {
+            // the last picture belongs to the song before: it is not kept up (a file with no picture of its own sends no
+            // new frame to replace it), and the next draw asks mpv for what it has now
+            self.frame = None;
+            self.view = (0, 0);
+        }
+        self.cur_path = path_now;
         let tag = |k: &str| m.get_string(&format!("metadata/by-key/{k}")).unwrap_or_default();
         self.cur_artist = tag("artist");
         // only music is written down, never a film; the end of the last track (mpv holds at its end) closes the play
@@ -390,7 +397,7 @@ impl Player {
         // what was played is a wave, running while it plays
         let playing = !self.paused && self.dur > 0.0;
         let colour = self.lib.flowing_colour(ui, &self.cur_path);
-        let seek = wave_bar(ui, bar, &mut frac, ui_a, Some(colour), [1.0; 3], playing);
+        let seek = widgets::wave_bar_over_picture(ui, bar, &mut frac, ui_a, Some(colour), [1.0; 3], playing);
         if self.dur > 0.0 {
             if seek.dragging {
                 self.seeking = Some(frac as f64);
@@ -1081,56 +1088,76 @@ impl App for Player {
                 }
                 self.muted = !self.muted;
             }
+            // a narrow window drops what it has no room for: the volume's bar and number first, then the right-hand
+            // buttons from the inside out, so nothing lies on anything else
+            let show_bar = vw >= 640.0;
+            let show_pct = vw >= 780.0;
+            let left_end = if show_pct { 350.0 } else if show_bar { 312.0 } else { 206.0 };
+            let limit = left_end + 14.0;
+            let edge = std::cell::Cell::new(vw);
+            let fits = |cx: f32, half: f32| {
+                let ok = cx - half >= limit;
+                if ok {
+                    edge.set(cx - half);
+                }
+                ok
+            };
             let vbar = [212.0, cy - 2.5, 96.0, 5.0];
-            self.volume_bar(ui, vbar, ui_a);
-            ui.text_raw(vbar[0] + vbar[2] + 26.0, cy + 4.5, &format!("{:.0}%", if self.muted { 0.0 } else { self.volume }), 12.0, false, [1.0; 3], 0.7 * ui_a, Align::Left);
+            if show_bar {
+                self.volume_bar(ui, vbar, ui_a);
+            }
+            if show_pct {
+                ui.text_raw(vbar[0] + vbar[2] + 26.0, cy + 4.5, &format!("{:.0}%", if self.muted { 0.0 } else { self.volume }), 12.0, false, [1.0; 3], 0.7 * ui_a, Align::Left);
+            }
             // the title between the two groups, when there is room
             // the right-hand group, from the edge inwards
             let mut x = vw - 38.0;
-            if icon_button(ui, x, cy, "library", 19.0, ui_a, false) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "library", 19.0, ui_a, false) {
                 self.mode = Mode::Library;
                 host.redraw = true;
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, if self.fullscreen { "minimize-2" } else { "maximize-2" }, 19.0, ui_a, false) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, if self.fullscreen { "minimize-2" } else { "maximize-2" }, 19.0, ui_a, false) {
                 self.toggle_fullscreen(host);
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, "list", 19.0, ui_a, self.show_list) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "list", 19.0, ui_a, self.show_list) {
                 self.show_list = !self.show_list;
                 self.list_target = 0.0;
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, "info", 19.0, ui_a, self.show_info) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "info", 19.0, ui_a, self.show_info) {
                 self.show_info = !self.show_info;
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, "repeat", 19.0, ui_a, self.looping) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "repeat", 19.0, ui_a, self.looping) {
                 if let Some(m) = &self.mpv {
                     m.set_str("loop-file", if self.looping { "no" } else { "inf" });
                 }
                 self.looping = !self.looping;
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, "captions", 20.0, ui_a, false) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "captions", 20.0, ui_a, false) {
                 self.cycle_track("sub", "Subtitles");
             }
             x -= 42.0;
-            if icon_button(ui, x, cy, "audio-lines", 19.0, ui_a, false) {
+            if fits(x, 21.0) && icon_button(ui, x, cy, "audio-lines", 19.0, ui_a, false) {
                 self.cycle_track("audio", "Audio");
             }
             x -= 54.0;
             // the speed, a pill that steps through the usual rates
             let sr = [x - 24.0, cy - 14.0, 48.0, 28.0];
-            let shov = ui.hit(sr) && ui_a > 0.3;
-            let sw = ui.ease(K_VOL + 11, if shov { 1.0 } else { 0.0 }, 22.0);
-            ui.fill(sr, 14.0, [1.0; 3], (0.10 + 0.12 * sw + if (self.speed - 1.0).abs() > 0.01 { 0.12 } else { 0.0 }) * ui_a);
-            ui.text_raw(x, cy + 4.5, &format!("{}×", (self.speed * 100.0).round() / 100.0), 12.5, true, [1.0; 3], 0.95 * ui_a, Align::Center);
-            if ui.click && shov {
-                self.step_speed();
+            if fits(x, 24.0) {
+                let shov = ui.hit(sr) && ui_a > 0.3;
+                let sw = ui.ease(K_VOL + 11, if shov { 1.0 } else { 0.0 }, 22.0);
+                ui.fill(sr, 14.0, [1.0; 3], (0.10 + 0.12 * sw + if (self.speed - 1.0).abs() > 0.01 { 0.12 } else { 0.0 }) * ui_a);
+                ui.text_raw(x, cy + 4.5, &format!("{}×", (self.speed * 100.0).round() / 100.0), 12.5, true, [1.0; 3], 0.95 * ui_a, Align::Center);
+                if ui.click && shov {
+                    self.step_speed();
+                }
             }
             let title_x0 = 330.0;
-            let title_x1 = x - 40.0;
+            let title_x1 = edge.get() - 16.0;
             if title_x1 - title_x0 > 140.0 && !deck {
                 let t = fit(ui, &self.media_title, 13.0, false, title_x1 - title_x0);
                 ui.text_raw((title_x0 + title_x1) / 2.0, cy + 4.5, &t, 13.0, false, [1.0; 3], 0.6 * ui_a, Align::Center);

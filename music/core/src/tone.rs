@@ -27,8 +27,31 @@ fn rgb([h, s, v]: [f32; 3]) -> [f32; 3] {
     [f(5.0), f(3.0), f(1.0)]
 }
 
-/// The colour of the picture `rgba` (straight, 4 bytes a pixel); `None` for a black, white or grey one.
+/// The colour of the picture `rgba` (straight, 4 bytes a pixel). A black, white or grey cover has no hue to take, so it
+/// gets a deep neutral of its own average (a warm paper gives a warm taupe, a black one a graphite); `None` only for no
+/// picture at all.
 pub fn tone(rgba: &[u8]) -> Option<[u8; 3]> {
+    hue_tone(rgba).or_else(|| neutral(rgba))
+}
+
+/// Dark enough for a white glyph, tinted by what little colour the picture has.
+fn neutral(rgba: &[u8]) -> Option<[u8; 3]> {
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+    for p in rgba.chunks_exact(4).filter(|p| p[3] > 200) {
+        for i in 0..3 {
+            sum[i] += p[i] as f32 / 255.0;
+        }
+        n += 1.0;
+    }
+    if n == 0.0 {
+        return None;
+    }
+    let [h, s, v] = hsv(sum.map(|x| x / n));
+    let c = rgb([h, (s * 1.6).clamp(0.0, 0.3), (v * 0.6).clamp(0.30, 0.50)]);
+    Some(c.map(|x| (x * 255.0).round() as u8))
+}
+
+fn hue_tone(rgba: &[u8]) -> Option<[u8; 3]> {
     let mut weight = [0.0f32; HUES];
     let mut sum = [[0.0f32; 3]; HUES];
     let mut seen = 0usize;
@@ -87,7 +110,9 @@ mod tests {
 
     #[test]
     fn a_grey_cover_has_no_colour_and_yellow_is_deepened() {
-        assert_eq!(tone(&picture(&[([128, 128, 128], 100), ([250, 250, 250], 100)])), None);
+        // a grey cover gets a neutral, not a hue, and dark enough for a white glyph
+        let g = tone(&picture(&[([128, 128, 128], 100), ([250, 250, 250], 100)])).unwrap();
+        assert!(g[0].abs_diff(g[2]) < 8 && g[0] < 140, "a dark neutral: {g:?}");
         assert_eq!(tone(&[]), None);
         let c = tone(&picture(&[([255, 240, 20], 100)])).unwrap();
         assert!(c[0] < 200 && c[2] < c[1], "a deeper yellow: {c:?}");

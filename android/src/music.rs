@@ -137,6 +137,26 @@ pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeTone<'a>(env: 
     music_core::tone::tone(&pixels).map_or(0, |[r, g, b]| i32::from_be_bytes([0xFF, r, g, b]))
 }
 
+/// How well each of `texts` answers what was typed (`chebrium::find`: across the alphabets, by sound, forgiving a
+/// wrong keyboard layout); 0 is no match. The same search as every Memrium program on the computer.
+#[no_mangle]
+pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeScores<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, query: JString<'a>, texts: jni::objects::JObjectArray<'a>) -> jni::sys::jintArray {
+    let finder = chebrium::find::Finder::new(&text(&mut env, &query));
+    let n = env.get_array_length(&texts).unwrap_or(0);
+    let mut out = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let s = env.get_object_array_element(&texts, i).ok().map(|o| JString::from(o)).map(|j| text(&mut env, &j)).unwrap_or_default();
+        out.push(finder.score(&s) as i32);
+    }
+    match env.new_int_array(n) {
+        Ok(a) => {
+            let _ = env.set_int_array_region(&a, 0, &out);
+            a.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_ua_memrium_mobile_MusicActivity_nativeCover<'a>(mut env: JNIEnv<'a>, _: JClass<'a>, path: JString<'a>) -> jbyteArray {
     let path = PathBuf::from(text(&mut env, &path));

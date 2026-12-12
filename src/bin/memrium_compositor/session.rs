@@ -760,6 +760,7 @@ pub fn run(args: Args) {
     state.start_notifications();
     state.tray.start();
     state.appmenu.start();
+    state.settings_service.start();
     state.export_env = true;
     state.power_events = Some(crate::power_events::PowerEvents::start(true));
     state.start_xwayland(calloop.handle());
@@ -768,6 +769,7 @@ pub fn run(args: Args) {
     state.init_wallpaper();
     start_secrets();
     start_agent();
+    crate::disk_watch::start();
     start_link();
     if let Some(cmd) = &args.exec {
         let _ = std::process::Command::new("sh").arg("-c").arg(cmd).spawn();
