@@ -272,8 +272,8 @@ fn inline(c: &[char], from: usize, to: usize, st: u8, out: &mut Vec<Span>) {
             continue;
         }
         // a reminder's mark
-        if ch == '@' && (i == 0 || c[i - 1].is_whitespace()) && i + memrium_de::remind::MARK <= to && memrium_de::remind::read_mark(&c[i..to]).is_some() {
-            let end = i + memrium_de::remind::MARK;
+        if ch == '@' && (i == 0 || c[i - 1].is_whitespace()) && i + memrium_core::remind::MARK <= to && memrium_core::remind::read_mark(&c[i..to]).is_some() {
+            let end = i + memrium_core::remind::MARK;
             push(out, plain, i, st, false);
             out.push(Span { start: i, end, style: st | style::CHIP, mark: false });
             i = end;

@@ -2,7 +2,7 @@
 //! notification, which can open the note or tick the item. One runs for a session; it works under any desktop that has
 //! `org.freedesktop.Notifications`.
 
-use memrium_de::remind::{self, Reader, Reminder};
+use memrium_core::remind::{self, Reader, Reminder};
 use std::collections::{HashMap, HashSet};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -72,7 +72,7 @@ pub fn run() {
     let file = told_file();
     let mut told: HashSet<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().map(str::to_string).collect();
     let mut reader = Reader::default();
-    let root = memrium_de::notes::root();
+    let root = memrium_core::notes::root();
     loop {
         let now = remind::now();
         let all = reader.all(&root);

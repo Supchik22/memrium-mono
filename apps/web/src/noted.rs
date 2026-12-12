@@ -5,7 +5,7 @@ use crate::Web;
 use chebrium::app::Host;
 use chebrium::draw::Align;
 use chebrium::ui::{Cursor, Ui};
-use memrium_de::notes::{self, Page};
+use memrium_core::notes::{self, Page};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 

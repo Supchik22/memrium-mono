@@ -78,8 +78,8 @@ impl Web {
     }
 
     pub(crate) fn clip(&mut self, title: &str, url: &str, passage: &str) {
-        use memrium_de::notes::Clipped;
-        let done = memrium_de::notes::clip(title, url, passage);
+        use memrium_core::notes::Clipped;
+        let done = memrium_core::notes::clip(title, url, passage);
         // the page's own note: shown in the corner at once, and a small window to add one's own words to it
         if let (Ok(Clipped::New(path) | Clipped::Added(path)), false) = (&done, title.is_empty()) {
             self.noted.write_into(path);

@@ -190,8 +190,8 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, zoom: f32, ca
         for sp in spans.iter().filter(|s| caret || !s.mark) {
             if sp.style & style::CHIP != 0 && !caret {
                 // a recording's player has a width of its own; a reminder is as wide as its date
-                let w = match memrium_de::remind::read_mark(&chars[sp.start..sp.end]) {
-                    Some(due) => ui.measure_raw(&memrium_de::remind::label(due, memrium_de::remind::now()), 12.0 * zoom, false) + 34.0 * zoom,
+                let w = match memrium_core::remind::read_mark(&chars[sp.start..sp.end]) {
+                    Some(due) => ui.measure_raw(&memrium_core::remind::label(due, memrium_core::remind::now()), 12.0 * zoom, false) + 34.0 * zoom,
                     None => CHIP[0] * zoom,
                 } + 4.0;
                 let h = CHIP[1] * zoom + 4.0;
@@ -623,7 +623,7 @@ impl Editor {
         let prefix = self.info[li].prefix;
         let line = &self.lines[li];
         let words = slice(line, prefix, usize::MAX);
-        let Some(new) = memrium_de::remind::rewrite(words, memrium_de::remind::now()) else { return };
+        let Some(new) = memrium_core::remind::rewrite(words, memrium_core::remind::now()) else { return };
         let new = format!("{}{new}", slice(line, 0, prefix));
         let at_end = self.cur.line == li && self.cur.col >= nchars(line);
         // (undo gives the words back, and they stay words until typed in again)
@@ -1700,7 +1700,7 @@ impl Editor {
                     if pc.chip && chars.get(pc.start) == Some(&'@') {
                         let r = [left + pc.x + 2.0, ty + row.y + (row.h - CHIP[1] * zoom) / 2.0, pc.w() - 4.0, CHIP[1] * zoom];
                         let hot = hov && inside(ui.mouse, [r[0], r[1] - 6.0, r[2] + 6.0, r[3] + 6.0]);
-                        if let Some(due) = chars.get(pc.start..).and_then(memrium_de::remind::read_mark) {
+                        if let Some(due) = chars.get(pc.start..).and_then(memrium_core::remind::read_mark) {
                             bell_chip(ui, r, zoom, due, info.block == Block::Check(true), hot);
                         }
                         if hot {
@@ -1901,13 +1901,13 @@ fn file_glyph(name: &str) -> &'static str {
 
 /// A reminder inside the text: a bell and its date, red once the time has passed, pale when the item is done.
 fn bell_chip(ui: &mut Ui<'_>, r: [f32; 4], k: f32, due: i64, done: bool, hot: bool) {
-    let now = memrium_de::remind::now();
+    let now = memrium_core::remind::now();
     let color = if done { ui.ink } else if due <= now { [0.88, 0.22, 0.2] } else { ui.accent };
     let alpha = if done { 0.45 } else { 1.0 };
     let cy = r[1] + r[3] / 2.0;
     ui.fill(r, r[3] / 2.0, color, if done { 0.07 } else if hot { 0.23 } else { 0.15 });
     ui.glyph(r[0] + 14.0 * k, cy, 12.0 * k, "bell", color, alpha);
-    ui.text_raw(r[0] + 24.0 * k, cy + 4.0 * k, &memrium_de::remind::label(due, now), 12.0 * k, false, color, alpha, Align::Left);
+    ui.text_raw(r[0] + 24.0 * k, cy + 4.0 * k, &memrium_core::remind::label(due, now), 12.0 * k, false, color, alpha, Align::Left);
     if hot {
         let (cx, cy) = (r[0] + r[2] - 2.0, r[1] + 1.0);
         ui.fill([cx - 8.0, cy - 8.0, 16.0, 16.0], 8.0, [0.0; 3], 0.7);

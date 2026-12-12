@@ -6,7 +6,7 @@ A browser with a chebrium interface on WPE WebKit. nixpkgs has no WPE, so it is 
 - `nix/wpewebkit.nix` — WPE WebKit from the release tarball (long build, never from a flake of this repository).
 - `engine/engine.c`, `nix/engine.nix` — `memrium_web_engine`: the pages (tabs) on WPEPlatform's headless display, one shown at a time.
   Commands and events are lines on stdin/stdout. Pictures go one of two ways (below).
-- `../src/bin/memrium_web/` — the window, laid out like Chromium: tab strip in the top row (`tabs.rs`), toolbar with the
+- `../apps/web/src/` — the window, laid out like Chromium: tab strip in the top row (`tabs.rs`), toolbar with the
   address pill, ⋮ menu and bookmarks bar (`toolbar.rs`, Ctrl+Shift+B hides it, not remembered), colours (`look.rs`).
 
 Tabs: Ctrl+T, Ctrl+W, Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+1…9, middle click on a tab closes it; a link with the middle

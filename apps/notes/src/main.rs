@@ -15,7 +15,7 @@ mod quick;
 mod remind;
 mod voice;
 
-use memrium_de::speech;
+use memrium_core::speech;
 use chebrium::app::{self, App, Config, Decorations, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind, Waker};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::draw::Align;

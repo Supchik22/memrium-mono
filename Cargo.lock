@@ -3227,6 +3227,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-notes"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "libc",
+ "memrium-core",
+ "music-core",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "memrium-packages"
 version = "0.1.0"
 dependencies = [
@@ -3247,6 +3261,14 @@ version = "0.1.0"
 dependencies = [
  "chebrium",
  "image",
+]
+
+[[package]]
+name = "memrium-phone"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "openh264",
 ]
 
 [[package]]
@@ -3297,6 +3319,20 @@ dependencies = [
  "image",
  "memrium-core",
  "resvg",
+]
+
+[[package]]
+name = "memrium-web"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+ "chebrium",
+ "libc",
+ "memrium-core",
+ "memrium-web-core",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
