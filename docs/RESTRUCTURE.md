@@ -1,0 +1,49 @@
+# Restructuring Memrium (started 2026-12-12, branch `restructure`)
+
+## What we want
+
+1. **Light programs.** A small program (Snake, a password prompt) should be a few MB, not 12. A program pays only for what it uses.
+2. **Self-contained programs.** Each lives in its own folder with its own `Cargo.toml` and builds without the compositor.
+3. **Shared pieces, one copy.** Looks (`chebrium`: highlight, tooltip, card, tabs, search) and abilities (speech, reminders, icons, vision)
+   exist once, as small crates with narrow dependencies; programs plug them in. See `chebrium/docs/DEVELOPING.md`, "the shared ones".
+4. **They work together like Apple's** (Continuity, one clipboard, one search, one look): that comes from the shared crates and the shell's
+   services (D-Bus), not from programs knowing each other.
+
+## Where we start (2026-12-12)
+
+- 34 programs are `src/bin/memrium_*` of one package `memrium-de`, next to the compositor; any change in the shell library rebuilds them.
+- Almost none uses the shell library: only `notes` (remind, notes store, speech), `web` (notes), `portal` and `settings` (theme).
+- `memrium-core` is one 18 000-line crate: icons on the GPU, ONNX vision, PDF, archives, D-Bus disks ... Every program that links it
+  carries all of that.
+- Sizes (release, no strip, no LTO): compositor 60 MB, blink 50, view 37, files 33, settings 22 ... Snake 12.5, askpass 12.5.
+  There is no `[profile.release]` at all.
+
+## Target tree
+
+```
+chebrium/      toolkit (looks and widgets, find, glide ...)
+crates/        abilities, one crate each: speech, notes-core (remind + store), vision, icons, files-core, system ...
+shell/         compositor and its library (today src/)
+apps/<name>/   one crate per program (files, monitor, archive, notes, endorphin, legramium, ...)
+services/      secrets, portal, askpass, widgets
+phone/         android
+link/ music/ web/   ecosystems with their own core crates
+tools/ docs/ nix/ assets/ themes/ vendor/
+```
+One repository and one workspace stay: a change to a shared piece and to the programs that use it is one commit.
+
+## Steps (each ends with a green build of what moved)
+
+0. Release profile: `strip`, thin LTO, `panic = "abort"` where it is safe; measure.
+1. Programs that do not use the shell library move to `apps/<name>/` (Monitor first, to find the recipe). Manifest from `split/<repo>/`.
+2. Cut `memrium-core` into crates by ability; `speech` and `notes-core` (remind + notes store, moved out of the shell) first.
+3. `notes`, `web` then depend on those; `portal`, `settings` depend on the `shell` library.
+4. `src/` becomes `shell/`; `tools/github-repos.map` becomes "folder -> repository"; remove litter from the root.
+5. Last: rename the folder `liquid-de` -> `memrium` (move the Claude memory directory with it; the `target` cache rebuilds).
+
+## Rules while moving
+
+- Do it on `restructure`; `main` keeps working. Build after every program moved.
+- Move files with `git mv` so history follows.
+- When a path appears in docs, `install.sh`, `flake.nix`, `nix/` or `tools/`, change it in the same commit.
+- Never leave two copies of a shared piece: move the programs that had their own in the same change.
