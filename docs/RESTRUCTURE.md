@@ -67,14 +67,19 @@ One repository and one workspace stay: a change to a shared piece and to the pro
   The compositor went from 60.2 to 40.0 MB. Tried outside a session: lift, search, and reading text (with a newer glibc: the
   dev shell's is older than onnxruntime needs, as before). The Copilot screen and Figlet's search are not tried live.
 
-## Do not run `tools/sync-github --push` yet
-
-The split repositories do not know the new layout: `memrium-core` mirrors `core/` only (vision is missing), the manifests in
-`split/` are behind `apps/*/Cargo.toml`, and `chebrium` gained modules. Sort the map out first.
+- 2026-12-12, step 4: the shell is in `shell/` (with `examples/` and `protocols/`); the root is a virtual workspace. Starts
+  headless from there.
+- 2026-12-12: `tools/sync-github` follows the layout and takes each split manifest's dependencies and features from the real
+  one (`tools/split-manifest.py`). Dry run done; all 32 crates of the synced copies pass `cargo check` together. Not pushed.
+- 2026-12-12, step 5: the folder is `memrium`; `liquid-de` stays beside it as a link, because the SDDM session in /etc/nixos,
+  the phone programs' .desktop files and others name the old path. Remove the link only after those are written again.
+- Leftovers from the root were moved to `~/Data/liquid-de-litter`, not deleted.
+- Tests (`--lib --bins`): 5 fail, all in files the move did not touch (3 fettle, 1 icon renderer on the card, 1 theme in
+  chebrium).
 
 ## Still to do
 
-- `split/<repo>/Cargo.toml` are behind `apps/<name>/Cargo.toml` (endorphin lacked serde, toml, serde_json): make the sync use the
-  real manifests.
-- Step 0: measure the `dist` profile. Step 2: cut `memrium-core` into crates. Steps 4-5: `shell/`, the folder name.
-
+- Try the Copilot screen and Figlet's search live (they go through `memrium_vision` now).
+- Push to GitHub: `tools/sync-github --push`.
+- Settings as a program of its own (monitors, wallpapers, previews), then the built-in window goes.
+- Maybe: icons out of `memrium-core`, a shared web view, the `dist` profile for installs.

@@ -25,4 +25,4 @@ Without `WAYLAND_DISPLAY=memrium-1` the app opens on the user's real desktop (`w
 `pkill -f memrium_compositor` — but only when the nested one is the only one running (a real `--session` compositor has the same name; check `pgrep -a` for `--session` first).
 
 ## Rebuild
-Never `nix develop` inside liquid-de (copies 30 GB); see memory feedback-nix-develop-copies-project. Check `df -h` first (disk ~94% full).
+Never `nix develop` inside memrium (copies 30 GB); see memory feedback-nix-develop-copies-project. Check `df -h` first (disk ~94% full).

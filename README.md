@@ -134,7 +134,7 @@ Settings live in `~/.config/memrium`.
 Log in on a text console (Ctrl+Alt+F3) and run:
 
 ```
-/home/mykhailo/Data/oldwindows/projects/rust/liquid-de/session/start-tty.sh
+/home/mykhailo/Data/oldwindows/projects/rust/memrium/session/start-tty.sh
 ```
 
 `start-tty.sh` enters `nix-shell` (the libraries come from `shell.nix`) and runs `session/memrium-session`; the output

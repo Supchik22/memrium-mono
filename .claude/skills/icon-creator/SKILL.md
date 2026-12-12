@@ -40,7 +40,7 @@ Reference implementation: `package_icon.example.rs` here (the Memrium Packages i
    `doc.next_id`), render the four looks side by side with `Renderer` (`tune = GlassTune::load()`), and with the
    argument `save` call `icondoc::save(&icondoc::doc_path(name), &doc)`.
    Run: `nix-shell --run "cargo build --release --example X; ./target/release/examples/X <scratch>/out.png [save]"`.
-   (Never `nix develop` in liquid-de; use `nix-shell`; temp files go to the scratchpad.)
+   (Never `nix develop` in memrium; use `nix-shell`; temp files go to the scratchpad.)
 5. **Look at the PNG** (Read it), iterate: size, colours, glass amounts. Only `save` a document you made yourself;
    never overwrite the user's documents in `~/.local/share/memrium/icons` without asking.
 6. **Wire it up.** The editor (`memrium_icons`) lists the icons of installed applications, so the name must be used:

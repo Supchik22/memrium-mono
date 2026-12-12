@@ -1,9 +1,9 @@
 # Add the Memrium session to the login screen on NixOS: import this file from configuration.nix
-#   imports = [ /home/mykhailo/Data/oldwindows/projects/rust/liquid-de/session/nixos-session.nix ];
+#   imports = [ /home/mykhailo/Data/oldwindows/projects/rust/memrium/session/nixos-session.nix ];
 # then `sudo nixos-rebuild switch`. The session appears in SDDM's session list next to Plasma.
 { pkgs, ... }:
 let
-  root = "/home/mykhailo/Data/oldwindows/projects/rust/liquid-de";
+  root = "/home/mykhailo/Data/oldwindows/projects/rust/memrium";
   # The file dialog backend (memrium_portal) from the cargo build of this checkout. On NixOS xdg-desktop-portal reads .portal
   # files only from NIX_XDG_DESKTOP_PORTAL_DIR (the system profile), so ~/.local/share/xdg-desktop-portal is ignored.
   # libwayland-client and libxkbcommon are loaded at run time, and a service started by D-Bus does not get the session's
