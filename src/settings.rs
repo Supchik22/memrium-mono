@@ -603,8 +603,29 @@ impl Settings {
         }
         let mut cy = top + 8.0;
         let mut hint: Option<(f32, &'static str)> = None;
-        let glide = 1.0 - (-14.0 * dt).exp();
-        let _ = glide;
+        // the highlight is one pill that glides to the chosen item (found first, drawn under the icons)
+        let mut want_y: Option<f32> = None;
+        {
+            let mut cy2 = top + 8.0;
+            for (entry, gap) in &items {
+                cy2 += gap;
+                let mid = cy2 + ITEM / 2.0;
+                cy2 += ITEM;
+                let sel = match entry {
+                    None => self.searching,
+                    Some(e) => !self.searching && e.tabs.iter().any(|t| t.0 == self.page),
+                };
+                if sel {
+                    want_y = Some(mid);
+                }
+            }
+        }
+        if let Some(wy) = want_y {
+            let gy = ui.ease(0x5A11_0001, wy, 16.0);
+            if gy >= list_top - 4.0 && gy <= list_bot + 4.0 {
+                ui.fill([rx + rw / 2.0 - 19.0, gy - 19.0, 38.0, 38.0], 19.0, accent, 0.30);
+            }
+        }
         for (entry, gap) in items {
             cy += gap;
             let c = [rx + rw / 2.0, cy + ITEM / 2.0];
@@ -616,10 +637,7 @@ impl Settings {
                 None => self.searching,
                 Some(e) => !self.searching && e.tabs.iter().any(|t| t.0 == self.page),
             };
-            if selected {
-                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, accent, 0.30);
-                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, accent, 0.0);
-            } else if hover {
+            if !selected && hover {
                 ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, ink, 0.10);
             }
             match entry {
@@ -1538,120 +1556,164 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
         ui.held = false;
     }
 
-    // which panel
-    ui.row(x, y + 86.0, "Panel");
-    let names: Vec<String> = bars.iter().map(|b| b.name.clone()).collect();
-    if !names.is_empty() {
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut sel = st.panel;
-        if ui.segmented([x + 150.0, y + 80.0, cw - 150.0 - 150.0, 30.0], &refs, &mut sel) {
-            st.panel = sel;
-            st.sel = None;
+    // on the left the panels as cards, on the right the chosen one's settings in groups
+    const LW: f32 = 176.0;
+    const ROW: f32 = 38.0;
+    let top = y + 80.0;
+    let (rx, rw) = (x + LW + 22.0, cw - LW - 22.0);
+    let mut chosen_card: Option<usize> = None;
+    for (i, b) in bars.iter().enumerate() {
+        let r = [x, top + i as f32 * 62.0, LW, 54.0];
+        let on = i == st.panel;
+        if on {
+            ui.fill(r, 12.0, accent, 0.20);
+        } else {
+            ui.fill(r, 12.0, ui.ink, if ui.hit(r) { 0.12 } else { 0.06 });
+        }
+        // a little screen with the panel on its edge
+        let s = [r[0] + 8.0, r[1] + 9.0, 44.0, 36.0];
+        ui.fill(s, 6.0, ui.ink, 0.14);
+        let strip = match b.edge {
+            Edge::Top => [s[0] + 3.0, s[1] + 3.0, s[2] - 6.0, 5.0],
+            Edge::Bottom => [s[0] + 3.0, s[1] + s[3] - 8.0, s[2] - 6.0, 5.0],
+            Edge::Left => [s[0] + 3.0, s[1] + 3.0, 5.0, s[3] - 6.0],
+            Edge::Right => [s[0] + s[2] - 8.0, s[1] + 3.0, 5.0, s[3] - 6.0],
+        };
+        ui.fill(strip, 2.5, if on { accent } else { ui.ink }, 0.85);
+        let name: String = if b.name.chars().count() > 11 { b.name.chars().take(10).collect::<String>() + "…" } else { b.name.clone() };
+        ui.text(r[0] + 62.0, r[1] + 24.0, &name, 13.0, true, ui.ink, 0.95, Align::Left);
+        let edge = match b.edge {
+            Edge::Top => "top",
+            Edge::Bottom => "bottom",
+            Edge::Left => "left",
+            Edge::Right => "right",
+        };
+        let shape = if b.shape == BarShape::Strip { "full width" } else { "floating" };
+        ui.text(r[0] + 62.0, r[1] + 40.0, &format!("{edge} · {shape}"), 10.0, false, ui.ink, 0.55, Align::Left);
+        if ui.click && ui.hit(r) {
+            chosen_card = Some(i);
         }
     }
-    if ui.button([x + cw - 140.0, y + 80.0, 66.0, 30.0], "+ New", false) {
+    if let Some(i) = chosen_card {
+        st.panel = i;
+        st.sel = None;
+    }
+    let nb = [x, top + bars.len() as f32 * 62.0 + 2.0, LW, 30.0];
+    if ui.button(nb, "+ New panel", false) {
         bars.push(BarConfig { name: format!("panel {}", bars.len() + 1), edge: Edge::Bottom, surface: BarSurface::Glass, height: Some(44.0), center: vec![WidgetSpec::taskbar()], right: vec![WidgetSpec::new("clock")], ..Default::default() });
         st.panel = bars.len() - 1;
         st.sel = None;
         ui.changed = true;
         return;
     }
-    if !bars.is_empty() && ui.button([x + cw - 68.0, y + 80.0, 68.0, 30.0], "Delete", false) {
+    if !bars.is_empty() && ui.button([rx + rw - 72.0, top, 72.0, 30.0], "Delete", false) {
         bars.remove(st.panel);
         st.sel = None;
         ui.changed = true;
         return;
     }
     let Some(bar) = bars.get_mut(st.panel) else {
-        ui.text(x, y + 140.0, "No panels. Press + New to add one.", 13.0, false, ui.ink, 0.6, Align::Left);
+        ui.text(rx, top + 20.0, "No panels. Press + New panel to add one.", 13.0, false, ui.ink, 0.6, Align::Left);
         return;
     };
-    ui.row(x, y + 126.0, "Name");
     let mut name = bar.name.clone();
-    if ui.text_field([x + LBL, y + 120.0, cw / 2.0 - LBL - 10.0, 26.0], &format!("bar-name-{}", st.panel), &mut name) && !name.trim().is_empty() {
+    if ui.text_field([rx, top, rw - 84.0, 30.0], &format!("bar-name-{}", st.panel), &mut name) && !name.trim().is_empty() {
         bar.name = name;
     }
-    let y = y + 36.0;
 
-    // the panel itself, in two columns
-    let colw = cw / 2.0 - 10.0;
-    let x2 = x + cw / 2.0 + 10.0;
-    let sl = |cx: f32, yy: f32| [cx + LBL, yy - 9.0, colw - LBL - 44.0, 18.0];
     let strip = bar.shape == BarShape::Strip;
-    // the choices come from the same table as the right-click menu
+    // the choices come from the same table as the right-click menu; every row is 38 high with its label on the middle of the control
     let props = &widget::PANEL_PROPS;
-    let prop = |ui: &mut Ui, bar: &mut BarConfig, mb: &mut theme::MenubarStyle, p: &widget::PanelProp, x: f32, y: f32, w: f32| {
-        ui.row(x, y + 6.0, p.name);
+    let prop = |ui: &mut Ui, bar: &mut BarConfig, mb: &mut theme::MenubarStyle, p: &widget::PanelProp, ry: f32| {
+        ui.row(rx, ry + 14.0, p.name);
         let mut sel = (p.get)(bar, mb);
-        if ui.segmented([x + LBL, y, w - LBL, 28.0], p.choices, &mut sel) {
+        if ui.segmented([rx + LBL, ry, rw - LBL, 28.0], p.choices, &mut sel) {
             (p.set)(bar, mb, sel);
         }
     };
+    let sl = |ry: f32| [rx + LBL, ry + 5.0, rw - LBL - 50.0, 18.0];
     let mb = &mut ctx.theme.menubar;
-    prop(ui, bar, mb, &props[0], x, y + 120.0, colw);
-    prop(ui, bar, mb, &props[1], x2, y + 120.0, colw);
+    let mut ry = top + 52.0;
+
+    ui.section(rx, ry, "PLACEMENT");
+    ry += 14.0;
+    prop(ui, bar, mb, &props[0], ry);
+    ry += ROW;
+    prop(ui, bar, mb, &props[1], ry);
+    ry += ROW + 14.0;
+
+    ui.section(rx, ry, "LOOK");
+    ry += 14.0;
     if strip {
-        prop(ui, bar, mb, &props[2], x, y + 156.0, cw);
-        ui.row(x, y + 198.0, "Height");
+        prop(ui, bar, mb, &props[2], ry);
+        ry += ROW;
+        ui.row(rx, ry + 14.0, "Height");
         let mut h = bar.height.unwrap_or(menubar.height);
         let old = h;
-        ui.slider(sl(x, y + 198.0), &mut h, 20.0, 90.0, "");
+        ui.slider(sl(ry), &mut h, 20.0, 90.0, "");
         if h != old {
             bar.height = Some(h.round());
         }
-        ui.row(x2, y + 198.0, "Inset");
-        ui.slider(sl(x2, y + 198.0), &mut bar.inset, 0.0, 40.0, "");
+        ry += ROW;
         if bar.surface == BarSurface::Glass {
-            ui.row(x, y + 234.0, "Radius");
-            ui.slider(sl(x, y + 234.0), &mut bar.radius, 0.0, 40.0, "");
+            ui.row(rx, ry + 14.0, "Radius");
+            ui.slider(sl(ry), &mut bar.radius, 0.0, 40.0, "");
         } else {
-            ui.row(x, y + 234.0, "Opacity");
+            ui.row(rx, ry + 14.0, "Opacity");
             let look = bar.look.get_or_insert_with(|| menubar.clone());
-            ui.slider(sl(x, y + 234.0), &mut look.opacity, 0.0, 1.0, "");
+            ui.slider(sl(ry), &mut look.opacity, 0.0, 1.0, "");
         }
+        ry += ROW;
+        ui.row(rx, ry + 14.0, "Inset");
+        ui.slider(sl(ry), &mut bar.inset, 0.0, 40.0, "");
+        ry += ROW;
     } else {
-        ui.row(x, y + 162.0, "Margin");
-        ui.slider(sl(x, y + 162.0), &mut bar.margin, 0.0, 60.0, "");
+        ui.row(rx, ry + 14.0, "Margin");
+        ui.slider(sl(ry), &mut bar.margin, 0.0, 60.0, "");
+        ry += ROW;
     }
-    // (the strip has one more row than the floating panel)
-    let y = if strip { y + 36.0 } else { y };
-    prop(ui, bar, mb, &props[3], x, y + 206.0, colw);
-    // how it goes away and comes back; the rows below move down by the room this takes
-    let y = if bar.autohide != widget::AutoHide::Off {
+    ry += 14.0;
+
+    ui.section(rx, ry, "BEHAVIOUR");
+    ry += 14.0;
+    prop(ui, bar, mb, &props[3], ry);
+    ry += ROW;
+    // how it goes away and comes back
+    if bar.autohide != widget::AutoHide::Off {
         use widget::HideAnim;
         const ANIMS: [HideAnim; 4] = [HideAnim::Slide, HideAnim::Squeeze, HideAnim::Fade, HideAnim::Drop];
-        ui.row(x, y + 254.0, "Animation");
+        ui.row(rx, ry + 14.0, "Animation");
         let mut sel = ANIMS.iter().position(|a| *a == bar.hide_anim).unwrap_or(0);
-        if ui.segmented([x + LBL, y + 242.0, colw - LBL, 24.0], &["Slide", "Squeeze", "Fade", "Drop"], &mut sel) {
+        if ui.segmented([rx + LBL, ry, rw - LBL, 28.0], &["Slide", "Squeeze", "Fade", "Drop"], &mut sel) {
             bar.hide_anim = ANIMS[sel];
         }
-        ui.row(x2, y + 254.0, "Speed");
-        ui.slider(sl(x2, y + 254.0), &mut bar.hide_speed, 0.3, 3.0, "");
-        y + 30.0
-    } else {
-        y
-    };
+        ry += ROW;
+        ui.row(rx, ry + 14.0, "Speed");
+        ui.slider(sl(ry), &mut bar.hide_speed, 0.3, 3.0, "");
+        ry += ROW;
+    }
+    ry += 14.0;
 
     // widgets, by zone
-    // (below the last of the panel's own rows)
-    let y = y + 22.0;
-    ui.section(x, y + 244.0, "WIDGETS");
-    ui.text(x + 90.0, y + 244.0, "A widget's own settings (Fettle's too) open when it is selected.", 11.5, false, ui.ink, 0.5, Align::Left);
+    let wy = ry;
+    ui.section(rx, ry, "WIDGETS");
+    ui.text(rx + 90.0, ry, "A widget's own settings (Fettle's too) open when it is selected.", 11.5, false, ui.ink, 0.5, Align::Left);
+    let zt = ry + 14.0;
     for z in 0..3 {
-        let yy = y + 252.0 + z as f32 * 36.0;
-        ui.text(x, yy + 19.0, ["Left", "Centre", "Right"][z], 12.0, false, ui.ink, 0.55, Align::Left);
+        let yy = zt + z as f32 * 36.0;
+        ui.text(rx, yy + 19.0, ["Left", "Centre", "Right"][z], 12.0, false, ui.ink, 0.55, Align::Left);
         let labels: Vec<String> = bar.zone_mut(z).iter().map(|w| widget_label(&w.kind).to_string()).collect();
         let est: Vec<f32> = labels.iter().map(|l| l.chars().count() as f32 * 6.6 + 22.0).collect();
         let total: f32 = est.iter().map(|w| w + 6.0).sum::<f32>() + 34.0;
-        let k = ((cw - 64.0) / total).min(1.0);
-        let mut cx = x + 64.0;
+        let k = ((rw - 64.0) / total).min(1.0);
+        let mut cx = rx + 64.0;
         for (i, (lab, w)) in labels.iter().zip(&est).enumerate() {
             let r = [cx, yy, w * k, 28.0];
             let selected = st.sel == Some((z, i));
             if selected {
-                ui.fill(r, 8.0, accent, 0.30);
+                ui.fill(r, 14.0, accent, 0.30);
             } else {
-                ui.fill(r, 8.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
+                ui.fill(r, 14.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
             }
             ui.text(r[0] + r[2] / 2.0, r[1] + 18.5, lab, 12.0 * k.max(0.85), selected, ui.ink, 0.95, Align::Center);
             if ui.click && ui.hit(r) {
@@ -1660,7 +1722,7 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
             cx += r[2] + 6.0;
         }
         let r = [cx, yy, 28.0, 28.0];
-        ui.fill(r, 8.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
+        ui.fill(r, 14.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
         ui.glyph(r[0] + 14.0, r[1] + 14.0, 14.0, "plus", ui.ink, 0.9);
         if ui.click && ui.hit(r) {
             st.add_zone = Some(z);
@@ -1668,28 +1730,28 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
     }
 
     // the selected widget: move / remove, then its own options
+    let ty = zt + 114.0;
     let mut sel = st.sel.filter(|&(z, i)| i < bar.zone_mut(z).len());
     st.sel = sel;
     match sel.take() {
-        None => ui.text(x, y + 394.0, "Select a widget above to move or configure it.", 12.5, false, ui.ink, 0.55, Align::Left),
+        None => ui.text(rx, ty + 20.0, "Select a widget above to move or configure it.", 12.5, false, ui.ink, 0.55, Align::Left),
         Some((z, i)) => {
             let n = bar.zone_mut(z).len();
-            let ty = y + 366.0;
-            if ui.button([x, ty, 36.0, 28.0], "←", false) && i > 0 {
+            if ui.button([rx, ty, 36.0, 28.0], "←", false) && i > 0 {
                 bar.zone_mut(z).swap(i, i - 1);
                 st.sel = Some((z, i - 1));
             }
-            if ui.button([x + 42.0, ty, 36.0, 28.0], "→", false) && i + 1 < n {
+            if ui.button([rx + 42.0, ty, 36.0, 28.0], "→", false) && i + 1 < n {
                 bar.zone_mut(z).swap(i, i + 1);
                 st.sel = Some((z, i + 1));
             }
-            if ui.button([x + 84.0, ty, 110.0, 28.0], "Next zone", false) {
+            if ui.button([rx + 84.0, ty, 110.0, 28.0], "Next zone", false) {
                 let w = bar.zone_mut(z).remove(i);
                 let nz = (z + 1) % 3;
                 bar.zone_mut(nz).push(w);
                 st.sel = Some((nz, bar.zone_mut(nz).len() - 1));
             }
-            if ui.button([x + 200.0, ty, 80.0, 28.0], "Remove", false) {
+            if ui.button([rx + 200.0, ty, 80.0, 28.0], "Remove", false) {
                 bar.zone_mut(z).remove(i);
                 st.sel = None;
                 ui.changed = true;
@@ -1697,12 +1759,12 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
             if let Some((z, i)) = st.sel.or(Some((z, i))).filter(|&(z, i)| i < bar.zone_mut(z).len()) {
                 let spec = &mut bar.zone_mut(z)[i];
                 let opts = widget::options(&spec.kind);
-                ui.section(x, y + 418.0, &format!("{} OPTIONS", widget_label(&spec.kind).to_uppercase()));
+                ui.section(rx, ty + 54.0, &format!("{} OPTIONS", widget_label(&spec.kind).to_uppercase()));
                 let fettle = matches!(spec.kind.as_str(), "control-center" | "cc");
                 if opts.is_empty() && !fettle {
-                    ui.text(x, y + 446.0, "This widget has nothing to configure.", 12.5, false, ui.ink, 0.55, Align::Left);
+                    ui.text(rx, ty + 82.0, "This widget has nothing to configure.", 12.5, false, ui.ink, 0.55, Align::Left);
                 }
-                let mut f = Form::new(x, y + 440.0, cw, 30.0);
+                let mut f = Form::new(rx, ty + 76.0, rw, 30.0);
                 let preset_before = spec.str("preset").map(str::to_string);
                 for o in &opts {
                     match o.kind {
@@ -1776,7 +1838,7 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
     if let Some((z, i)) = st.pick {
         ui.click = click;
         ui.held = held;
-        let r = [x - 10.0, y + 96.0, cw + 20.0, 400.0];
+        let r = [rx - 10.0, top + 10.0, rw + 20.0, 400.0];
         let bg = if ui.dark { [0.139, 0.139, 0.139] } else { [0.98, 0.99, 1.0] };
         ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 13.0, ui.ink, 0.18);
         ui.fill(r, 12.0, bg, 0.98);
@@ -1844,7 +1906,7 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
     if let Some(z) = st.add_zone {
         ui.click = click;
         ui.held = held;
-        let r = [x - 10.0, y + 244.0, cw + 20.0, 252.0];
+        let r = [rx - 10.0, wy - 20.0, rw + 20.0, 252.0];
         let bg = if ui.dark { [0.139, 0.139, 0.139] } else { [0.98, 0.99, 1.0] };
         ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 13.0, ui.ink, 0.18);
         ui.fill(r, 12.0, bg, 0.98);
