@@ -14,7 +14,7 @@ use crate::theme::{self, GlassMode, MenubarKind, DecoKind, Edge, IconShape, Layo
 /// Size of the Settings window's client area.
 pub const WIN_W: f32 = 900.0;
 pub const WIN_H: f32 = 760.0;
-const SIDEBAR: f32 = 84.0;
+pub const SIDEBAR: f32 = 84.0;
 /// Height of the top row that holds the window buttons when the shell draws Settings without a title bar.
 pub const TOOLBAR_H: f32 = 48.0;
 /// The strip along the top of the page that moves the window in that look (the page scrolls under it).
@@ -531,6 +531,14 @@ impl Settings {
         let mut painter = PanelDraw::new(&mut p, &mut l);
         self.draw_body(&mut painter, ctx, origin, &mut actions);
         (p, l, actions)
+    }
+
+    /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
+    /// What the pages ask for goes into `actions`; the shell's own glass previews are left out.
+    pub fn draw_in(&mut self, painter: &mut dyn chebrium::draw::Draw, ctx: &mut SettingsCtx, origin: [f32; 2], actions: &mut Vec<SettingsAction>) {
+        crate::touchpad::WANTED.store(self.page == Page::Touchpad, std::sync::atomic::Ordering::Relaxed);
+        self.open = true;
+        self.draw_body(painter, ctx, origin, actions);
     }
 
     /// The content of the window, painted with `painter` (the shell's panels, or any other `Draw`); `origin` is the
