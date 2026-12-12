@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Carry what is committed here to the public repositories it is split into (github.com/Supchik22/*), as
 # tools/github-repos.map says. Each repository gets one commit listing what changed here since its last sync, and keeps
-# its own history and its own manifest (Cargo.toml and the like are never overwritten).
+# its own history and its own manifest; a manifest's [dependencies] are taken from the crate here (`manifest` lines in
+# the map).
 #
 #   tools/sync-github                 show what would change in every repository (nothing is committed or pushed)
 #   tools/sync-github --push          commit and push the changes to main, then point memrium-desktop at the new commits
@@ -42,13 +43,17 @@ git archive HEAD | tar -x -C "$export_dir"
 
 # the map: mappings in order, and the repositories in the order they first appear
 declare -a lines=() repos=() filters=()
-declare -A home=()
+declare -A home=() manifest=()
 while IFS= read -r line; do
     [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
     read -ra f <<<"$line" || true
     [ ${#f[@]} -eq 0 ] && continue
     if [ "${f[0]}" = filter ]; then
         filters+=("$line")
+        continue
+    fi
+    if [ "${f[0]}" = manifest ]; then
+        manifest[${f[1]}]=${f[2]}
         continue
     fi
     if [ "${f[0]}" = crate ]; then
@@ -103,6 +108,10 @@ for repo in "${repos[@]}"; do
     if [ -d "$export_dir/split/$repo" ]; then
         rsync -a "$export_dir/split/$repo/" "$dir/"
         paths+=("split/$repo")
+    fi
+    # its manifest's dependencies are the real ones, not what was last written down in split/
+    if [ -n "${manifest[$repo]:-}" ]; then
+        python3 -I "$export_dir/tools/split-manifest.py" "$export_dir/${manifest[$repo]}" "$dir/Cargo.toml" "$repo"
     fi
     # a crate that lives in another repository is taken from there, not by a path into the next folder
     while IFS= read -r -d '' toml; do

@@ -14,12 +14,15 @@
 chebrium            chebrium/                     ./
 chebrium-qtstyle    qtstyle/                      ./
 memrium-secrets     secrets/                      ./          src/askpass/
-memrium-secrets     src/bin/memrium_askpass/      src/askpass/
+memrium-secrets     shell/src/bin/memrium_askpass/      src/askpass/
 memrium-mobile      android/                      ./
 # what programs share with the shell, without the shell
 memrium-core        core/                         ./
+# (the neural networks: a second crate in the same repository)
+memrium-core        crates/vision/src/            vision/src/
+memrium-core        crates/vision/Cargo.toml      vision/Cargo.toml
 
-# one repository per program: its folder under src/bin becomes src/
+# one repository per program: apps/<name>/src becomes src/
 memrium-archive     apps/archive/src/      src/
 memrium-calc        apps/calc/src/         src/
 memrium-convert     apps/convert/src/      src/
@@ -31,9 +34,15 @@ memrium-snake       apps/snake/src/        src/
 memrium-term        apps/term/src/         src/
 memrium-view        apps/view/src/         src/
 
-# the shell and the library every program shares: the rest of src/, without the programs that live elsewhere
-memrium  src/  src/  bin/memrium_askpass/
-memrium  examples/   examples/
+# the shell and its library (shell/), without the askpass
+memrium  shell/src/        src/        bin/memrium_askpass/
+memrium  shell/examples/   examples/
+memrium  shell/protocols/  protocols/
+# (here these are one folder deeper than in the repository)
+filter  memrium  src/sound.rs   s#\.\./\.\./assets/#../assets/#g
+filter  memrium  src/theme.rs   s#\.\./\.\./themes/#../themes/#g
+filter  memrium  src/widget.rs  s#\.\./\.\./themes/#../themes/#g
+filter  memrium  examples/kind_icons.rs  s#\{\}/\.\./assets/#{}/assets/#g
 memrium  docs/       docs/
 memrium  session/    session/
 memrium  tools/      tools/
@@ -41,7 +50,6 @@ memrium  themes/     themes/
 memrium  vendor/     vendor/
 memrium  assets/     assets/
 memrium  patches/    patches/
-memrium  protocols/  protocols/
 memrium  CONCEPT.md  CONCEPT.md
 
 # programs that came later, each in its own repository too
@@ -73,7 +81,35 @@ memrium-widgets     widgets/                      ./
 # where each shared crate lives: a path to it from another repository becomes a git dependency on that one
 crate  chebrium          chebrium
 crate  memrium-core      memrium-core
+crate  memrium-vision    memrium-core
 crate  memrium-de        memrium
 crate  memrium-web-core  memrium-web
 crate  music-core        memrium-music
 crate  link-core         memrium-link
+
+# whose [dependencies] each split manifest takes:  manifest <repo> <Cargo.toml here>
+manifest  chebrium            chebrium/Cargo.toml
+manifest  memrium             shell/Cargo.toml
+manifest  memrium-archive     apps/archive/Cargo.toml
+manifest  memrium-blink       apps/blink/Cargo.toml
+manifest  memrium-calc        apps/calc/Cargo.toml
+manifest  memrium-chess       apps/chess/Cargo.toml
+manifest  memrium-convert     apps/convert/Cargo.toml
+manifest  memrium-core        core/Cargo.toml
+manifest  memrium-endorphin   apps/endorphin/Cargo.toml
+manifest  memrium-files       apps/files/Cargo.toml
+manifest  memrium-icons       apps/icons/Cargo.toml
+manifest  memrium-legramium   apps/legramium/Cargo.toml
+manifest  memrium-lightsout   apps/lightsout/Cargo.toml
+manifest  memrium-maps        apps/maps/Cargo.toml
+manifest  memrium-monitor     apps/monitor/Cargo.toml
+manifest  memrium-notes       apps/notes/Cargo.toml
+manifest  memrium-packages    apps/packages/Cargo.toml
+manifest  memrium-paint       apps/paint/Cargo.toml
+manifest  memrium-phone       apps/phone/Cargo.toml
+manifest  memrium-snake       apps/snake/Cargo.toml
+manifest  memrium-term        apps/term/Cargo.toml
+manifest  memrium-tictactoe   apps/tictactoe/Cargo.toml
+manifest  memrium-view        apps/view/Cargo.toml
+manifest  memrium-web         apps/web/Cargo.toml
+manifest  memrium-widgets     widgets/Cargo.toml
