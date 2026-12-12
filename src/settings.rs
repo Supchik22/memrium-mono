@@ -364,6 +364,9 @@ pub struct Settings {
     /// what the last "take from the GTK theme" found
     gtk_note: String,
     anim_page: Option<Page>,
+    /// where the rail's highlight is (it glides to the chosen item) and whether it is still on its way
+    rail_y: Option<f32>,
+    rail_moving: bool,
     /// Displays page: the monitor being edited
     display_sel: usize,
     /// Themes page: the name to save under and the file to import
@@ -403,7 +406,7 @@ struct PanelsState {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
+        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail_y: None, rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
     }
 }
 
@@ -535,7 +538,7 @@ impl Settings {
 
     /// Is something of the window still gliding? (A program drawing only when asked wants one more frame while it is.)
     pub fn animating(&mut self) -> bool {
-        self.ui.animating()
+        self.ui.animating() | self.rail_moving
     }
 
     /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
@@ -626,7 +629,14 @@ impl Settings {
             }
         }
         if let Some(wy) = want_y {
-            let gy = ui.ease(0x5A11_0001, wy, 16.0);
+            // (its own value: opening a page wipes the ui's glides)
+            let gy = match self.rail_y {
+                Some(v) => v + (wy - v) * (1.0 - (-16.0 * dt).exp()),
+                None => wy,
+            };
+            let gy = if (gy - wy).abs() < 0.3 { wy } else { gy };
+            self.rail_moving = gy != wy;
+            self.rail_y = Some(gy);
             if gy >= list_top - 4.0 && gy <= list_bot + 4.0 {
                 ui.fill([rx + rw / 2.0 - 19.0, gy - 19.0, 38.0, 38.0], 19.0, accent, 0.30);
             }
