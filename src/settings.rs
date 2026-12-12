@@ -506,11 +506,6 @@ impl Settings {
             self.ui.click = false;
             return (p, l, actions);
         }
-        self.preview_shell = (Vec::new(), Vec::new());
-        let mut shell_p: Vec<Panel> = Vec::new();
-        let mut shell_l: Vec<Label> = Vec::new();
-        let mut glass_prev: Option<(theme::GlassStyle, f32)> = None;
-        let mut icon_prev: Option<[f32; 4]> = None;
         let (x, y) = (origin[0], origin[1]);
         let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
 
@@ -533,14 +528,35 @@ impl Settings {
         let (pw, ph) = (win_w - SIDEBAR, win_h);
         p.push(window_fill([x + SIDEBAR, y, pw, ph], [x, y, win_w, win_h], corner, page, 1.0));
 
+        let mut painter = PanelDraw::new(&mut p, &mut l);
+        self.draw_body(&mut painter, ctx, origin, &mut actions);
+        (p, l, actions)
+    }
+
+    /// The content of the window, painted with `painter` (the shell's panels, or any other `Draw`); `origin` is the
+    /// client area's top-left. Returns nothing: what the pages ask for goes into `actions`.
+    fn draw_body(&mut self, painter: &mut dyn chebrium::draw::Draw, ctx: &mut SettingsCtx, origin: [f32; 2], out: &mut Vec<SettingsAction>) {
+        let mut actions: Vec<SettingsAction> = Vec::new();
+        self.preview_shell = (Vec::new(), Vec::new());
+        let mut shell_p: Vec<Panel> = Vec::new();
+        let mut shell_l: Vec<Label> = Vec::new();
+        let mut glass_prev: Option<(theme::GlassStyle, f32)> = None;
+        let mut icon_prev: Option<[f32; 4]> = None;
+        let (x, y) = (origin[0], origin[1]);
+        let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
+        let dark = ctx.theme.dark;
+        let ink = if dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
+        let accent = ctx.theme.accent;
+        let corner = if self.chrome.is_some() { self.corner } else { 0.0 };
+        let (pw, ph) = (win_w - SIDEBAR, win_h);
+        let _ = (corner, pw, ph);
         // animations run on real time; a page that has just opened shows its controls where they belong at once
         let dt = self.ui.begin_frame();
         if self.anim_page != Some(self.page) {
             self.ui.anims.clear();
             self.anim_page = Some(self.page);
         }
-        let mut painter = PanelDraw::new(&mut p, &mut l);
-        let mut ui = Ui::new(&mut painter, &mut self.ui, Style::new(dark, accent).with_controls(ctx.theme.ui.controls.to_chebrium()), dt);
+        let mut ui = Ui::new(painter, &mut self.ui, Style::new(dark, accent).with_controls(ctx.theme.ui.controls.to_chebrium()), dt);
 
         // sidebar
         // search: pages whose name or settings match
@@ -890,8 +906,8 @@ impl Settings {
             }
             (self.scroll.x, self.scroll.v, self.scroll.target) = (0.0, 0.0, 0.0);
         }
+        out.extend(actions);
         self.preview_shell = (shell_p, shell_l);
-        (p, l, actions)
     }
 }
 
