@@ -21,7 +21,10 @@ struct SettingsApp {
     preset_id: String,
     presets: Vec<(String, String)>,
     language: String,
+    /// the machine's volume, Wi-Fi, battery and power profile: read and set by the program itself
+    watcher: memrium_de::sysctl::SysWatcher,
     sys: memrium_de::sysctl::SysInfo,
+    last_sys: std::time::Instant,
     /// what the shell last got, as text, to send only what changed
     sent_theme: String,
     sent_cfg: String,
@@ -49,11 +52,16 @@ impl SettingsApp {
                 settings.set_page(i);
             }
         }
-        SettingsApp { settings, sent_theme: text_of(&theme), sent_cfg: text_of(&cfg), shell, theme, cfg, preset_id, presets, language, sys: Default::default() }
+        SettingsApp { settings, sent_theme: text_of(&theme), sent_cfg: text_of(&cfg), shell, theme, cfg, preset_id, presets, language, watcher: { let w = memrium_de::sysctl::SysWatcher::start(); w.set_watching(true); w }, sys: Default::default(), last_sys: std::time::Instant::now() }
     }
 
     /// What a page asked for goes to the shell by name.
     fn send(&self, a: &SettingsAction) {
+        // (the machine's own switches are the program's to turn)
+        if let SettingsAction::Sys(cmd) = a {
+            self.watcher.send(cmd.clone());
+            return;
+        }
         let Some(shell) = &self.shell else { return };
         match a {
             SettingsAction::Preset(id) => shell.action("preset", id),
@@ -66,7 +74,6 @@ impl SettingsApp {
             SettingsAction::TestGesture(g) => shell.action("test_gesture", g),
             SettingsAction::ForgetSearchIndex => shell.action("forget_search_index", ""),
             SettingsAction::Wallpaper(spec) => shell.action("wallpaper", &text_of(spec)),
-            // (the machine's own switches are not reachable from here yet)
             SettingsAction::Sys(_) | SettingsAction::ThemeChanged | SettingsAction::Close => {}
         }
     }
@@ -86,6 +93,18 @@ impl App for SettingsApp {
         }
         // (the window's own edges and buttons still get the event)
         false
+    }
+
+    fn tick(&mut self, host: &mut Host) {
+        // the machine changes by itself (a volume key, a cable): look again twice a second
+        if self.last_sys.elapsed().as_millis() > 500 {
+            self.last_sys = std::time::Instant::now();
+            let now = self.watcher.info();
+            if now != self.sys {
+                self.sys = now;
+                host.redraw = true;
+            }
+        }
     }
 
     fn key(&mut self, key: Key, mods: KeyMods, _host: &mut Host) {
