@@ -49,7 +49,7 @@ impl State {
         let on = self.config.privacy.semantic_search;
         // Figlet asks the searcher only while it is on
         match (on, self.launcher.semantic.is_some()) {
-            (true, false) => self.launcher.semantic = Some(semsearch::Searcher::new()),
+            (true, false) => self.launcher.semantic = Some(memrium_de::vision::Searcher::new(memrium_de::fsops::own_program("memrium_vision"))),
             (false, true) => self.launcher.semantic = None,
             _ => {}
         }

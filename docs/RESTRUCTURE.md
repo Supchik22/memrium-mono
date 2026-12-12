@@ -63,6 +63,10 @@ One repository and one workspace stay: a change to a shared piece and to the pro
 - 2026-12-12, step 2 begun: `cutout`, `ocr`, `semsearch` became `crates/vision` (`memrium-vision`). Only the viewer and the shell
   carry tract/onnxruntime now; `memrium-core` does not. `cargo check` passes.
 
+- 2026-12-12: the shell no longer runs the networks itself: it asks `memrium_vision` (in `crates/vision`; `client` / `serve`).
+  The compositor went from 60.2 to 40.0 MB. Tried outside a session: lift, search, and reading text (with a newer glibc: the
+  dev shell's is older than onnxruntime needs, as before). The Copilot screen and Figlet's search are not tried live.
+
 ## Do not run `tools/sync-github --push` yet
 
 The split repositories do not know the new layout: `memrium-core` mirrors `core/` only (vision is missing), the manifests in

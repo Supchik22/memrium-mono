@@ -4,7 +4,7 @@ pub use memrium_core::{notes, remind, speech,
     appleicon, apprules, apps, appscope, archive, colour, files, fsops, gpu, icondoc, iconrender, mimeapps, quickmore,
     recent, softapps, solid, svgedit, sysmon, thumbcache, thumbs, video, wallpapers,
 };
-pub use memrium_vision::{cutout, ocr, semsearch};
+pub use memrium_vision::{client as vision, cutout, ocr, semsearch};
 pub mod phonerules;
 pub mod audiotap;
 pub mod cctiles;

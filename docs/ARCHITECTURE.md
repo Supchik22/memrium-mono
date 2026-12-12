@@ -145,6 +145,7 @@ own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memr
 | `memrium_share` | the "what to share" chooser the ScreenCast portal starts | — |
 | `memrium_portal` | xdg-desktop-portal backend (not a window) | `memrium_de::theme::Config`, `memrium_de::gtkcss` |
 | `memrium_askpass` | passphrase prompt for `memrium_secrets` and `memrium_agent` | — |
+| `memrium_vision` | the neural networks as a process of their own, started on demand by the shell (reading the screen, lifting objects, search by meaning) | `memrium-vision` |
 | `memrium_semindex` | background CLIP indexer for search by meaning | `semsearch` |
 | `memrium_preview`, `memrium_testclient`, `memrium_appscan`, `memrium_themecheck`, `memrium_tray_demo`, `memrium_grab`, `memrium_kdetheme` | developer tools | various |
 

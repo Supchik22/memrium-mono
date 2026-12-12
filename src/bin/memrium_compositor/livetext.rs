@@ -1,5 +1,5 @@
 //! Live Text for the whole screen (the Copilot key): the screen is frozen, the text on it is read on a worker thread
-//! (`memrium_de::ocr`, the image viewer's reader), and every line found is lit so it can be selected by dragging over
+//! (by the image viewer's reader, in the `memrium_vision` program), and every line found is lit so it can be selected by dragging over
 //! it, like text in a document. Ctrl+C or Enter copies what is selected (all the text when nothing is), Ctrl+A selects
 //! everything, Esc or a right click closes. QR codes on the screen are read too: each is ringed with what it says, and a
 //! click opens its link (or copies its text). A click anywhere else lifts the object under it out (MobileSAM, as the
@@ -7,6 +7,7 @@
 
 use crate::state::State;
 use memrium_de::ocr;
+use memrium_de::vision::Helper;
 use memrium_de::renderer::{Align, Label, Panel, SurfaceTex};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -107,20 +108,11 @@ impl LiveShot {
             let (done, rx) = channel();
             let (rgba, w, h) = (self.rgba.clone(), self.size[0] as usize, self.size[1] as usize);
             std::thread::spawn(move || {
-                use memrium_de::cutout;
-                if !cutout::models_present() {
-                    let _ = done.send(Lift::Failed("the object models are not downloaded (open a picture and Alt-drag once)".into()));
-                    return;
-                }
-                let seg = match cutout::Segmenter::load(&cutout::model_dir()) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let _ = done.send(Lift::Failed(e));
-                        return;
-                    }
-                };
-                let emb = match seg.embed(&rgba, w, h) {
-                    Ok(e) => e,
+                // the networks run in `memrium_vision`: it is given the picture once, then answers point by point, and
+                // leaves when this worker ends (the screen is closed)
+                let program = memrium_de::fsops::own_program("memrium_vision");
+                let mut helper = match Helper::start(&program).and_then(|mut v| v.picture(&rgba, w, h).map(|()| v)) {
+                    Ok(v) => v,
                     Err(e) => {
                         let _ = done.send(Lift::Failed(e));
                         return;
@@ -128,7 +120,7 @@ impl LiveShot {
                 };
                 while let Ok(at) = jobs.recv() {
                     // (a whole window is not the object: at most a quarter of the screen)
-                    let _ = done.send(match seg.cut_within(&emb, &rgba, at, 0.25) {
+                    let _ = done.send(match helper.lift(at, 0.25) {
                         Ok(Some(c)) => Lift::Done(c),
                         Ok(None) => Lift::Nothing,
                         Err(e) => Lift::Failed(e),
@@ -230,15 +222,7 @@ impl State {
         let pixels = rgba.clone();
         std::thread::spawn(move || {
             let _ = tx.send(Found::Qr(find_qr(&rgba, w as usize, h as usize)));
-            let read = || -> Result<Vec<ocr::Line>, String> {
-                if !memrium_de::cutout::onnxruntime() {
-                    return Err("onnxruntime is not installed".into());
-                }
-                if !ocr::models_present() {
-                    ocr::fetch_models()?;
-                }
-                ocr::Reader::load(&ocr::model_dir())?.read(&rgba, w as usize, h as usize)
-            };
+            let read = || -> Result<Vec<ocr::Line>, String> { Helper::start(&memrium_de::fsops::own_program("memrium_vision"))?.read(&rgba, w as usize, h as usize) };
             let _ = tx.send(Found::Lines(read()));
         });
         self.live_shot = Some(LiveShot { tex, size: [w as f32, h as f32], world: self.world, lines: None, qrs: Vec::new(), rx, error: None, sel: None, dragging: false, started: Instant::now(), rgba: pixels, lift_tx: None, lift_rx: None, lifting: false, lifted: None, note: None });

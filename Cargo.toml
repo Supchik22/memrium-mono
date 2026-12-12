@@ -2,7 +2,7 @@
 members = ["chebrium", "core", "secrets", "widgets", "apps/monitor", "apps/archive", "apps/calc", "apps/convert", "apps/files", "apps/icons", "apps/paint", "apps/snake", "apps/term", "apps/view", "apps/endorphin", "apps/legramium", "apps/maps", "apps/blink", "apps/chess", "apps/lightsout", "apps/tictactoe", "apps/packages", "apps/notes", "apps/web", "apps/phone", "crates/vision"]
 # `cargo build` at the top builds what gets installed: the compositor, the programs in apps/, the secret service and
 # the desktop widgets. A new program must be listed in both `members` and here, or it is left out of the installation
-default-members = [".", "secrets", "widgets", "apps/archive", "apps/blink", "apps/calc", "apps/chess", "apps/convert", "apps/endorphin", "apps/files", "apps/icons", "apps/legramium", "apps/lightsout", "apps/maps", "apps/monitor", "apps/packages", "apps/paint", "apps/snake", "apps/term", "apps/tictactoe", "apps/view", "apps/notes", "apps/web", "apps/phone"]
+default-members = [".", "secrets", "widgets", "apps/archive", "apps/blink", "apps/calc", "apps/chess", "apps/convert", "apps/endorphin", "apps/files", "apps/icons", "apps/legramium", "apps/lightsout", "apps/maps", "apps/monitor", "apps/packages", "apps/paint", "apps/snake", "apps/term", "apps/tictactoe", "apps/view", "apps/notes", "apps/web", "apps/phone", "crates/vision"]
 resolver = "2"
 
 # What gets installed: smaller files (symbols stripped, thin LTO, one codegen unit per crate for inlining across crates).

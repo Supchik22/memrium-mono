@@ -31,7 +31,7 @@ pub struct Launcher {
     menu_program: String,
     pub files: Option<Arc<FileIndex>>,
     /// search by meaning (while it is on in Settings -> Privacy)
-    pub semantic: Option<Arc<crate::semsearch::Searcher>>,
+    pub semantic: Option<Arc<crate::vision::Searcher>>,
     seen_semantic: u64,
     seen_index: u64,
     /// Figlet: sliding selection and list height (targets are set while drawing)
