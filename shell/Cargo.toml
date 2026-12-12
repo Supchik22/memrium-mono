@@ -1,5 +1,6 @@
 # The desktop shell: the compositor, its library, the built-in settings, the portal and small service programs.
 [package]
+license = "GPL-3.0-or-later"
 name = "memrium-de"
 version = "0.1.0"
 edition = "2021"

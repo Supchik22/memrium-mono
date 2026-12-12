@@ -3,7 +3,7 @@ name = "memrium-web"
 version = "0.1.0"
 edition = "2021"
 description = "Memrium Web: a WPE WebKit browser for the Memrium desktop, with sync to the phone."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-web"
 
 [[bin]]

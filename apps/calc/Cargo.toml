@@ -3,7 +3,7 @@ name = "memrium-calc"
 version = "0.1.0"
 edition = "2021"
 description = "A pocket calculator: simple, scientific and programmer modes, history, RPN."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-calc"
 
 [[bin]]

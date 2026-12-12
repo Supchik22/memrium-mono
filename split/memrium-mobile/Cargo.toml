@@ -3,7 +3,7 @@ name = "memrium-mobile"
 version = "0.1.0"
 edition = "2021"
 description = "Memrium on the phone: a chebrium program in a NativeActivity (the first step of the launcher)."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-mobile"
 
 # its own workspace: the Android build has its own lock file and target folder and never touches the desktop's

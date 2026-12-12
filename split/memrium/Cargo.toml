@@ -3,7 +3,7 @@ name = "memrium-de"
 version = "0.1.0"
 edition = "2021"
 description = "The Memrium desktop shell: a Wayland compositor with a GPU jelly-glass renderer, bars, dock, launcher, settings, and the library its programs share."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium"
 default-run = "memrium_compositor"
 

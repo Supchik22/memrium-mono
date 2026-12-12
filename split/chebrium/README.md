@@ -229,3 +229,8 @@ are the constants `appmenu::{BUS, PATH, IFACE}`.
 Programs that know nothing of this protocol still get their menus in the bar when they export a `com.canonical.dbusmenu`:
 Qt/KDE programs under Wayland say where it is with `org_kde_kwin_appmenu`, and X11 programs register with the Unity-style
 `com.canonical.AppMenu.Registrar`; the shell serves both.
+
+## License
+
+[MPL 2.0](LICENSE). The Lucide icons keep their own ISC licence.
+

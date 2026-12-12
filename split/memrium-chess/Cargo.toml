@@ -3,7 +3,7 @@ name = "memrium-chess"
 version = "0.1.0"
 edition = "2021"
 description = "Memrium Chess: chess against the computer, drawn with chebrium."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-chess"
 
 [[bin]]

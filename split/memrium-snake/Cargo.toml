@@ -3,7 +3,7 @@ name = "memrium-snake"
 version = "0.1.0"
 edition = "2021"
 description = "The old game on a little green LCD, in a handheld's body."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-snake"
 
 [[bin]]

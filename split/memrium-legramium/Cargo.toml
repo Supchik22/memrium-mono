@@ -3,7 +3,7 @@ name = "memrium-legramium"
 version = "0.1.0"
 edition = "2021"
 description = "Memrium Legramium: a Telegram client on grammers, drawn with chebrium."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-legramium"
 
 [[bin]]

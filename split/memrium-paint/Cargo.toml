@@ -3,7 +3,7 @@ name = "memrium-paint"
 version = "0.1.0"
 edition = "2021"
 description = "A small bitmap editor in the style of Windows' Paint."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-paint"
 
 [[bin]]

@@ -9,4 +9,4 @@ cmake -B build && cmake --build build
 QT_PLUGIN_PATH=$PWD/build QT_STYLE_OVERRIDE=chebrium kate
 ```
 
-`default.nix` / `shell.nix` give a Nix environment with Qt. License: MIT.
+`default.nix` / `shell.nix` give a Nix environment with Qt. License: [MPL 2.0](LICENSE).

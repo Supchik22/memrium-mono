@@ -436,3 +436,9 @@ window pass and the shell pass, the CPU time of building a frame and the frame t
 cache of the desktop's icon layer off, `frame`, `surf`, `mip` or `shell` leave that kind of work out. On the development
 machine (Intel UHD, 1600 x 900, a Files window moved over 40 desktop icons) the icon cache brought the window pass from
 8.9 ms to 6.7 ms and the frame from 16.9 ms to 14.3 ms, with a picture identical pixel for pixel.
+
+## License
+
+[GPL 3.0 or later](LICENSE), except the toolkit: `chebrium/` (and its Qt style, `qtstyle/`) is under
+[MPL 2.0](chebrium/LICENSE). What lives in `vendor/` and the icon sets keeps its own licence.
+

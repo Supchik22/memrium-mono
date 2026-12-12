@@ -84,6 +84,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Memrium: a configurable Wayland desktop with a glass look, its own toolkit and apps";
     mainProgram = "memrium_compositor";
+    license = with lib.licenses; [ gpl3Plus mpl20 ];
     platforms = lib.platforms.linux;
   };
 }

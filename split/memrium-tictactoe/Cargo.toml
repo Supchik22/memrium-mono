@@ -3,7 +3,7 @@ name = "memrium-tictactoe"
 version = "0.1.0"
 edition = "2021"
 description = "Memrium Tic-tac-toe, drawn with chebrium."
-license = "MIT"
+license = "GPL-3.0-or-later"
 repository = "https://github.com/Supchik22/memrium-tictactoe"
 
 [[bin]]
