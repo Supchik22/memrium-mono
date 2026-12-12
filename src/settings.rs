@@ -366,6 +366,7 @@ pub struct Settings {
     anim_page: Option<Page>,
     /// where the rail's highlight is (it glides to the chosen item) and whether it is still on its way
     rail_y: Option<f32>,
+    rail_head: Option<f32>,
     rail_moving: bool,
     /// Displays page: the monitor being edited
     display_sel: usize,
@@ -406,7 +407,7 @@ struct PanelsState {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail_y: None, rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
+        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail_y: None, rail_head: None, rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
     }
 }
 
@@ -600,8 +601,8 @@ impl Settings {
         let rail_h = 16.0 + count as f32 * ITEM + SIDE.len() as f32 * GAP;
         let (rx, rw) = (x + 14.0, SIDEBAR - 28.0);
         let top = list_top - self.side_scroll.x;
-        ui.fill([rx, top, rw, rail_h], rw / 2.0, ink, 0.10);
-        ui.fill([rx + 1.0, top + 1.0, rw - 2.0, rail_h - 2.0], rw / 2.0 - 1.0, if dark { [0.16, 0.16, 0.17] } else { [1.0; 3] }, if dark { 0.55 } else { 0.62 });
+        // (the same bed as the tabs' pill: the accent's tonal container)
+        ui.fill([rx, top, rw, rail_h], rw / 2.0, chebrium::design::Tonal::new(accent, dark).container, 1.0);
         // (the search first, then each group, set apart by a little room)
         let mut items: Vec<(Option<&'static Entry>, f32)> = vec![(None, 0.0)];
         for (_, entries) in SIDE {
@@ -629,16 +630,22 @@ impl Settings {
             }
         }
         if let Some(wy) = want_y {
-            // (its own value: opening a page wipes the ui's glides)
-            let gy = match self.rail_y {
-                Some(v) => v + (wy - v) * (1.0 - (-16.0 * dt).exp()),
-                None => wy,
-            };
-            let gy = if (gy - wy).abs() < 0.3 { wy } else { gy };
-            self.rail_moving = gy != wy;
-            self.rail_y = Some(gy);
-            if gy >= list_top - 4.0 && gy <= list_bot + 4.0 {
-                ui.fill([rx + rw / 2.0 - 19.0, gy - 19.0, 38.0, 38.0], 19.0, accent, 0.30);
+            // (its own values: opening a page wipes the ui's glides) the front edge runs ahead, the back one lags, so the pill
+            // stretches while it travels and squeezes back into a circle when it arrives
+            let (mut head, mut tail) = self.rail_head.zip(self.rail_y).unwrap_or((wy, wy));
+            head += (wy - head) * (1.0 - (-24.0 * dt).exp());
+            tail += (wy - tail) * (1.0 - (-9.0 * dt).exp());
+            if (head - wy).abs() < 0.3 { head = wy; }
+            if (tail - wy).abs() < 0.3 { tail = wy; }
+            self.rail_moving = head != wy || tail != wy;
+            self.rail_head = Some(head);
+            self.rail_y = Some(tail);
+            let (top_y, bot_y) = (head.min(tail), head.max(tail));
+            let stretch = bot_y - top_y;
+            let w = 38.0 - (stretch * 0.10).min(7.0);
+            let r = [rx + rw / 2.0 - w / 2.0, top_y - 19.0, w, stretch + 38.0];
+            if (top_y + bot_y) / 2.0 >= list_top - 4.0 && (top_y + bot_y) / 2.0 <= list_bot + 4.0 {
+                ui.fill(r, w / 2.0, accent, 1.0);
             }
         }
         for (entry, gap) in items {
@@ -653,10 +660,10 @@ impl Settings {
                 Some(e) => !self.searching && e.tabs.iter().any(|t| t.0 == self.page),
             };
             if !selected && hover {
-                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, ink, 0.10);
+                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, ink, 0.08);
             }
             match entry {
-                None => ui.glyph(c[0], c[1], 18.0, "search", if selected { accent } else { ink }, if selected { 1.0 } else { 0.75 }),
+                None => ui.glyph(c[0], c[1], 18.0, "search", if selected { [1.0; 3] } else { ink }, if selected { 1.0 } else { 0.7 }),
                 Some(e) => {
                     let id = format!("page:{pack}:{}", page_icon(e.face));
                     match (ctx.app_icon)(&id) {
@@ -665,7 +672,7 @@ impl Settings {
                         None => {
                             ctx.want_icons.push(id);
                             let icon = PAGES.iter().find(|p| p.0 == e.face).map_or("settings", |p| p.2);
-                            ui.glyph(c[0], c[1], 17.0, icon, if selected { accent } else { ink }, 0.85);
+                            ui.glyph(c[0], c[1], 17.0, icon, if selected { [1.0; 3] } else { ink }, if selected { 1.0 } else { 0.7 });
                         }
                     }
                 }
