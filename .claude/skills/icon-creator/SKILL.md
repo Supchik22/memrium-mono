@@ -57,12 +57,12 @@ Reference implementation: `package_icon.example.rs` here (the Memrium Packages i
 
 A white plate is drawn as Apple draws it (Health icon): pure white at the top (`#FDFDFD`) fading to a light neutral grey
 at the bottom (`#E4E6E4`, no blue cast), a bright white rim all round (plate glass `specular: 1.0`) and a soft neutral
-shadow (`shadow_amount: 0.4`). `white_doc(name)` in `examples/app_icons.rs` does it.
+shadow (`shadow_amount: 0.4`). `white_doc(name)` in `shell/examples/app_icons.rs` does it.
 
 ## Glass settings as Apple's Icon Composer has them
 
 Translucency is a gradient down the layer (opaque at the top, see-through at the bottom; `TRANSLUCENT_FADE` in
-`iconrender.rs`, the same on the GPU in `glass.wgsl`), not an even amount. `examples/glass_params.rs` draws the five
+`iconrender.rs`, the same on the GPU in `glass.wgsl`), not an even amount. `shell/examples/glass_params.rs` draws the five
 settings (blur, shadow, specular, opacity, translucency) for comparison with Apple's picture. Known differences left:
 our specular rim is scaled by the layer's opacity (Apple shows a rim round an empty layer), and our shadow is softer.
 
@@ -77,11 +77,11 @@ preview for empty space before saving. A symbol drawn at the default scale 1.0 o
 
 The light tinted look makes the artwork light on a tinted plate, and the clear/tinted looks add automatic glass to
 every layer. For a picture with detail (a game's art, a raster portrait, pixel art, a dark "2" on a sun) that glass
-washes the contrast out: call `plain_tinted(&mut doc)` (see `examples/app_icons.rs`), which pins glass with no effect
+washes the contrast out: call `plain_tinted(&mut doc)` (see `shell/examples/app_icons.rs`), which pins glass with no effect
 into the TintedLight and TintedDark slots of every layer, so the picture is only recoloured. `SHARP_TINT` in
 `iconrender.rs` (on by default) already makes the darkest parts of the artwork deeper than the plate in the light
 tinted look. Always check `Memrium-Icons-Tinted-Icon/Light/Dark` for the new icon, not only the default look
-(`examples/tint_compare.rs` puts two versions of the light tinted look side by side).
+(`shell/examples/tint_compare.rs` puts two versions of the light tinted look side by side).
 
 ## Dark look rule
 
@@ -104,15 +104,15 @@ look at the Dark column of the preview before saving.
 
 `IconDoc.context` (`IconContext::{App, Place, MimeType}`, format MEMICON7) says what the icon is. A Place or MimeType icon is
 the object itself: the renderer never draws a plate for it nor dresses its layers, and the theme export writes it into
-`<size>/places` or `<size>/mimetypes` instead of `apps`. `examples/kind_icons.rs` draws the whole set (folders in 9 colours,
+`<size>/places` or `<size>/mimetypes` instead of `apps`. `shell/examples/kind_icons.rs` draws the whole set (folders in 9 colours,
 home folders with a Lucide mark pressed into the front, archives, disc image, pages with a coloured badge per type) and
-saves it with `save`; `examples/mime_find.rs <name>...` shows which file Files would take. Files asks for the names in
+saves it with `save`; `shell/examples/mime_find.rs <name>...` shows which file Files would take. Files asks for the names in
 `fsops::icon_names`: give every name there a document (identical documents become links), or Papirus wins for that name.
 
 ## Realistic objects (clock, calendar, alarm clock...)
 
 When the user asks for volumetric, "real object" icons (not a flat symbol on a plate), draw the object itself, the way
-`examples/clock_calendar_3d.rs` does (a wall clock with a chrome bezel, an alarm clock, a gold watch, a tear-off calendar
+`shell/examples/clock_calendar_3d.rs` does (a wall clock with a chrome bezel, an alarm clock, a gold watch, a tear-off calendar
 with binder rings):
 - **Paint the light and shade in the layers, with SVG gradients** (chrome = light top, grey middle, dark bottom; a recessed
   face = a radial gradient with a darker edge; a glass highlight = its own layer: a white ellipse clipped to the face,

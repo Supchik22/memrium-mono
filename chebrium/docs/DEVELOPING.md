@@ -161,7 +161,7 @@ When you add a piece: put it in `chebrium`, give it a doc comment with a usage e
 had their own over to it in the same change. Programs that draw only when asked need a way to know the piece is still moving (a
 `moving()` or the return value of `follow`) and must set `host.redraw` from it.
 
-Finding copies: `grep -rn "fn card(\|fn chip(\|fn badge(\|side_hl\|Spring::new" src/bin` shows what has not moved yet.
+Finding copies: `grep -rn "fn card(\|fn chip(\|fn badge(\|side_hl\|Spring::new" shell/src/bin` shows what has not moved yet.
 
 ### Context menus and drops
 
@@ -311,7 +311,7 @@ Your own drawing on the card — `chebrium::scene` (feature `gpu`)
 - Docs and comments in English; talk to the user in Ukrainian.
 - Use only `ui.ink` / `ui.accent` / `ui.dark` for colours so every theme works; status colours excepted.
 - Never leave a new motion static: ease hovers, spring pop-ins, glide selections.
-- Keep a module per feature next to `main.rs` (`src/bin/<app>/<module>.rs`, `mod x;`) instead of growing `main.rs`
+- Keep a module per feature next to `main.rs` (`shell/src/bin/<app>/<module>.rs`, `mod x;`) instead of growing `main.rs`
   (memrium_icons main.rs is already ~3800 lines).
 
 ### Searching a list: `chebrium::find`
@@ -359,7 +359,7 @@ Manifests are read at the shell's start from `$MEMRIUM_WIDGETS` (a `:` list), `~
 next to the shell binary (the Nix package puts them there), `widgets/manifests` of a checkout run from `target/<profile>`, and
 `$XDG_DATA_DIRS/memrium/widgets`. The first place that has a name wins.
 
-**How the shell treats it** (`src/bin/memrium_compositor/desk_apps.rs`)
+**How the shell treats it** (`shell/src/bin/memrium_compositor/desk_apps.rs`)
 - The desktop's right-click menu has **Add Widget** with every installed manifest. The entry is `[[desk_widgets]] kind = "ext:<name>"`
   with a `uid` in `config.toml`; the shell starts the program for each entry, once per session (a program that exits is not
   started again: take the widget off and add it again). A program started by hand is put on the desktop the same way.

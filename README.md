@@ -323,7 +323,7 @@ SVG shapes is `src/svgedit.rs`.
 
 ## Panels and widgets
 
-The menu bar and the Dock are both *panels* (`src/widget.rs`) holding *widgets*. A panel is a full-width `strip` or
+The menu bar and the Dock are both *panels* (`shell/src/widget.rs`) holding *widgets*. A panel is a full-width `strip` or
 a `floating` pill on the top or bottom edge; its background is `glass`, `solid`, `fade` (blur that fades out
 downwards, no hard edge) or `clear`. **Right-click a panel** to change all of this, add / remove / move widgets or
 enter *Edit Panel*, where widgets can be dragged around, removed with their red badge, or added with the toolbar.
@@ -346,7 +346,7 @@ center = ["dock", "divider", { kind = "button", icon = "terminal", action = "ter
 
 Widgets: `logo`, `title`, `app-menu`, `clock {format, format2}`, `battery`, `wifi`, `bluetooth`, `volume`, `search`,
 `button {icon, action}`, `text {text, bold}`, `spacer {width}`, `divider`, `control-center`, `dock`, and the
-taskbar pieces in `src/taskwidgets.rs`: `start {style, preset, display, label, menu, menu_align, grid}`, `search-box`, `tray`, `show-desktop`. The taskbar's task buttons are the `dock` widget with
+taskbar pieces in `shell/src/taskwidgets.rs`: `start {style, preset, display, label, menu, menu_align, grid}`, `search-box`, `tray`, `show-desktop`. The taskbar's task buttons are the `dock` widget with
 `button_w`, `labels`, `magnify = false` and `indicator = "underline"` (see `themes/windows11.toml`); an old `tasks` entry
 in a config is turned into exactly that.
 Actions: `launcher` (`start`), `settings`, `files`, `terminal`, `screenshot`, `screenshot-region`, `control-center`,
@@ -357,7 +357,7 @@ panels and, for the selected widget, every option it has; **Settings → Glass**
 each glass panel.
 
 **Quick Settings tiles are data.** The dropdown is a four-column grid whose tiles come from `[[cc_tiles]]` in
-`config.toml` (empty = the built-in layout, see `src/cctiles.rs`). Each tile has a `kind`, a place (`col`, `row`) and
+`config.toml` (empty = the built-in layout, see `shell/src/cctiles.rs`). Each tile has a `kind`, a place (`col`, `row`) and
 options:
 
 ```toml

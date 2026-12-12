@@ -35,7 +35,7 @@ Write docs/comments in English.
 - Check the result with a screenshot (see the run recipes in memory) in a light and a dark theme, and at the min size.
 
 ## Motion: most things should move (like the shell's option menu)
-Static is the exception. The shell's menus (`src/menu.rs`) are the benchmark; copy their feel with `chebrium::spring::Spring`:
+Static is the exception. The shell's menus (`shell/src/menu.rs`) are the benchmark; copy their feel with `chebrium::spring::Spring`:
 - **Pop-in**: a popup, sheet or panel opens with a spring (`Spring::new(0.0, 1100.0, 0.85)` towards 1) that scales from ~0.92 to 1 and fades in. A slight overshoot (clamp at ~1.06) is the point.
 - **Sliding highlight**: one selection/hover highlight per list that glides between rows on springs for x, y, w, h (stiffness ~2200, damping 1.0) and fades in/out (~2400), instead of each row flashing on its own. It may turn red over destructive entries.
 - **Submenus and nested panels**: pop in on their own spring (~1500, 0.8); when another row's panel takes the place, the background glides to the new rectangle (~900) and the content crossfades.

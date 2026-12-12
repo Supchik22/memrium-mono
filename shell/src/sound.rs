@@ -20,13 +20,13 @@ pub enum Sound {
 impl Sound {
     fn file(self) -> (&'static str, &'static [u8]) {
         match self {
-            Sound::Shutter => ("shutter.wav", include_bytes!("../assets/sounds/Camera_01.wav")),
-            Sound::Click => ("click.wav", include_bytes!("../assets/sounds/Camera_02.wav")),
-            Sound::Notify => ("notify.wav", include_bytes!("../assets/sounds/notify.wav")),
-            Sound::Unlock => ("unlock.wav", include_bytes!("../assets/sounds/unlock.wav")),
-            Sound::Error => ("error.wav", include_bytes!("../assets/sounds/error.wav")),
-            Sound::Theme => ("theme.wav", include_bytes!("../assets/sounds/theme.wav")),
-            Sound::Tick => ("tick.wav", include_bytes!("../assets/sounds/tick.wav")),
+            Sound::Shutter => ("shutter.wav", include_bytes!("../../assets/sounds/Camera_01.wav")),
+            Sound::Click => ("click.wav", include_bytes!("../../assets/sounds/Camera_02.wav")),
+            Sound::Notify => ("notify.wav", include_bytes!("../../assets/sounds/notify.wav")),
+            Sound::Unlock => ("unlock.wav", include_bytes!("../../assets/sounds/unlock.wav")),
+            Sound::Error => ("error.wav", include_bytes!("../../assets/sounds/error.wav")),
+            Sound::Theme => ("theme.wav", include_bytes!("../../assets/sounds/theme.wav")),
+            Sound::Tick => ("tick.wav", include_bytes!("../../assets/sounds/tick.wav")),
         }
     }
 }

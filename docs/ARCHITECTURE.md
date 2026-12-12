@@ -36,9 +36,9 @@ Rules that follow from it:
 | **Memrium** | the desktop as a whole (crate `memrium-de`, binaries `memrium_*`, config `~/.config/memrium/`) |
 | **Chebrium** | the UI toolkit every Memrium program is built on (`chebrium/`); knows nothing about the desktop |
 | **the shell** | everything the compositor draws itself: bars, Dock, menus, Launchpad, overview, Settings, Fettle, OSDs, desk widgets |
-| **Fettle** | the Control Center dropdown (`src/controlcenter*`, `src/bin/memrium_compositor/fettle_feed.rs`) |
-| **Figlet** | the launcher/search (`src/launcher.rs`, `src/figlet.rs`) |
-| **Jelly Glass** | the look: the glass shader of the shell (`src/glass.wgsl`) and the `Jelly` control texture of Chebrium |
+| **Fettle** | the Control Center dropdown (`src/controlcenter*`, `shell/src/bin/memrium_compositor/fettle_feed.rs`) |
+| **Figlet** | the launcher/search (`shell/src/launcher.rs`, `shell/src/figlet.rs`) |
+| **Jelly Glass** | the look: the glass shader of the shell (`shell/src/glass.wgsl`) and the `Jelly` control texture of Chebrium |
 | **Link** | the phone ↔ desktop ecosystem (`link/`, `android/`, `LINK.md`) |
 | **Endorphin**, **Legramium**, **Blink** … | programs: media player, Telegram client, camera (full list in section 4) |
 
@@ -71,7 +71,7 @@ Rules that follow from it:
   (`memrium_portal` via `session/portal/`). Each one can die and restart without taking the desktop down.
 * **Foreign programs** get the look through files and standard interfaces only, never through private protocol.
 
-Backends (`src/bin/memrium_compositor/`): `session.rs` (DRM/KMS, libinput, libseat; `--session`), `nested.rs` (a winit
+Backends (`shell/src/bin/memrium_compositor/`): `session.rs` (DRM/KMS, libinput, libseat; `--session`), `nested.rs` (a winit
 window in the host desktop; the default) and `headless.rs` (`--headless --shot out.png`; what tests and screenshots use).
 Everything above the backend is shared.
 
@@ -84,8 +84,8 @@ their own heavy dependencies.
 |---|---|---|
 | `chebrium/` | root member | the toolkit (≈30 modules: `app`, `ui`, `widgets`, `form`, `popmenu`, `appmenu`, `theme`, `soft`, `canvas`, `spring`, `anim`, `record`, `picture`, `text`, `lucide`, `mobile` …) |
 | `core/` | root member (`memrium-core`) | what programs share with the shell: apps and launching, file operations, MIME handlers, thumbnails, archives, menu entries, icon documents and their renderer, cut-out and OCR, wallpapers |
-| `src/lib.rs` + `src/*.rs` | root (`memrium-de` lib) | the shell's library: theme, renderer, scene, widgets, settings, cursor, Fettle …; re-exports `memrium-core` (`memrium_de::apps` is `memrium_core::apps`) |
-| `src/bin/memrium_compositor/` | root | the compositor binary: backends, protocol handlers, shell panels, D-Bus services |
+| `shell/src/lib.rs` + `src/*.rs` | root (`memrium-de` lib) | the shell's library: theme, renderer, scene, widgets, settings, cursor, Fettle …; re-exports `memrium-core` (`memrium_de::apps` is `memrium_core::apps`) |
+| `shell/src/bin/memrium_compositor/` | root | the compositor binary: backends, protocol handlers, shell panels, D-Bus services |
 | `src/bin/memrium_<app>/` | root | one folder per program; each becomes its own public repository (section 8) |
 | `src/*.wgsl` | root | shaders: `glass.wgsl` (all shell surfaces), `icons.wgsl`, `reveal.wgsl`, `downscale.wgsl` |
 | `secrets/` | root member | `memrium_secrets` (Secret Service + NetworkManager agent), `memrium_agent` (polkit agent, drive mounting) |
@@ -164,7 +164,7 @@ owner of each file:
 | `config.toml` | shell (Settings) | shell; `memrium_portal` |
 | `themes/*.toml` | user / Settings | shell |
 | `appearance.toml` | shell, written on every look change (`theme::appearance_text`) | every Chebrium program (`chebrium::theme::Appearance`, watched live; `CHEBRIUM_APPEARANCE` overrides the path), the Qt style; the test `theme::appearance_contract` checks every template reads back as written and every key has a reader |
-| `gtk-memrium.css` | shell (`src/gtkcss.rs`) | GTK programs |
+| `gtk-memrium.css` | shell (`shell/src/gtkcss.rs`) | GTK programs |
 | `files.toml` | `memrium_files` | `memrium_files` (watched live), the shell's desktop icons |
 | `app-rules.toml`, `soft-apps.txt` | shell | shell (per-app rules, fractional-scale fixes) |
 | `dock`, `launchpad.toml`, `clipboard*`, `notifications.toml`, `gpu.toml` | shell | shell |
@@ -181,7 +181,7 @@ a field in place.
 
 The compositor speaks the standard protocols (xdg-shell, xdg-decoration, xdg-activation, fractional-scale, viewporter,
 dmabuf, drm-syncobj, cursor-shape, data-device, data-control, pointer-constraints, relative-pointer, text-input,
-input-method, virtual-keyboard, idle-inhibit, foreign-toplevel-list, xwayland-shell) plus gtk-shell (`protocols/`),
+input-method, virtual-keyboard, idle-inhibit, foreign-toplevel-list, xwayland-shell) plus gtk-shell (`shell/protocols/`),
 screencopy and ext-image-capture. Own programs need nothing beyond these: anything Memrium-specific goes over D-Bus or
 files, so the programs also run on other desktops.
 
@@ -219,7 +219,7 @@ by opening their own network connections. Formats: `LINK.md`, `MUSIC.md`, `web/W
    every program                 Settings, Fettle, menus, Dock cards
 ```
 
-* The compositor's frame (`src/renderer.rs`, `state/render.rs`): the wallpaper is baked once; client surfaces are
+* The compositor's frame (`shell/src/renderer.rs`, `state/render.rs`): the wallpaper is baked once; client surfaces are
   textures; shell surfaces are instances of the one glass shader (`glass.wgsl`) whose parameters come from the theme;
   damage tracking skips unchanged frames.
 * Programs: `chebrium::app` redraws only after input or while a spring is moving; `chebrium::record` repaints only the
@@ -257,9 +257,9 @@ link/core, music/core, web/core: no UI; used by the daemon, the programs and And
 | it is … | put it in |
 |---|---|
 | a widget, a control texture, an animation, text/icon drawing | `chebrium/` |
-| part of the shell that needs windows, input or outputs | `src/bin/memrium_compositor/` |
+| part of the shell that needs windows, input or outputs | `shell/src/bin/memrium_compositor/` |
 | shell logic only the shell needs | a module in `src/` |
-| logic or a data format that a program also needs | a module in `core/` (re-exported by `src/lib.rs`) |
+| logic or a data format that a program also needs | a module in `core/` (re-exported by `shell/src/lib.rs`) |
 | a new window people open from the Dock | a new program `src/bin/memrium_<name>/` on `chebrium::app` (+ `tools/github-repos.map`) |
 | logic shared with the phone | a `core` crate with no UI |
 | a background service | its own binary, started by the session or the bus, with a D-Bus name under `io.github.supchik22.Memrium` |

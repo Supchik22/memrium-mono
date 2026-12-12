@@ -1607,13 +1607,13 @@ impl Theme {
 // ------------------------------------------------------------------ presets and config
 
 pub const PRESETS: [(&str, &str); 7] = [
-    ("macos", include_str!("../themes/macos.toml")),
-    ("unity", include_str!("../themes/unity.toml")),
-    ("gnome", include_str!("../themes/gnome.toml")),
-    ("windows11", include_str!("../themes/windows11.toml")),
-    ("windows7", include_str!("../themes/windows7.toml")),
-    ("plasma", include_str!("../themes/plasma.toml")),
-    ("tiling", include_str!("../themes/tiling.toml")),
+    ("macos", include_str!("../../themes/macos.toml")),
+    ("unity", include_str!("../../themes/unity.toml")),
+    ("gnome", include_str!("../../themes/gnome.toml")),
+    ("windows11", include_str!("../../themes/windows11.toml")),
+    ("windows7", include_str!("../../themes/windows7.toml")),
+    ("plasma", include_str!("../../themes/plasma.toml")),
+    ("tiling", include_str!("../../themes/tiling.toml")),
 ];
 
 fn parse_theme(text: &str) -> Result<Theme, toml::de::Error> {
