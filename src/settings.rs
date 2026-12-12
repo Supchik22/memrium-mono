@@ -533,6 +533,11 @@ impl Settings {
         (p, l, actions)
     }
 
+    /// Is something of the window still gliding? (A program drawing only when asked wants one more frame while it is.)
+    pub fn animating(&mut self) -> bool {
+        self.ui.animating()
+    }
+
     /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
     /// What the pages ask for goes into `actions`; the shell's own glass previews are left out.
     pub fn draw_in(&mut self, painter: &mut dyn chebrium::draw::Draw, ctx: &mut SettingsCtx, origin: [f32; 2], actions: &mut Vec<SettingsAction>) {

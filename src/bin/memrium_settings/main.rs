@@ -143,6 +143,9 @@ impl App for SettingsApp {
         };
         self.settings.draw_in(&mut *ui.d, &mut ctx, [0.0, 0.0], &mut actions);
         chrome::integrated(ui, host, size, TOOLBAR_H, false);
+        if self.settings.animating() {
+            host.redraw = true;
+        }
         for a in &actions {
             if matches!(a, SettingsAction::Close) {
                 host.quit = true;
