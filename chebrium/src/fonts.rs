@@ -1,6 +1,6 @@
 //! Font discovery (via fontconfig's `fc-match`) and a glyph cache on top of Chebrium's glyph engine.
 
-use chebrium::glyphs::Font;
+use crate::glyphs::Font;
 use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ pub enum Style {
     BoldItalic,
 }
 
-pub use chebrium::canvas::Glyph;
+pub use crate::canvas::Glyph;
 
 /// One face plus its rasterised glyphs for a given pixel size.
 pub struct Face {
@@ -78,7 +78,7 @@ impl Fonts {
     pub fn load() -> Fonts {
         let family = std::env::var("MEMRIUM_TERM_FONT").unwrap_or_else(|_| "JetBrainsMono Nerd Font Mono".to_string());
         let bundled = |b: &'static [u8]| Font::from_static(b);
-        let (ui_regular, ui_bold) = match (std::env::var("MEMRIUM_UI_FONT"), bundled(chebrium::text::INTER_REGULAR), bundled(chebrium::text::INTER_SEMIBOLD)) {
+        let (ui_regular, ui_bold) = match (std::env::var("MEMRIUM_UI_FONT"), bundled(crate::text::INTER_REGULAR), bundled(crate::text::INTER_SEMIBOLD)) {
             (Err(_), Some(r), Some(b)) => (r, b),
             (name, ..) => {
                 let ui_name = name.unwrap_or_else(|_| "Inter".to_string());

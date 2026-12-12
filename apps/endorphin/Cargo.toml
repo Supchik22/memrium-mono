@@ -1,0 +1,22 @@
+[package]
+name = "memrium-endorphin"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Endorphin: the desktop's music player with its library and listening journal."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-endorphin"
+
+[[bin]]
+name = "memrium_endorphin"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { path = "../../chebrium" }
+# Memrium Music: the library, the listening journal and its rules (also used by the phone)
+music-core = { path = "../../music/core" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+libloading = "0.8"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"

@@ -1,7 +1,7 @@
 # Developing a Chebrium app: working reference
 
 A cheat sheet for writing and testing programs on `chebrium` (the README says *why*, this says *how*). Everything here
-was read from the sources (`chebrium/src/*.rs`) and from the biggest app, `src/bin/memrium_icons/main.rs`. For the
+was read from the sources (`chebrium/src/*.rs`) and from the biggest app, `apps/icons/src/main.rs`. For the
 look of a window see the skill `.claude/skills/chebrium-app-design`.
 
 ## 1. Mental model
@@ -89,7 +89,7 @@ Check with `grep '"name"' chebrium/src/lucide.rs`.
 
 `Form::new(x, y, content_width, pitch)` stacks rows: `slider(ui,label,&mut v,lo,hi,unit)`, `toggle`, `pick(ui,label,
 &mut v,&[(value,"name")])`, `stepper`, `text`, `note`, `skip(dy)`; fields `x y cw`. The composer also has local
-helpers (`swatch`, `pick`, `percent`, `section_icon`, `reset_link`) in `src/bin/memrium_icons/main.rs`; `fit` is `chebrium::widgets::fit`.
+helpers (`swatch`, `pick`, `percent`, `section_icon`, `reset_link`) in `apps/icons/src/main.rs`; `fit` is `chebrium::widgets::fit`.
 
 `ui.slider_bare(r, &mut v, min, max) -> dragging` is the slider without the number after it (true while held, so act
 on the release). For a widget of your own: `ui.grab(key, hot) -> held` claims the pointer for a drag (key with high
@@ -167,7 +167,7 @@ keys, red `Item::danger()` entries). Open it from `App::raw_pointer` (button 0x1
 before the window's widgets (they go deaf), then `menu.draw(ui, held, size)` last -> `Outcome::{Open, Chosen(id), Closed}`;
 while it is open send keys to `PopMenu::key` first. `Host::drag_over` is where files dragged from another program are over
 the window (also set while `App::dropped` runs, so a drop can go to the row under it). `ui.edit_text(key)` reads a field's
-text while it is typed (a live filter). Reference: `src/bin/memrium_files`.
+text while it is typed (a live filter). Reference: `apps/files/src`.
 
 ## 5. Animation
 
@@ -299,7 +299,7 @@ Your own drawing on the card — `chebrium::scene` (feature `gpu`)
   renders the scene into a texture of `dest`'s size on the picture layer's card, then shows it like a picture (glass
   panels over it work). Priority: `live` > `scene` > `layer`.
 - `scene::Offscreen::new(low_power)?.render(&mut scene, [w, h])` draws on a card of its own and reads back BGRA bytes:
-  use it in `Rig` tests (skip the test when it returns Err). Reference: `src/bin/memrium_maps` (`gpu.rs`, `card.rs`,
+  use it in `Rig` tests (skip the test when it returns Err). Reference: `apps/maps/src` (`gpu.rs`, `card.rs`,
   `tests.rs::card_frame`).
 - Keep a processor fallback for `gpu_layer == false` (the maps app keeps its old CPU renderer).
 

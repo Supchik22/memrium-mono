@@ -5,7 +5,7 @@ description: Design recipe for Chebrium apps in the macOS-Tahoe "liquid glass" s
 
 # Chebrium app design: integrated title bar + floating glass
 
-Reference look: macOS Finder and Messages. Reference implementation: `src/bin/memrium_files/main.rs`.
+Reference look: macOS Finder and Messages. Reference implementation: `apps/files/src/main.rs`.
 Write docs/comments in English.
 
 ## Window skeleton

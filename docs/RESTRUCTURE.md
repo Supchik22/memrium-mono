@@ -47,3 +47,19 @@ One repository and one workspace stay: a change to a shared piece and to the pro
 - Move files with `git mv` so history follows.
 - When a path appears in docs, `install.sh`, `flake.nix`, `nix/` or `tools/`, change it in the same commit.
 - Never leave two copies of a shared piece: move the programs that had their own in the same change.
+
+## Done
+
+- 2026-12-12, step 1: 18 programs moved to `apps/<name>/` (monitor archive calc convert files icons paint snake term view endorphin
+  legramium maps blink chess lightsout tictactoe packages); `games_ui` and the terminal's `fonts` became `chebrium::games` and
+  `chebrium::fonts`. All built with `cargo build --release`; none was run yet after the move.
+- A new program goes into both `members` and `default-members` of the root `Cargo.toml`, or the installation leaves it out.
+- Keep builds light on the laptop: `nice -n 19 cargo check --release -j 4` to verify, full builds only when the files are needed.
+
+## Still to do
+
+- The root package still lists dependencies that only the moved programs used (prune).
+- `split/<repo>/Cargo.toml` are behind `apps/<name>/Cargo.toml` (endorphin lacked serde, toml, serde_json): make the sync use the
+  real manifests.
+- Steps 0 (measure the `dist` profile) and 2-5.
+

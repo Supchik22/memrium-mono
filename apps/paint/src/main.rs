@@ -3,8 +3,7 @@
 //! runtime as one picture; the compositor draws the window frame.
 
 mod doc;
-#[path = "../memrium_term/fonts.rs"]
-mod fonts;
+use chebrium::fonts;
 
 use chebrium::canvas::{Canvas, Rgb};
 use doc::{hsv_to_rgb, rgb_to_hsv, Doc, Tool};

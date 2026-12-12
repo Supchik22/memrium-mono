@@ -3008,6 +3008,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-archive"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "memrium-core",
+]
+
+[[package]]
+name = "memrium-blink"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "libc",
+ "pipewire",
+ "tract-onnx",
+ "zbus",
+]
+
+[[package]]
+name = "memrium-calc"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+]
+
+[[package]]
+name = "memrium-chess"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+]
+
+[[package]]
+name = "memrium-convert"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "memrium-core",
+]
+
+[[package]]
 name = "memrium-core"
 version = "0.1.0"
 dependencies = [
@@ -3103,6 +3145,111 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-endorphin"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "libc",
+ "libloading 0.8.9",
+ "music-core",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "memrium-files"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "libc",
+ "memrium-core",
+ "serde_json",
+]
+
+[[package]]
+name = "memrium-icons"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "memrium-core",
+ "resvg",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "memrium-legramium"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "grammers-client",
+ "grammers-session",
+ "image",
+ "libc",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "memrium-lightsout"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+]
+
+[[package]]
+name = "memrium-maps"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "chebrium",
+ "image",
+ "resvg",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "wgpu",
+]
+
+[[package]]
+name = "memrium-monitor"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "memrium-core",
+]
+
+[[package]]
+name = "memrium-packages"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "flate2",
+ "image",
+ "memrium-core",
+ "resvg",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "ttf-parser",
+]
+
+[[package]]
+name = "memrium-paint"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+]
+
+[[package]]
 name = "memrium-secrets"
 version = "0.1.0"
 dependencies = [
@@ -3113,6 +3260,43 @@ dependencies = [
  "getrandom 0.3.4",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "memrium-snake"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+]
+
+[[package]]
+name = "memrium-term"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "chebrium",
+ "image",
+ "libc",
+ "serde",
+ "smithay-client-toolkit",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "memrium-tictactoe"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+]
+
+[[package]]
+name = "memrium-view"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "memrium-core",
+ "resvg",
 ]
 
 [[package]]

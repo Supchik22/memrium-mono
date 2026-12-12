@@ -3,8 +3,7 @@
 //! mate, stalemate, the fifty-move rule, threefold repetition, too little material. The computer thinks on a thread
 //! of its own. Ctrl+Z takes back a move (against the computer, the pair), Ctrl+N starts a new game, F flips the board.
 
-#[path = "../../games_ui.rs"]
-mod games_ui;
+use chebrium::games as games_ui;
 mod engine;
 
 use chebrium::app::{self, App, Config, Decorations, Host, Waker};

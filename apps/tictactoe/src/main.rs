@@ -1,8 +1,7 @@
 //! Memrium Tic-Tac-Toe: against the computer (easy, normal or unbeatable) or two players at one screen. Click a cell or
 //! press 1-9 (laid out like a phone's keys), N starts a new game. Who begins changes every game.
 
-#[path = "../../games_ui.rs"]
-mod games_ui;
+use chebrium::games as games_ui;
 
 use chebrium::app::{self, App, Config, Decorations, Host};
 use chebrium::appmenu::{Item, Menu};

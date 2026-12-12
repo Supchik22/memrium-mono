@@ -3,11 +3,11 @@
 //! Included by each game with `#[path = "../../games_ui.rs"] mod games_ui;`.
 #![allow(dead_code)]
 
-use chebrium::app::Host;
-use chebrium::appmenu::Menu;
-use chebrium::draw::Align;
-use chebrium::picture::Pic;
-use chebrium::ui::{Cursor, Ui};
+use crate::app::Host;
+use crate::appmenu::Menu;
+use crate::draw::Align;
+use crate::picture::Pic;
+use crate::ui::{Cursor, Ui};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ pub const BAR_H: f32 = 52.0;
 
 /// Room the window buttons take at the left and at the right of the toolbar row (they are left on a Mac-style desktop).
 pub fn insets(host: &Host) -> (f32, f32) {
-    let room = chebrium::chrome::button_room(host);
+    let room = crate::chrome::button_room(host);
     (if room[0] > 0.0 { room[0] } else { 16.0 }, if room[1] > 0.0 { room[1] + 6.0 } else { 16.0 })
 }
 
@@ -32,10 +32,10 @@ pub fn header_title(ui: &mut Ui<'_>, host: &mut Host, menus: &[Menu], title: &st
     // the pills of the toolbar take about 170 px at the right
     let room = size[0] - rp - 170.0 - x;
     if room < 36.0 {
-        chebrium::chrome::header_menus(ui, host, &[], x, BAR_H / 2.0, 0.0);
+        crate::chrome::header_menus(ui, host, &[], x, BAR_H / 2.0, 0.0);
         return false;
     }
-    let w = chebrium::chrome::header_menus(ui, host, menus, x, BAR_H / 2.0, room);
+    let w = crate::chrome::header_menus(ui, host, menus, x, BAR_H / 2.0, room);
     ui.hit([x, 0.0, w, BAR_H])
 }
 
@@ -68,7 +68,7 @@ pub fn pill(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, label: &str, on: bool, en
         ui.fill(r, r[3] / 2.0, ink, 0.065 + 0.07 * wash);
     }
     let fg = if on { [1.0; 3] } else { ink };
-    let shown = chebrium::i18n::tr(label).into_owned();
+    let shown = crate::i18n::tr(label).into_owned();
     let tw = if shown.is_empty() { 0.0 } else { ui.measure_raw(&shown, 13.0, true) };
     let gw = if glyph.is_empty() { 0.0 } else { 16.0 };
     let gap = if gw > 0.0 && tw > 0.0 { 6.0 } else { 0.0 };
@@ -84,7 +84,7 @@ pub fn pill(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, label: &str, on: bool, en
 
 /// Width a pill needs for `label` (with an icon when `glyph`).
 pub fn pill_w(ui: &mut Ui<'_>, label: &str, glyph: bool) -> f32 {
-    let shown = chebrium::i18n::tr(label).into_owned();
+    let shown = crate::i18n::tr(label).into_owned();
     let tw = if shown.is_empty() { 0.0 } else { ui.measure_raw(&shown, 13.0, true) };
     tw + if glyph { 16.0 + if tw > 0.0 { 6.0 } else { 0.0 } } else { 0.0 } + 28.0
 }

@@ -140,7 +140,7 @@ own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memr
 | `memrium_legramium` | Telegram client (grammers) | — |
 | `memrium_archive`, `memrium_convert`, `memrium_props` | archive manager, picture converter, file properties | `archive`, `fsops` |
 | `memrium_calc`, `memrium_paint` | calculator, bitmap editor | — |
-| `memrium_snake`, `memrium_chess`, `memrium_tictactoe`, `memrium_lightsout` | games (the last three share `src/games_ui.rs`) | — |
+| `memrium_snake`, `memrium_chess`, `memrium_tictactoe`, `memrium_lightsout` | games (the last three share `chebrium/src/games.rs`) | — |
 | `memrium_phone` | a phone app in a desktop window (Link) | — |
 | `memrium_share` | the "what to share" chooser the ScreenCast portal starts | — |
 | `memrium_portal` | xdg-desktop-portal backend (not a window) | `memrium_de::theme::Config`, `memrium_de::gtkcss` |

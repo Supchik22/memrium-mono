@@ -53,10 +53,10 @@ fn main() {
 
 Four complete programs live in the desktop crate:
 
-- `Memrium Calc` (`src/bin/memrium_calc/`): a calculator whose logic is unit-tested and whose keypad animates hover and press feedback.
-- `Memrium Files` (`src/bin/memrium_files/`): a file manager with a list that scrolls smoothly, inline rename, sorting and keyboard control.
-- `Memrium View` (`src/bin/memrium_view/`): an image viewer with background decoding, glide-to-pointer zoom, panning and rotation.
-- `Memrium Endorphin` (`src/bin/memrium_endorphin/`): a media player; libmpv decodes into a `Pic`, Chebrium draws everything else.
+- `Memrium Calc` (`apps/calc/src/`): a calculator whose logic is unit-tested and whose keypad animates hover and press feedback.
+- `Memrium Files` (`apps/files/src/`): a file manager with a list that scrolls smoothly, inline rename, sorting and keyboard control.
+- `Memrium View` (`apps/view/src/`): an image viewer with background decoding, glide-to-pointer zoom, panning and rotation.
+- `Memrium Endorphin` (`apps/endorphin/src/`): a media player; libmpv decodes into a `Pic`, Chebrium draws everything else.
 
 ## Modules
 

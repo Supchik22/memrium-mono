@@ -3,8 +3,7 @@
 //! level reached is kept. Arrows move the keyboard cursor, Space or Enter presses, H shows a hint, R restarts the
 //! level, N goes to the next one.
 
-#[path = "../../games_ui.rs"]
-mod games_ui;
+use chebrium::games as games_ui;
 
 use chebrium::app::{self, App, Config, Decorations, Host};
 use chebrium::appmenu::{Item, Menu};

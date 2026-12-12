@@ -5,7 +5,7 @@
 //! titlebar. The terminal paints its window itself and hands it to the runtime as translucent pictures, one band for
 //! the toolbar and one per text row: a row that did not change keeps its picture, so only the rows that moved are damaged.
 
-mod fonts;
+use chebrium::fonts;
 mod keys;
 mod peek;
 mod settings;

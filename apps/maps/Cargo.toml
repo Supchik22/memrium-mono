@@ -1,0 +1,21 @@
+[package]
+name = "memrium-maps"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Maps: OpenStreetMap maps with 3D buildings on the graphics card."
+license = "MIT"
+repository = "https://github.com/Supchik22/memrium-maps"
+
+[[bin]]
+name = "memrium_maps"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { path = "../../chebrium" }
+wgpu = { version = "25" }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"
