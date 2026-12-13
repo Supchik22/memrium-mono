@@ -8,7 +8,7 @@ use crate::widgets::{badge, fit, mix};
 use chebrium::app::Host;
 use chebrium::chrome;
 use chebrium::draw::Align;
-use chebrium::ui::{inside, Ui};
+use chebrium::ui::{inside, Ui, Field};
 use chebrium::widgets;
 
 const ROW_H: f32 = 64.0;
@@ -72,12 +72,9 @@ impl Legramium {
         let sr = [panel[0] + 12.0, 54.0, panel[2] - 24.0, 34.0];
         ui.glass(sr, 17.0, 2.0);
         let mut q = self.search.clone();
-        if ui.text_field_bare([sr[0] + 6.0, sr[1], sr[2] - 40.0, sr[3]], "search", &mut q) {
+        if ui.field([sr[0] + 6.0, sr[1], sr[2] - 40.0, sr[3]], "search", &mut q, Field { hint: "Search", bare: true, ..Field::default() }) {
             self.search = q;
             self.list_scroll = 0.0;
-        }
-        if self.search.is_empty() {
-            ui.text_raw(sr[0] + 16.0, sr[1] + 21.5, "Search", 12.5, false, ink, 0.4, Align::Left);
         }
         ui.glyph(sr[0] + sr[2] - 20.0, sr[1] + 17.0, 15.0, if self.search.is_empty() { "search" } else { "x" }, ink, 0.5);
         if !self.search.is_empty() && ui.click && ui.hit([sr[0] + sr[2] - 34.0, sr[1], 34.0, 34.0]) {
@@ -482,12 +479,9 @@ impl Legramium {
             ui.begin_edit("composer", &self.draft);
         }
         let mut buf = self.draft.clone();
-        let changed = ui.text_field_bare(inner, "composer", &mut buf);
+        let changed = ui.field(inner, "composer", &mut buf, Field { hint: "Write a message…", bare: true, ..Field::default() });
         if changed {
             self.draft = buf;
-        }
-        if self.draft.is_empty() {
-            ui.text_raw(inner[0] + 4.0, inner[1] + 26.0, "Write a message…", 12.5, false, ink, 0.4, Align::Left);
         }
         let b = [field[0] + field[2] + 10.0, field[1] + 1.0, btn_d, btn_d];
         let hov = ui.hit(b);

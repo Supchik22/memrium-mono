@@ -44,7 +44,6 @@ pub const HL_RADIUS: f32 = 6.0;
 /// the fill of the panel (dark, light): the same in both
 pub const BG_DARK: [f32; 3] = [0.115, 0.115, 0.125];
 pub const BG_LIGHT: [f32; 3] = [0.975, 0.98, 0.99];
-const DANGER: [f32; 3] = [0.90, 0.29, 0.26];
 /// a row of colours: its height, a squircle's side, from one to the next, and what is round a name in the row
 const STRIP: f32 = 34.0;
 const DROP: f32 = 18.0;
@@ -436,7 +435,7 @@ impl PopMenu {
         let (hy, ha) = (g.y.x, g.a.x.clamp(0.0, 1.0));
         let danger = target.is_some_and(|(_, d)| d);
         if ha > 0.01 {
-            crate::widgets::selection_bar(ui, [r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS.min(radius), if danger { DANGER } else { styled.map_or(accent, |s| ui.style_colour(&s.menu_selected).0) }, ha * fade);
+            crate::widgets::selection_bar(ui, [r[0] + PAD, hy, r[2] - 2.0 * PAD, ROW], HL_RADIUS.min(radius), if danger { crate::style::danger() } else { styled.map_or(accent, |s| ui.style_colour(&s.menu_selected).0) }, ha * fade);
         }
         for (i, it) in items.iter().enumerate() {
             let row = rows[i];
@@ -475,7 +474,7 @@ impl PopMenu {
             }
             // the text turns white as the highlight passes under it
             let lit = if target.is_some_and(|(ty, _)| (ty - row[1]).abs() < 0.5) { ((1.0 - (hy - row[1]).abs() / ROW).clamp(0.0, 1.0)) * ha } else { 0.0 };
-            let base = if it.danger && it.enabled { DANGER } else { ink };
+            let base = if it.danger && it.enabled { crate::style::danger() } else { ink };
             let c = [base[0] + (1.0 - base[0]) * lit, base[1] + (1.0 - base[1]) * lit, base[2] + (1.0 - base[2]) * lit];
             let a = if it.enabled { 0.95 } else { 0.35 } * fade;
             let cy = row[1] + ROW / 2.0;

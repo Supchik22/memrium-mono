@@ -7,7 +7,7 @@ use crate::net::Cmd;
 use chebrium::app::Host;
 use chebrium::chrome;
 use chebrium::draw::Align;
-use chebrium::ui::Ui;
+use chebrium::ui::{Ui, Field};
 
 impl Legramium {
     pub(super) fn draw_login(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
@@ -160,10 +160,7 @@ impl Legramium {
                 Screen::Code => self.code.clone(),
                 _ => self.password.clone(),
             };
-            let changed = if self.screen == Screen::Password { ui.password_field(r, key, &mut buf) } else { ui.text_field(r, key, &mut buf) };
-            if buf.is_empty() && !ui.editing() && !hint_text.is_empty() {
-                ui.text_raw(r[0] + 9.0, r[1] + 22.5, hint_text, 12.5, false, ink, 0.3 * a, Align::Left);
-            }
+            let changed = ui.field(r, key, &mut buf, Field { hint: hint_text, password: self.screen == Screen::Password, ..Field::default() });
             match self.screen {
                 Screen::Phone => self.phone = buf.clone(),
                 Screen::Code => self.code = buf.clone(),

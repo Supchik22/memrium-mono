@@ -21,7 +21,7 @@ use chebrium::appmenu::{Item, Menu};
 use chebrium::draw::Align;
 use chebrium::input::{Key, KeyMods};
 use chebrium::popmenu::{self, Outcome, PopMenu};
-use chebrium::ui::{inside, Cursor, Ui};
+use chebrium::ui::{inside, Cursor, Ui, Field};
 use chebrium::widgets::{self, Round};
 use chebrium::{chrome, i18n::tr};
 use editor::{Editor, KeyDone};
@@ -1268,17 +1268,13 @@ impl Notes {
         let hot = ui.hit(sr);
         let wash = ui.ease(0x5ea0_0001, if hot || searching { 1.0 } else { 0.0 }, 22.0);
         ui.fill(sr, 16.0, ink, 0.065 + 0.035 * wash);
-        ui.glyph(sr[0] + 17.0, sr[1] + 16.0, 14.0, "search", ink, 0.55);
         if std::mem::take(&mut self.start_search) {
             ui.begin_edit("search", &self.query);
         }
         let mut q = self.query.clone();
-        let fr = [sr[0] + 26.0, sr[1], sr[2] - 26.0 - if q.is_empty() { 0.0 } else { 26.0 }, sr[3]];
-        ui.text_field_bare_sized(fr, "search", &mut q, 13.0);
+        let fr = [sr[0], sr[1], sr[2] - if q.is_empty() { 0.0 } else { 30.0 }, sr[3]];
+        ui.field(fr, "search", &mut q, Field { icon: Some("search"), hint: "Search", bare: true, size: Some(13.0), ..Field::default() });
         let typed = ui.edit_text("search").map(str::to_string).unwrap_or(q);
-        if typed.is_empty() && ui.edit_text("search").is_none() {
-            ui.text(fr[0] + 9.0, sr[1] + 20.5, "Search", 13.0, false, ink, 0.4, Align::Left);
-        }
         if typed != self.query {
             self.query = typed;
             self.list_scroll = 0.0;

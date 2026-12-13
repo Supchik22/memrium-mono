@@ -151,6 +151,8 @@ impl Chrome {
 pub struct Appearance {
     pub dark: bool,
     pub accent: [f32; 3],
+    /// destructive buttons and errors
+    pub danger: [f32; 3],
     /// corner radius of windows and height of the header of a window
     pub radius: f32,
     pub titlebar: f32,
@@ -182,7 +184,7 @@ pub struct Appearance {
 
 impl Default for Appearance {
     fn default() -> Appearance {
-        Appearance { dark: true, accent: [0.23, 0.55, 1.0], radius: 22.0, titlebar: 40.0, decor: Decor::Mac, opacity: 0.84, glass_tint: [0.73, 0.84, 0.92, 0.11], glass_border: [0.0, 0.0, 0.0, 0.05], glass_look: [5.0, 26.0, 24.0, 0.04, 0.85, 1.0, 1.22], glass_drop: Some(crate::canvas::DROP), language: "auto".into(), controls: crate::style::Controls::default(), menubar: false, foreign: false, corners: 0.0, chrome: None }
+        Appearance { dark: true, accent: [0.23, 0.55, 1.0], danger: crate::style::DANGER, radius: 22.0, titlebar: 40.0, decor: Decor::Mac, opacity: 0.84, glass_tint: [0.73, 0.84, 0.92, 0.11], glass_border: [0.0, 0.0, 0.0, 0.05], glass_look: [5.0, 26.0, 24.0, 0.04, 0.85, 1.0, 1.22], glass_drop: Some(crate::canvas::DROP), language: "auto".into(), controls: crate::style::Controls::default(), menubar: false, foreign: false, corners: 0.0, chrome: None }
     }
 }
 
@@ -263,6 +265,9 @@ impl Appearance {
         }
         if let Some(v) = t.get("accent").and_then(floats::<3>) {
             a.accent = v;
+        }
+        if let Some(v) = t.get("danger").and_then(floats::<3>) {
+            a.danger = v;
         }
         let num = |k: &str| t.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64))).map(|v| v as f32);
         a.radius = num("radius").unwrap_or(a.radius);

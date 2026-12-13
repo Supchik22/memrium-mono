@@ -691,6 +691,8 @@ pub struct UiStyle {
     pub scroll_click: ScrollClick,
     /// colour of selections; none = the accent colour
     pub highlight: Option<[f32; 3]>,
+    /// destructive buttons and errors, whatever the accent
+    pub danger: [f32; 3],
     /// how switches, sliders and pickers are built
     pub controls: ControlStyle,
     /// take light / dark and the accent from the GTK theme, and keep following it
@@ -711,7 +713,7 @@ pub struct UiStyle {
 
 impl Default for UiStyle {
     fn default() -> Self {
-        UiStyle { sidebar: SidebarSize::Medium, wall_tint: true, accent_from_wall: false, scrollbars: ScrollShow::Auto, scroll_click: ScrollClick::Page, highlight: None, controls: ControlStyle::default(), follow_gtk: false, style_apps: true, icon_theme: None, clock: ClockPrefs::default(), popup_opacity: 0.0, slide: true, corners: 0.6 }
+        UiStyle { sidebar: SidebarSize::Medium, wall_tint: true, accent_from_wall: false, scrollbars: ScrollShow::Auto, scroll_click: ScrollClick::Page, highlight: None, danger: chebrium::style::DANGER, controls: ControlStyle::default(), follow_gtk: false, style_apps: true, icon_theme: None, clock: ClockPrefs::default(), popup_opacity: 0.0, slide: true, corners: 0.6 }
     }
 }
 
@@ -1647,8 +1649,8 @@ pub fn appearance_text(theme: &Theme, language: &str) -> String {
         String::new()
     };
     let mut text = format!(
-        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_accent = {}\ncontrols_multi = {}\ncontrols_thickness = {:.3}\ncontrols_flavour = \"{}\"\ncontrols_switch = \"{}\"\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
-        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.ui.controls.switch.look().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, format!("{}{}", parts_text(&theme.ui.controls), crate::decor::chrome_text(theme))
+        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\ndanger = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_accent = {}\ncontrols_multi = {}\ncontrols_thickness = {:.3}\ncontrols_flavour = \"{}\"\ncontrols_switch = \"{}\"\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
+        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.ui.danger[0], theme.ui.danger[1], theme.ui.danger[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.ui.controls.switch.look().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, format!("{}{}", parts_text(&theme.ui.controls), crate::decor::chrome_text(theme))
     );
     text.push_str(&drop);
     if let Some(sheet) = chebrium::stylesheet::for_desktop(&theme.ui.controls.own_controls()) {
@@ -1662,6 +1664,7 @@ pub fn export_appearance(theme: &Theme, language: &str) {
     crate::gtkcss::export(theme);
     crate::kdecolors::export(theme);
     crate::iconrender::follow_accent(theme.accent);
+    chebrium::style::set_danger(theme.ui.danger);
     let text = appearance_text(theme, language);
     let path = config_dir().join("appearance.toml");
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
@@ -1733,7 +1736,7 @@ impl Default for Config {
 /// Fields that make up a theme (how the desktop looks); every other field belongs to the template (how it works).
 const LOOK_TOP: &[&str] = &["dark", "accent", "auto_dark", "glass", "window", "menubar", "dock", "icons", "wallpaper", "quick", "quick_backing", "quick_grow"];
 /// the same inside `ui`
-const LOOK_UI: &[&str] = &["controls", "sidebar", "wall_tint", "accent_from_wall", "follow_gtk", "style_apps", "icon_theme", "popup_opacity", "corners", "highlight"];
+const LOOK_UI: &[&str] = &["controls", "sidebar", "wall_tint", "accent_from_wall", "follow_gtk", "style_apps", "icon_theme", "popup_opacity", "corners", "highlight", "danger"];
 
 /// A full table cut in two: (the theme's fields, the template's fields).
 pub fn split_look(full: &toml::Table) -> (toml::Table, toml::Table) {

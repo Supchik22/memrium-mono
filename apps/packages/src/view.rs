@@ -894,7 +894,7 @@ impl PackagesApp {
             } else if system_wide {
                 ui.fill(ir, 10.0, ink, 0.06);
                 ui.text(ir[0] + 64.0, ir[1] + 21.5, "Installed", 12.5, true, ink, 0.6, Align::Center);
-            } else if ui.button(ir, if in_profile { "Remove" } else { "⤓  Install" }, !in_profile) {
+            } else if if in_profile { ui.danger_button(ir, "Remove") } else { ui.button(ir, "⤓  Install", true) } {
                 self.install_selected();
                 host.redraw = true;
             }
@@ -1007,7 +1007,7 @@ impl PackagesApp {
             if ui.button(b1, "▶  Open", true) {
                 act = Some(crate::flathub::Act::Run);
             }
-            if ui.button([x + 128.0, y, 100.0, 34.0], "Remove", false) {
+            if ui.danger_button([x + 128.0, y, 100.0, 34.0], "Remove") {
                 act = Some(crate::flathub::Act::Remove);
             }
         } else if ui.button(b1, "Install", true) {

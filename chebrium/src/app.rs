@@ -920,6 +920,7 @@ impl<A: App + 'static> Runtime<A> {
         }
         self.app.tick(&mut self.host);
         crate::canvas::set_corner_smoothing(self.host.appearance.corners);
+        crate::style::set_danger(self.host.appearance.danger);
         {
             let l = &self.host.appearance;
             crate::canvas::set_glass_look(crate::canvas::GlassLook { look: l.glass_look, tint: l.glass_tint, border: l.glass_border, dark: l.dark, drop: l.glass_drop });

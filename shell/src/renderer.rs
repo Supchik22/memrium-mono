@@ -358,6 +358,14 @@ impl chebrium::draw::Draw for PanelDraw<'_> {
         self.clips.pop();
     }
 
+    // (every label lies above every panel, so what a sheet covers has to go)
+    fn cover(&mut self, r: [f32; 4]) {
+        self.labels.retain(|l| {
+            let w = l.text.chars().count() as f32 * l.size * 0.55;
+            l.y <= r[1] || l.y - l.size >= r[1] + r[3] || l.x + w <= r[0] || l.x - w >= r[0] + r[2]
+        });
+    }
+
     fn mark(&self) -> (usize, usize) {
         (self.panels.len(), self.labels.len())
     }

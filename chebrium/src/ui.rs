@@ -27,6 +27,31 @@ pub fn inside(p: [f32; 2], r: [f32; 4]) -> bool {
     p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
 }
 
+/// The pointer as [`Ui::hold_input`] put it aside.
+#[derive(Clone, Copy, Debug)]
+pub struct HeldInput {
+    mouse: [f32; 2],
+    held: bool,
+    click: bool,
+    double: bool,
+    scroll: f32,
+}
+
+/// What a [`Ui::field`] wears besides the text.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Field<'a> {
+    /// a Lucide sign at the left; the text starts after it
+    pub icon: Option<&'a str>,
+    /// what to type here, shown while the field is empty
+    pub hint: &'a str,
+    /// no plate or focus ring of its own (see [`Ui::text_field_bare`])
+    pub bare: bool,
+    /// dots instead of what is typed
+    pub password: bool,
+    /// the letters' size, when not the usual one
+    pub size: Option<f32>,
+}
+
 /// What lives between frames.
 /// The pointer's shape over the thing it is on. Widgets ask for one while the pointer is on them (`Ui::want_cursor`); the
 /// runtime hands it to the compositor, which draws it.
@@ -291,6 +316,8 @@ pub struct Ui<'a> {
     bare: bool,
     /// the size of the letters in a text field
     field_text: f32,
+    /// where a field's text starts, from its left edge
+    field_lead: f32,
     /// a control changed a value this frame
     pub changed: bool,
     anim: &'a mut Anims,
@@ -301,7 +328,7 @@ pub struct Ui<'a> {
 impl<'a> Ui<'a> {
     pub fn new(d: &'a mut dyn Draw, state: &'a mut State, style: Style, dt: f32) -> Ui<'a> {
         let State { mouse, held, click, double, mods, scroll, touch, drag, edit, edit_end, edit_cur, edit_sel, anims, cursor, .. } = state;
-        Ui { d, mouse: *mouse, held: *held, click: *click, double: *double, mods: *mods, scroll: *scroll, touch: *touch, drag, edit, edit_end, edit_cur, edit_sel, edit_seen: false, ink: style.ink, accent: style.accent, dark: style.dark, controls: style.controls, tint: None, next: 0, mask: false, bare: false, field_text: 12.5, changed: false, anim: anims, cursor, dt }
+        Ui { d, mouse: *mouse, held: *held, click: *click, double: *double, mods: *mods, scroll: *scroll, touch: *touch, drag, edit, edit_end, edit_cur, edit_sel, edit_seen: false, ink: style.ink, accent: style.accent, dark: style.dark, controls: style.controls, tint: None, next: 0, mask: false, bare: false, field_text: 12.5, field_lead: 9.0, changed: false, anim: anims, cursor, dt }
     }
 
     /// Start editing the text field `key` with `text` already in it (rename on F2, say).
@@ -564,6 +591,27 @@ impl<'a> Ui<'a> {
         self.click && hov
     }
 
+    /// Let nothing drawn from now on feel the pointer or the wheel (what lies under a [`crate::design::confirm`]); give
+    /// what this returns back to [`Ui::release_input`].
+    pub fn hold_input(&mut self) -> HeldInput {
+        let held = HeldInput { mouse: self.mouse, held: self.held, click: self.click, double: self.double, scroll: self.scroll };
+        (self.mouse, self.held, self.click, self.double, self.scroll) = ([-1.0e6; 2], false, false, false, 0.0);
+        held
+    }
+
+    pub fn release_input(&mut self, h: HeldInput) {
+        (self.mouse, self.held, self.click, self.double, self.scroll) = (h.mouse, h.held, h.click, h.double, h.scroll);
+    }
+
+    /// A button that destroys something (Delete, Remove): filled with the danger colour, whatever the accent.
+    pub fn danger_button(&mut self, r: [f32; 4], label: &str) -> bool {
+        let usual = (self.accent, self.tint);
+        (self.accent, self.tint) = (crate::style::danger(), None);
+        let clicked = self.button(r, label, true);
+        (self.accent, self.tint) = usual;
+        clicked
+    }
+
     /// A button with a Lucide glyph before its label (the glyph alone when the label is empty).
     pub fn icon_button(&mut self, r: [f32; 4], glyph: &str, label: &str, primary: bool) -> bool {
         let hov = self.hit(r);
@@ -661,6 +709,30 @@ impl<'a> Ui<'a> {
         out
     }
 
+    /// A [`Ui::text_field`] dressed as [`Field`] says: a sign at its left and a hint that shows while nothing is typed,
+    /// focused or not. Draw hints through this, not over a field: the text and the caret start where the hint does.
+    pub fn field(&mut self, r: [f32; 4], key: &str, value: &mut String, f: Field<'_>) -> bool {
+        let lead = if f.icon.is_some() { 36.0 } else { 9.0 };
+        let size = f.size.unwrap_or(self.field_text);
+        let usual = (self.field_lead, self.field_text, self.bare, self.mask);
+        (self.field_lead, self.field_text, self.bare, self.mask) = (lead, size, usual.2 || f.bare, usual.3 || f.password);
+        let changed = self.text_field(r, key, value);
+        (self.field_lead, self.field_text, self.bare, self.mask) = usual;
+        let (ink, mid) = (self.ink, r[1] + r[3] / 2.0);
+        if let Some(icon) = f.icon {
+            self.glyph(r[0] + 18.0, mid, 15.0, icon, ink, 0.5);
+        }
+        if self.edit_text(key).unwrap_or(value).is_empty() {
+            self.text_raw(r[0] + lead, mid + 4.5, f.hint, size, false, ink, 0.45, Align::Left);
+        }
+        changed
+    }
+
+    /// The [`Ui::field`] every search wears: a magnifier and a hint.
+    pub fn search_field(&mut self, r: [f32; 4], key: &str, value: &mut String, hint: &str) -> bool {
+        self.field(r, key, value, Field { icon: Some("search"), hint, ..Field::default() })
+    }
+
     /// A single-line text field. Click to edit, Enter or a click elsewhere to apply, Esc to cancel.
     pub fn text_field(&mut self, r: [f32; 4], key: &str, value: &mut String) -> bool {
         let size = self.field_text;
@@ -697,7 +769,7 @@ impl<'a> Ui<'a> {
             } else if hov && active {
                 // a click inside puts the caret between the letters nearest to it
                 if let Some((_, buf)) = self.edit.clone() {
-                    let want = self.mouse[0] - (r[0] + 9.0);
+                    let want = self.mouse[0] - (r[0] + self.field_lead);
                     let mut best = (f32::MAX, 0usize);
                     let n = buf.chars().count();
                     for i in 0..=n {
@@ -752,7 +824,7 @@ impl<'a> Ui<'a> {
                 let len = buf.chars().count();
                 let cur = (*self.edit_cur).min(len);
                 let before = |n: usize| -> String { hide(&buf.chars().take(n).collect::<String>(), mask) };
-                let x0 = r[0] + 9.0;
+                let x0 = r[0] + self.field_lead;
                 // the selection, then the text, then the caret
                 if let Some(a) = *self.edit_sel {
                     let (lo, hi) = (a.min(cur), a.max(cur).min(len));
@@ -765,7 +837,7 @@ impl<'a> Ui<'a> {
                 let cx = x0 + self.measure_raw(&before(cur), size, false);
                 self.fill([cx, r[1] + 5.0, 1.5, r[3] - 10.0], 0.0, self.ink, 0.9);
             }
-            _ => self.text_raw(r[0] + 9.0, r[1] + r[3] / 2.0 + 4.5, &hide(value, mask), size, false, self.ink, 0.95, Align::Left),
+            _ => self.text_raw(r[0] + self.field_lead, r[1] + r[3] / 2.0 + 4.5, &hide(value, mask), size, false, self.ink, 0.95, Align::Left),
         }
         if changed {
             self.changed = true;

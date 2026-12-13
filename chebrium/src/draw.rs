@@ -30,6 +30,9 @@ pub trait Draw {
     /// that scrolls under a translucent bar, a panel whose contents must not spill out.
     fn push_clip(&mut self, _r: [f32; 4]) {}
     fn pop_clip(&mut self) {}
+    /// A sheet is about to be laid over `r`. Painters that draw in the order they are asked need nothing; one that keeps
+    /// its text above all its shapes drops the text already under `r`.
+    fn cover(&mut self, _r: [f32; 4]) {}
     /// Where the next thing drawn will go (for `cull`): painters that keep a list of what was drawn say how long it is.
     fn mark(&self) -> (usize, usize) {
         (0, 0)

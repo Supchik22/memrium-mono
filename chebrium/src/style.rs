@@ -137,6 +137,25 @@ pub fn part_look(part: usize, name: &str) -> u8 {
     PARTS.get(part).and_then(|p| p.2.iter().position(|l| l.0 == name)).unwrap_or(0) as u8
 }
 
+/// The red of destructive buttons and errors unless the theme says otherwise.
+pub const DANGER: [f32; 3] = [1.0, 0.27, 0.23];
+
+static DANGER_RGB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// The theme's danger colour, for this whole program (the runtime sets it from the shell's appearance).
+pub fn set_danger(c: [f32; 3]) {
+    let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
+    DANGER_RGB.store(r << 16 | g << 8 | b, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn danger() -> [f32; 3] {
+    let v = DANGER_RGB.load(std::sync::atomic::Ordering::Relaxed);
+    if v == u32::MAX {
+        return DANGER;
+    }
+    [16, 8, 0].map(|s| (v >> s & 255) as f32 / 255.0)
+}
+
 /// What a colour is for. With a single accent they are all the accent; with several, each has a colour of its own and
 /// only `Primary` follows the accent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +184,7 @@ impl Tone {
             Tone::Primary => accent,
             Tone::Success => [0.20, 0.78, 0.35],
             Tone::Warning => [1.0, 0.58, 0.0],
-            Tone::Danger => [1.0, 0.27, 0.23],
+            Tone::Danger => danger(),
             Tone::Info => [0.19, 0.69, 0.78],
             Tone::Special => [0.69, 0.32, 0.87],
             Tone::Pink => [1.0, 0.24, 0.45],
@@ -210,7 +229,8 @@ impl Default for Controls {
 impl Controls {
     /// The colour for a tone: the accent when there is a single one.
     pub fn tone(&self, accent: [f32; 3], tone: Tone) -> [f32; 3] {
-        if self.multi { tone.colour(accent) } else { accent }
+        // (danger is not a decoration: it keeps its colour with a single accent too)
+        if self.multi || tone == Tone::Danger { tone.colour(accent) } else { accent }
     }
 
     /// `slim` at thickness 0, `full` at 1.

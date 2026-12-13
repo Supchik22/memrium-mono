@@ -55,7 +55,7 @@ impl State {
         let monday = self.theme.ui.clock.week_monday;
         let t0 = cal.year - cal.year.rem_euclid(12);
         // today is red as on a wall calendar when the controls have several accents, the accent otherwise
-        let today_colour = ui.tone(Tone::Danger);
+        let today_colour = if ui.controls.multi { ui.tone(Tone::Danger) } else { ui.accent };
 
         // ---- the header: what is shown (a click on it goes up one view), and the way through it
         let (name, year) = match cal.mode {

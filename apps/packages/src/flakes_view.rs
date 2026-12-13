@@ -300,7 +300,7 @@ impl PackagesApp {
                     y += 18.0;
                 }
                 let b = [x, area.y(y + 12.0), 110.0, 30.0];
-                if ui.button(b, "Remove", false) && area.hit(ui, b) {
+                if ui.danger_button(b, "Remove") && area.hit(ui, b) {
                     click = Some(Click::Job(Job::Remove(name.clone()), format!("Removing {name}…")));
                 }
                 y += 52.0;
@@ -371,7 +371,7 @@ impl PackagesApp {
                         if ui.button(check, "Check again", false) && area.hit(ui, check) {
                             click = Some(Click::Job(Job::Inspect(f.address.clone()), format!("Looking at {}…", f.address)));
                         }
-                        if ui.button(forget, "Forget", false) && area.hit(ui, forget) {
+                        if ui.danger_button(forget, "Forget") && area.hit(ui, forget) {
                             click = Some(Click::Forget(f.address.clone()));
                         }
                         y += 44.0;
@@ -396,7 +396,7 @@ impl PackagesApp {
                             ui.text_raw(x, area.y(y + 23.0), &name, 13.0, have.is_some(), ink, 0.92, Align::Left);
                             let b = [x + cw - 86.0, area.y(y + 5.0), 86.0, 26.0];
                             if let Some(element) = have {
-                                if ui.button(b, "Remove", false) && area.hit(ui, b) {
+                                if ui.danger_button(b, "Remove") && area.hit(ui, b) {
                                     click = Some(Click::Job(Job::Remove(element), format!("Removing {n}…")));
                                 }
                             } else if !confirm && ui.button(b, "Install…", false) && area.hit(ui, b) {

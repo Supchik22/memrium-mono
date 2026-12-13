@@ -458,7 +458,7 @@ impl Menu {
         }
         let a = self.hl[4].x.clamp(0.0, 1.0);
         if a > 0.01 {
-            let (k, danger) = (self.hl[5].x.clamp(0.0, 1.0), [1.0, 0.27, 0.23]);
+            let (k, danger) = (self.hl[5].x.clamp(0.0, 1.0), chebrium::style::danger());
             let accent = [0, 1, 2].map(|i| accent[i] + (danger[i] - accent[i]) * k);
             p.push(Panel::solid(self.hl[0].x, self.hl[1].x, self.hl[2].x, self.hl[3].x, HL_RADIUS, accent, accent).flat().alpha(0.92 * a));
         }

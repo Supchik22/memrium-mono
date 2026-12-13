@@ -111,6 +111,41 @@ impl Draw for Recorder<'_> {
     fn pop_clip(&mut self) {
         self.cmds.push(Cmd::PopClip);
     }
+
+    fn mark(&self) -> (usize, usize) {
+        (self.cmds.len(), 0)
+    }
+
+    /// As the shell's painter does it: what lies wholly outside `y0..y1` is dropped, what crosses an edge is clipped
+    /// there; the answer is the lowest edge of all of it (how tall a scrolled page is).
+    fn cull(&mut self, from: (usize, usize), y0: f32, y1: f32) -> f32 {
+        const WIDE: f32 = 1.0e5;
+        let mut bottom = f32::MIN;
+        for cmd in self.cmds.split_off(from.0.min(self.cmds.len())) {
+            let (top, low) = match &cmd {
+                Cmd::Fill { r, .. } | Cmd::Grad { r, .. } | Cmd::Picture { r, .. } | Cmd::Glass { r, .. } | Cmd::GlassShadow { r, .. } => (r[1], r[1] + r[3]),
+                Cmd::Glyph { cy, size, .. } => (cy - size / 2.0, cy + size / 2.0),
+                Cmd::Text { y, size, .. } => (y - size, y + size * 0.4),
+                // (the clips of what is inside stay in pairs)
+                Cmd::PushClip { .. } | Cmd::PopClip => {
+                    self.cmds.push(cmd);
+                    continue;
+                }
+            };
+            bottom = bottom.max(low);
+            if low <= y0 || top >= y1 {
+                continue;
+            }
+            if top < y0 || low > y1 {
+                self.cmds.push(Cmd::PushClip { r: [-WIDE, y0, 2.0 * WIDE, y1 - y0] });
+                self.cmds.push(cmd);
+                self.cmds.push(Cmd::PopClip);
+            } else {
+                self.cmds.push(cmd);
+            }
+        }
+        bottom
+    }
 }
 
 type Box4 = [i32; 4];
@@ -457,6 +492,20 @@ fn merge_touching(boxes: &mut Vec<Box4>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn culling_measures_the_page_and_drops_what_is_outside() {
+        let mut gfx = Gfx::new();
+        let mut r = Recorder::new(&mut gfx, 1.0);
+        let mark = r.mark();
+        for y in [0.0, 90.0, 300.0] {
+            r.fill([0.0, y, 10.0, 20.0], 0.0, [0.0; 3], 1.0);
+        }
+        assert_eq!(r.cull(mark, 0.0, 100.0), 320.0);
+        // the first stays, the second is clipped at the edge, the third is gone
+        assert_eq!(r.cmds.len(), 4);
+        assert!(matches!(r.cmds[1], Cmd::PushClip { .. }));
+    }
 
     fn frame_of(f: impl Fn(&mut Recorder), gfx: &mut Gfx) -> Vec<Cmd> {
         let mut r = Recorder::new(gfx, 1.0);

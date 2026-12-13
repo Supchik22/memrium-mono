@@ -552,7 +552,7 @@ impl Web {
             y = card(ui, c, [x, y, w], "Nothing is blocked on", sites.len(), |ui, f| {
                 for site in &sites {
                     ui.row(f.x, f.y, site);
-                    if ui.button([f.x + f.cw - 90.0, f.y - 14.0, 90.0, 28.0], "Remove", false) {
+                    if ui.danger_button([f.x + f.cw - 90.0, f.y - 14.0, 90.0, 28.0], "Remove") {
                         remove = Some(site.clone());
                     }
                     f.y += PITCH;

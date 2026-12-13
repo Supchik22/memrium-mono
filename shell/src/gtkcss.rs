@@ -112,7 +112,7 @@ button.flat, button.image-button.flat, headerbar button.flat {{ background-color
 button.flat:hover {{ background-color: {bh}; }}
 button.suggested-action, button.default, button.text-button.suggested-action {{ background-color: {a}; background-image: none; color: #ffffff; box-shadow: none; }}
 button.suggested-action:hover {{ background-color: {ah}; }}
-button.destructive-action {{ background-color: #e62d42; background-image: none; color: #ffffff; box-shadow: none; }}
+button.destructive-action {{ background-color: {danger}; background-image: none; color: #ffffff; box-shadow: none; }}
 button:focus-visible {{ outline: 2px solid alpha({a}, 0.6); outline-offset: 2px; }}
 
 /* fields */
@@ -179,6 +179,7 @@ window.csd.maximized, window.csd.fullscreen, window.csd.tiled {{ border-radius: 
 "#,
         controls = window_controls(theme.window.decoration),
         ah = hex(mix(accent, white, 0.12)),
+        danger = hex(theme.ui.danger),
         pop_r = (win_r * 0.6).clamp(6.0, 14.0).round()
     );
     if let Some(sheet) = chebrium::stylesheet::for_desktop(&theme.ui.controls.own_controls()) {

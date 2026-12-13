@@ -162,7 +162,7 @@ fn rainbow(ui: &mut Ui, cx: f32, cy: f32) {
 pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, hsv: &mut Option<[f32; 3]>, open: &mut bool) {
     ui.text(x, y + 52.0, "Colours", 22.0, true, ui.ink, 0.97, Align::Left);
     let gy = y + 76.0;
-    group(ui, [x, gy, cw, 314.0]);
+    group(ui, [x, gy, cw, 370.0]);
     let (px, pw) = (x + 16.0, cw - 32.0);
 
     // ---- light / dark / auto
@@ -240,13 +240,32 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
     ui.text(x + cw - 28.0 - (slots as f32 - 1.0) * 16.0, ay + 34.0, &caption, 11.0, false, ui.ink, 0.6, Align::Center);
     separator(ui, x, gy + 104.0 + 74.0, cw);
 
+    // ---- the colour of what destroys
+    let dy = gy + 104.0 + 74.0 + 28.0;
+    ui.row(px, dy, "Danger colour");
+    let dangers: [[f32; 3]; 5] = [chebrium::style::DANGER, [0.80, 0.10, 0.20], [0.95, 0.24, 0.45], [0.93, 0.40, 0.08], [0.75, 0.22, 0.60]];
+    for (s, c) in dangers.into_iter().enumerate() {
+        let cx = x + cw - 28.0 - (dangers.len() - 1 - s) as f32 * 32.0;
+        let r = [cx - 12.0, dy - 12.0, 24.0, 24.0];
+        if (0..3).all(|i| (ctx.theme.ui.danger[i] - c[i]).abs() < 0.01) {
+            ui.fill([r[0] - 3.0, r[1] - 3.0, r[2] + 6.0, r[3] + 6.0], 15.0, ui.ink, 0.30);
+            ui.fill([r[0] - 1.5, r[1] - 1.5, r[2] + 3.0, r[3] + 3.0], 13.5, if ui.dark { [0.189; 3] } else { [1.0; 3] }, 1.0);
+        }
+        ui.fill(r, 12.0, c, 1.0);
+        if ui.click && ui.hit(r) {
+            ctx.theme.ui.danger = c;
+            ui.changed = true;
+        }
+    }
+    separator(ui, x, gy + 104.0 + 74.0 + 56.0, cw);
+
     // ---- the rest of the group
-    let mut f = Form::new(px, gy + 104.0 + 74.0 + 24.0, pw, 46.0);
+    let mut f = Form::new(px, gy + 104.0 + 74.0 + 56.0 + 24.0, pw, 46.0);
     f.pick(ui, "Sidebar icon size", &mut ctx.theme.ui.sidebar, &[(SidebarSize::Small, "Small"), (SidebarSize::Medium, "Medium"), (SidebarSize::Large, "Large")]);
     f.toggle(ui, "Allow wallpaper tinting in windows", &mut ctx.theme.ui.wall_tint);
 
     // ---- scroll bars (or, while it is open, the custom colour editor in their place)
-    let sy = gy + 314.0 + 16.0;
+    let sy = gy + 370.0 + 16.0;
     if *open {
         group(ui, [x, sy, cw, 190.0]);
         accent_custom(ui, ctx, hsv, px, sy + 30.0, pw);

@@ -332,7 +332,7 @@ pub(super) fn page_programs(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, 
     let mut y0 = top + 58.0;
     for i in 0..n {
         ui.text_raw(x + 20.0, y0 + 20.0, &before[i].name, 14.0, true, ui.ink, 0.95, Align::Left);
-        if ui.button([x + cw - 16.0 - 92.0, y0 + 2.0, 92.0, 28.0], "Remove", false) {
+        if ui.danger_button([x + cw - 16.0 - 92.0, y0 + 2.0, 92.0, 28.0], "Remove") {
             gone = Some(i);
         }
         let mut f = Form::new(x + 16.0, y0 + 56.0, cw - 32.0, ROW);
@@ -443,7 +443,7 @@ pub(super) fn page_privacy(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, c
         "Off".to_string()
     };
     f.note(ui, &line, false);
-    if !p.semantic_search && crate::semsearch::index_path().exists() && ui.button([x + 16.0, f.y - 6.0, 160.0, 32.0], "Delete the index", false) {
+    if !p.semantic_search && crate::semsearch::index_path().exists() && ui.danger_button([x + 16.0, f.y - 6.0, 160.0, 32.0], "Delete the index") {
         actions.push(SettingsAction::ForgetSearchIndex);
     }
 }

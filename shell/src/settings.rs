@@ -394,6 +394,8 @@ pub struct Settings {
 #[derive(Default)]
 struct PanelsState {
     panel: usize,
+    /// the panel whose deleting waits for a yes
+    ask_delete: Option<usize>,
     /// (zone, index) of the selected widget
     sel: Option<(usize, usize)>,
     /// zone the add-widget picker is open for
@@ -476,6 +478,10 @@ impl Settings {
 
     /// A key press while a text field is being edited. True when it was used.
     pub fn key(&mut self, k: Key, ctrl: bool, alt: bool) -> bool {
+        if self.panels.ask_delete.is_some() && matches!(k, Key::Esc) {
+            self.panels.ask_delete = None;
+            return true;
+        }
         self.ui.key(k, chebrium::input::KeyMods { ctrl, alt, shift: false })
     }
 
@@ -563,6 +569,7 @@ impl Settings {
         let dark = ctx.theme.dark;
         let ink = if dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
         let accent = ctx.theme.accent;
+        chebrium::style::set_danger(ctx.theme.ui.danger);
         let corner = if self.chrome.is_some() { self.corner } else { 0.0 };
         let (pw, ph) = (win_w - SIDEBAR, win_h);
         let _ = (corner, pw, ph);
@@ -573,6 +580,10 @@ impl Settings {
             self.anim_page = Some(self.page);
         }
         let mut ui = Ui::new(painter, &mut self.ui, Style::new(dark, accent).with_controls(ctx.theme.ui.controls.to_chebrium()), dt);
+
+        // while a question is on screen, what lies under it does not feel the pointer
+        let asked = self.panels.ask_delete.is_some();
+        let held = asked.then(|| ui.hold_input());
 
         // sidebar
         // search: pages whose name or settings match
@@ -752,11 +763,7 @@ impl Settings {
             }
             ui.text(cx0, py + 26.0, "Search", 22.0, true, ink, 0.97, Align::Left);
             let sf = [cx0, py + 44.0, cw, 36.0];
-            ui.text_field(sf, "settings-search", &mut q);
-            if q.is_empty() && !ui.editing() {
-                ui.glyph(sf[0] + 18.0, sf[1] + 18.0, 15.0, "search", ink, 0.5);
-                ui.text(sf[0] + 36.0, sf[1] + 23.0, "Type the name of a setting", 13.0, false, ink, 0.5, Align::Left);
-            }
+            ui.search_field(sf, "settings-search", &mut q, "Type the name of a setting");
             // (what is being typed counts as it is typed, not only once the field is left)
             if let Some(live) = ui.edit_text("settings-search") {
                 q = live.to_string();
@@ -920,6 +927,26 @@ impl Settings {
         }
         if let Some((hy, name)) = self.side_hint.clone() {
             chebrium::design::tooltip(&mut ui, [x + SIDEBAR - 12.0, hy], chebrium::design::Side::Right, &name);
+        }
+        if let Some(h) = held {
+            ui.release_input(h);
+        }
+        if let Some(i) = self.panels.ask_delete {
+            // (asked in this very frame: the click that asked is not an answer)
+            ui.click &= asked;
+            let area = [x, y, win_w, win_h];
+            let answer = match ctx.theme.bars.get(i) {
+                Some(bar) => chebrium::design::confirm(&mut ui, area, "Delete the panel?", &format!("\u{201c}{}\u{201d} and the widgets on it will be removed. This cannot be undone.", bar.name), "Delete"),
+                None => Some(false),
+            };
+            if let Some(yes) = answer {
+                if yes {
+                    ctx.theme.bars.remove(i);
+                    self.panels.sel = None;
+                    ui.changed = true;
+                }
+                self.panels.ask_delete = None;
+            }
         }
         let edit_seen = ui.edit_seen;
         // (choosing a tab changes no setting)
@@ -1609,11 +1636,8 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
         ui.changed = true;
         return;
     }
-    if !bars.is_empty() && ui.button([rx + rw - 72.0, top, 72.0, 30.0], "Delete", false) {
-        bars.remove(st.panel);
-        st.sel = None;
-        ui.changed = true;
-        return;
+    if !bars.is_empty() && ui.danger_button([rx + rw - 72.0, top, 72.0, 30.0], "Delete") {
+        st.ask_delete = Some(st.panel);
     }
     let Some(bar) = bars.get_mut(st.panel) else {
         ui.text(rx, top + 20.0, "No panels. Press + New panel to add one.", 13.0, false, ui.ink, 0.6, Align::Left);
@@ -1754,7 +1778,7 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
                 bar.zone_mut(nz).push(w);
                 st.sel = Some((nz, bar.zone_mut(nz).len() - 1));
             }
-            if ui.button([rx + 200.0, ty, 80.0, 28.0], "Remove", false) {
+            if ui.danger_button([rx + 200.0, ty, 80.0, 28.0], "Remove") {
                 bar.zone_mut(z).remove(i);
                 st.sel = None;
                 ui.changed = true;

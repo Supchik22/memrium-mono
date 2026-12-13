@@ -309,6 +309,45 @@ pub fn badge(ui: &mut Ui<'_>, right: f32, cy: f32, label: &str, colour: [f32; 3]
     r[0]
 }
 
+/// "Are you sure?" over `area`: a dimmed bed and a card with the question, Cancel, and the destroying button named by
+/// `action` ("Delete"). `Some(true)` to go ahead, `Some(false)` to give up (Cancel, or a click beside the card); Esc is
+/// the program's to handle. Draw it last, with everything before it drawn between `hold_input` and `release_input`.
+pub fn confirm(ui: &mut Ui<'_>, area: [f32; 4], title: &str, message: &str, action: &str) -> Option<bool> {
+    let w = 340.0_f32.min(area[2] - 32.0);
+    let inner = w - 40.0;
+    let mut lines: Vec<String> = Vec::new();
+    for word in message.split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if ui.measure(&format!("{l} {word}"), 13.0, false) <= inner => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    let h = 112.0 + 19.0 * lines.len() as f32;
+    let card = [area[0] + (area[2] - w) / 2.0, area[1] + (area[3] - h) / 2.0, w, h];
+    ui.fill(area, 0.0, [0.0; 3], if ui.dark { 0.45 } else { 0.28 });
+    ui.d.cover(card);
+    let plate = Tonal::new(ui.accent, ui.dark).surface;
+    ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], 19.0, ui.ink, 0.12);
+    ui.fill(card, 18.0, plate, 1.0);
+    let (ink, x) = (ui.ink, card[0] + 20.0);
+    ui.text(x, card[1] + 34.0, title, 16.0, true, ink, 0.97, Align::Left);
+    for (i, line) in lines.iter().enumerate() {
+        ui.text(x, card[1] + 60.0 + 19.0 * i as f32, line, 13.0, false, ink, 0.66, Align::Left);
+    }
+    let (bw, by) = ((w - 50.0) / 2.0, card[1] + card[3] - 50.0);
+    let mut answer = None;
+    if ui.button([x, by, bw, 32.0], "Cancel", false) || (ui.click && !ui.hit(card)) {
+        answer = Some(false);
+    }
+    if ui.danger_button([x + bw + 10.0, by, bw, 32.0], action) {
+        answer = Some(true);
+    }
+    answer
+}
+
 /// Which side of the thing it names a tooltip stands on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
@@ -331,18 +370,35 @@ pub fn tooltip(ui: &mut Ui<'_>, at: [f32; 2], side: Side, text: &str) {
         Side::Below => [at[0] - w / 2.0, at[1] + GAP + POINT, w, h],
         Side::Above => [at[0] - w / 2.0, at[1] - GAP - POINT - h, w, h],
     };
+    // the plate and its point sit on whole device pixels, so their rows join without seams on a scaled screen
+    let k = ui.px();
+    let snap = |v: f32| (v * k).round() / k;
+    let r = [snap(r[0]), snap(r[1]), snap(r[2]), snap(r[3])];
     ui.fill(r, radius::S, plate, alpha);
-    // the point is built of one-pixel lines, widest where it meets the plate
-    let rows = 11;
-    for k in 0..rows {
-        let len = (POINT * (1.0 - (k as f32 - (rows as f32 - 1.0) / 2.0).abs() / (rows as f32 / 2.0 + 0.5))).ceil().max(1.0);
-        let off = k as f32 - (rows as f32 - 1.0) / 2.0;
-        let line = match side {
-            Side::Right => [r[0] - len, at[1] + off - 0.5, len + 0.5, 1.0],
-            Side::Below => [at[0] + off - 0.5, r[1] - len, 1.0, len + 0.5],
-            Side::Above => [at[0] + off - 0.5, r[1] + r[3] - 0.5, 1.0, len + 0.5],
-        };
-        ui.fill(line, 0.0, plate, alpha);
+    // a triangle of one-device-pixel strips against the plate's edge; the last pixel of each is faded by what is left of it
+    let half = (5.5 * k).round();
+    let depth = POINT * k;
+    let across = match side {
+        Side::Right => (at[1] * k).round(),
+        _ => (at[0] * k).round(),
+    };
+    for i in 0..(2.0 * half) as usize {
+        let i = i as f32;
+        let len = depth * (1.0 - (i + 0.5 - half).abs() / half);
+        let (whole, part) = (len.floor(), len.fract());
+        let row = across - half + i;
+        // `from` and `n`: device pixels counted outwards from the plate
+        for (from, n, a) in [(0.0, whole, alpha), (whole, 1.0, alpha * part)] {
+            if n <= 0.0 || a <= 0.0 {
+                continue;
+            }
+            let [x, y, w, h] = match side {
+                Side::Right => [r[0] * k - from - n, row, n, 1.0],
+                Side::Below => [row, r[1] * k - from - n, 1.0, n],
+                Side::Above => [row, (r[1] + r[3]) * k + from, 1.0, n],
+            };
+            ui.fill([x / k, y / k, w / k, h / k], 0.0, plate, a);
+        }
     }
     ui.text(r[0] + r[2] / 2.0, r[1] + h / 2.0 + 4.5, text, self::text::LABEL.0, false, ink_on, 1.0, Align::Center);
 }
