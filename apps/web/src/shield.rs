@@ -1,14 +1,11 @@
 //! The shield: ads and trackers blocked by WebKit's content rules, made here from the public filter lists with Brave's
 //! parser (`adblock`); the button in the address pill, its panel, and switching it off for a site.
 
-use crate::look::Colors;
 use crate::Web;
 use adblock::lists::{FilterSet, ParseOptions};
 use chebrium::app::{Host, Waker};
-use chebrium::draw::Align;
-use chebrium::form::Form;
+use chebrium::layout::{self, Node};
 use chebrium::ui::Ui;
-use chebrium::widgets::fit;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -268,49 +265,61 @@ impl Web {
     }
 
     /// The panel under the shield.
-    pub(crate) fn shield_panel(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, c: Colors, host: &mut Host) {
+    pub(crate) fn shield_panel(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, host: &mut Host) {
         let here = self.tabs.peek().filter(|t| t.own.is_none()).and_then(|t| site(&t.uri));
         let Some(here) = here.filter(|_| self.shield.open) else {
             (self.shield.open, self.shield.rect) = (false, [0.0; 4]);
             return;
         };
-        let ink = ui.ink;
+        struct Edit {
+            here: bool,
+            everywhere: bool,
+            update: bool,
+        }
         let width = 340.0f32.min(w - 16.0);
         let x = (self.shield.button[0] + self.shield.button[2] / 2.0 - width + 40.0).clamp(8.0, (w - width - 8.0).max(8.0));
-        let r = [x, top + 6.0, width, 202.0];
+        let everywhere = self.prefs.block_ads;
+        let on_here = everywhere && !left_alone(&self.prefs.unblocked, &here);
+        let mut edit = Edit { here: on_here, everywhere, update: false };
+        let icon = layout::custom(26.0, 34.0, move |ui, r, _: &mut Edit| {
+            let (ink, accent) = (ui.ink, ui.accent);
+            ui.glyph(r[0] + 12.0, r[1] + 17.0, 22.0, if on_here { "shield-check" } else { "shield-off" }, if on_here { accent } else { ink }, if on_here { 1.0 } else { 0.55 });
+        });
+        let words = layout::column(vec![layout::name(here.clone()), layout::hint(if on_here { "Ads and trackers are blocked here" } else { "Nothing is blocked here" })]).gap(0.0);
+        let mut last: Vec<Node<Edit>> = vec![layout::hint(self.shield.status()).fill()];
+        if !self.shield.busy() {
+            last.push(layout::button("Update", |e: &mut Edit| e.update = true));
+        }
+        let mut page = layout::column(vec![
+            layout::row(vec![icon, words.fill()]),
+            layout::switch_row("Block on this site", |e: &mut Edit| &mut e.here),
+            layout::switch_row("Block on all sites", |e: &mut Edit| &mut e.everywhere),
+            layout::separator(),
+            layout::row(last),
+        ])
+        .pad(14.0)
+        .gap(10.0);
+        let r = [x, top + 6.0, width, page.measure(width, ui)];
         if ui.click && !self.shield.over(ui.mouse) && self.shield.rect[2] > 0.0 && !ui.hit(self.shield.button) {
             self.shield.open = false;
             host.redraw = true;
             return;
         }
         self.shield.rect = r;
-        ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 15.0, ink, 0.18);
-        ui.fill(r, 14.0, c.bar, 1.0);
-        let everywhere = self.prefs.block_ads;
-        let on_here = everywhere && !left_alone(&self.prefs.unblocked, &here);
-        let accent = ui.accent;
-        ui.glyph(r[0] + 28.0, r[1] + 28.0, 22.0, if on_here { "shield-check" } else { "shield-off" }, if on_here { accent } else { ink }, if on_here { 1.0 } else { 0.55 });
-        let name = fit(ui, &here, 14.0, true, width - 70.0);
-        ui.text_raw(r[0] + 50.0, r[1] + 26.0, &name, 14.0, true, ink, 0.95, Align::Left);
-        ui.text_raw(r[0] + 50.0, r[1] + 43.0, if on_here { "Ads and trackers are blocked here" } else { "Nothing is blocked here" }, 11.5, false, ink, 0.6, Align::Left);
-        let mut f = Form::new(r[0] + 16.0, r[1] + 80.0, width - 32.0, 38.0);
-        let (mut site_on, mut all_on) = (on_here, everywhere);
-        f.toggle(ui, "Block on this site", &mut site_on);
-        f.toggle(ui, "Block on all sites", &mut all_on);
-        chebrium::widgets::hline(ui, [r[0] + 16.0, r[1] + 145.0, width - 32.0, 1.0]);
-        let status = fit(ui, &self.shield.status(), 11.5, false, width - 130.0);
-        ui.text_raw(r[0] + 16.0, r[1] + 177.0, &status, 11.5, false, ink, 0.6, Align::Left);
-        if !self.shield.busy() && ui.button([r[0] + width - 96.0, r[1] + 158.0, 80.0, 28.0], "Update", false) {
+        ui.sheet(r, 14.0);
+        page.show(ui, r[0], r[1], r[2], &mut edit);
+        drop(page);
+        if edit.update {
             self.shield.refresh(true);
         }
-        if all_on != everywhere {
-            self.set_shield(None, all_on);
+        if edit.everywhere != everywhere {
+            self.set_shield(None, edit.everywhere);
             host.redraw = true;
-        } else if site_on != on_here {
-            if site_on {
+        } else if edit.here != on_here {
+            if edit.here {
                 self.prefs.block_ads = true;
             }
-            self.set_shield(Some(&here), site_on);
+            self.set_shield(Some(&here), edit.here);
             host.redraw = true;
         }
     }

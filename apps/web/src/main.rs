@@ -4,13 +4,17 @@ mod dialogs;
 mod downloads;
 mod engine;
 mod icons;
+mod language;
 mod look;
 mod newtab;
 mod noted;
 mod page;
+mod pip;
 mod settings;
 mod shared;
 mod shield;
+mod sites;
+mod sound;
 mod store;
 mod sync;
 mod tabs;
@@ -18,9 +22,10 @@ mod toolbar;
 mod zoom;
 
 use chebrium::input::Key;
-use chebrium::app::{self, App, Config, Decorations, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind, Waker};
+use chebrium::app::{self, App, Config, Decorations, Host, KeyEvent, Keysym, Modifiers, PipSpec, PointerEvt, PointerKind, Waker};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::chrome;
+use chebrium::design;
 use chebrium::dmabuf::Foreign;
 use chebrium::draw::Align;
 use chebrium::picture::Pic;
@@ -58,6 +63,14 @@ mod cmd {
     pub const ZOOM_USUAL: u32 = 17;
     pub const HARD_RELOAD: u32 = 18;
     pub const FULLSCREEN: u32 = 19;
+    pub const UNCLUTTER: u32 = 50;
+    pub const PIP: u32 = 51;
+    pub const MIXER: u32 = 52;
+    pub const OUTPUT: u32 = 200;
+    pub const SWITCH: u32 = 60;
+    pub const AGENT: u32 = 70;
+    pub const PLACE: u32 = 80;
+    pub const VIDEO: u32 = 100;
     pub const SEARCH: u32 = 20;
     pub const HOME: u32 = 21;
     pub const OPEN_LINK: u32 = 22;
@@ -95,6 +108,13 @@ pub fn file_address(path: &std::path::Path) -> String {
         }
     }
     out
+}
+
+/// What cannot be taken back, asked about first.
+#[derive(Clone, Debug, PartialEq)]
+enum Ask {
+    History,
+    Bookmark { url: String, title: String },
 }
 
 /// What was typed into the address field, as an address: a page, or a search for it.
@@ -178,6 +198,12 @@ struct Web {
     noted: noted::Noted,
     /// a few words at the bottom for a moment
     notice: Option<(String, std::time::Instant)>,
+    /// words about the thing under the pointer, drawn over the page
+    hint: Option<([f32; 4], String)>,
+    sound: sound::Sound,
+    /// the tab whose video is out in the little window, and the one the engine was asked for and has not answered
+    pip: Option<pip::Pip>,
+    pip_asked: Option<u32>,
     /// a paste on the page that waits for the system's clipboard
     pasting: Option<Pasting>,
     /// the key whose release is already told
@@ -212,11 +238,12 @@ struct Web {
     downloads: downloads::Downloads,
     shield: shield::Shield,
     phones: sync::Phones,
+    ask: Option<Ask>,
 }
 
 impl Default for Web {
     fn default() -> Web {
-        Web { phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -273,6 +300,18 @@ impl Web {
         self.new_title = true;
     }
 
+    /// A page took the whole screen or gave it back. The window follows, unless the site is one that is only told so.
+    fn page_says_full(&mut self, tab: u32, on: bool) {
+        if let Some(t) = self.tabs.list.iter_mut().find(|t| t.id == tab) {
+            t.full = on;
+        }
+        if self.tabs.peek().is_some_and(|t| t.id == tab) {
+            let window = on && !self.rules_here().tab_fullscreen;
+            self.full_changed |= self.page_full != window;
+            self.page_full = window;
+        }
+    }
+
     /// Before another page is shown: what was open over this one ends.
     fn leave_page(&mut self) {
         self.close_find();
@@ -308,6 +347,9 @@ impl Web {
         }
         // (the engine answers "no" for a page it closes)
         self.asked.forget(id);
+        if self.pip.as_ref().is_some_and(|p| p.tab == id) || self.pip_asked == Some(id) {
+            self.end_pip();
+        }
         if let Some(t) = self.tabs.get(id).filter(|t| !t.uri.is_empty() && t.own.is_none()) {
             let url = t.uri.clone();
             self.closed.push(url);
@@ -445,6 +487,7 @@ impl Web {
         // buffers to give back to the engine, once it is not borrowed
         let mut free = Vec::new();
         let mut clips = Vec::new();
+        let (mut fulls, mut pips, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
         while let Ok(s) = e.said.try_recv() {
             heard = true;
             match s {
@@ -520,12 +563,16 @@ impl Web {
                         self.find.iter_mut().for_each(|f| f.count = Some(n));
                     }
                 }
-                Said::Fullscreen(tab, on) => {
-                    if self.tabs.peek().is_some_and(|t| t.id == tab) && self.page_full != on {
-                        self.page_full = on;
-                        self.full_changed = true;
+                Said::Fullscreen(tab, on) => fulls.push((tab, on)),
+                Said::PipFrame { tab, w, h } => {
+                    let data = e.take_pip_frame(w, h);
+                    if let (Some(data), Some(p)) = (data, self.pip.as_mut().filter(|p| p.tab == tab)) {
+                        p.pic = Some(Arc::new(Pic::from_bgra(w, h, data, true, false)));
                     }
                 }
+                Said::PipPlays(tab, playing, video) => pips.push((tab, Some((playing, video)))),
+                Said::PipEnd(tab) => pips.push((tab, None)),
+                Said::Audio(tab, on) => sounds.push((tab, on)),
                 Said::DialogDefault(n, text) => self.asked.starts_with(n, text),
                 Said::Dialog { tab, number, kind, text } => self.asked.put(tab, number, &kind, text),
                 Said::Choose { tab, multiple, types } => self.asked.files(tab, multiple, types),
@@ -539,6 +586,18 @@ impl Web {
         }
         for n in free {
             self.release(n);
+        }
+        for (tab, on) in fulls {
+            self.page_says_full(tab, on);
+        }
+        for (tab, on) in sounds {
+            self.tab_sounds(tab, on);
+        }
+        for (tab, plays) in pips {
+            match plays {
+                Some((playing, video)) => self.pip_plays(tab, playing, video),
+                None => self.pip_over(tab),
+            }
         }
         for (title, url, text) in clips {
             self.clip(&title, &url, &text);
@@ -563,7 +622,7 @@ impl Web {
     fn command(&mut self, id: u32, host: &mut Host) {
         // what is about the page in front is not about the settings (the engine still holds another)
         use cmd::*;
-        if self.in_own_page() && matches!(id, BACK | FORWARD | RELOAD | HARD_RELOAD | FIND | ZOOM_IN | ZOOM_OUT | ZOOM_USUAL | UNDO | CUT | COPY | PASTE | SELECT_ALL | BOOKMARK) {
+        if self.in_own_page() && matches!(id, BACK | FORWARD | RELOAD | HARD_RELOAD | UNCLUTTER | PIP | VIDEO..=199 | FIND | ZOOM_IN | ZOOM_OUT | ZOOM_USUAL | UNDO | CUT | COPY | PASTE | SELECT_ALL | BOOKMARK) {
             return;
         }
         if self.phone_command(id, host) {
@@ -610,6 +669,9 @@ impl Web {
                 self.window_full = !self.window_full;
                 self.full_changed = true;
             }
+            cmd::PIP => self.toggle_pip(),
+            id if self.sound_command(id) => {}
+            id if self.site_command(id) => {}
             cmd::OPEN_LINK | cmd::OPEN_IMAGE => {
                 let url = if id == cmd::OPEN_LINK { self.target.link.clone() } else { self.target.image.clone() };
                 self.new_tab(&url);
@@ -640,14 +702,7 @@ impl Web {
                     self.new_tab(&url);
                 }
             }
-            cmd::CLEAR_HISTORY => {
-                self.store.clear_history();
-                self.phones.cleared();
-                self.zooms.clear();
-                // (the icons would tell where one has been)
-                let marked = self.store.bookmarks.iter().filter(|b| !b.removed).map(|b| b.url.as_str());
-                self.icons.forget_all_but(marked.chain(self.tabs.list.iter().map(|t| t.uri.as_str())));
-            }
+            cmd::CLEAR_HISTORY => self.ask = Some(Ask::History),
             cmd::MARKS_BAR => {
                 *self.prefs.marks_bar_mut() = !self.show_marks;
                 self.apply_prefs();
@@ -665,6 +720,40 @@ impl Web {
             _ => {}
         }
         host.redraw = true;
+    }
+
+    /// The question was answered with yes.
+    fn agreed(&mut self, ask: Ask) {
+        match ask {
+            Ask::History => {
+                self.store.clear_history();
+                self.phones.cleared();
+                self.zooms.clear();
+                // (the icons would tell where one has been)
+                let marked = self.store.bookmarks.iter().filter(|b| !b.removed).map(|b| b.url.as_str());
+                self.icons.forget_all_but(marked.chain(self.tabs.list.iter().map(|t| t.uri.as_str())));
+            }
+            Ask::Bookmark { url, title } => {
+                if self.store.bookmarked(&url) {
+                    self.store.toggle_bookmark(&url, &title);
+                }
+            }
+        }
+    }
+
+    fn draw_ask(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        let Some(ask) = self.ask.clone() else { return };
+        let (title, message, action) = match &ask {
+            Ask::History => ("Clear the history?", "The pages visited, the sizes of sites and their icons are forgotten.".to_string(), "Clear"),
+            Ask::Bookmark { url, title } => ("Remove this bookmark?", named(title, url), "Remove"),
+        };
+        if let Some(yes) = design::confirm(ui, [0.0, 0.0, size[0], size[1]], title, &message, action) {
+            self.ask = None;
+            if yes {
+                self.agreed(ask);
+            }
+            host.redraw = true;
+        }
     }
 
     fn hand_over(&mut self, host: &mut Host) {
@@ -687,7 +776,7 @@ impl Web {
 
     fn inside(&self, p: [f32; 2]) -> Option<[f32; 2]> {
         // the browser's own pages stand where the engine's would
-        if self.in_own_page() {
+        if self.in_own_page() || self.out_in_pip() {
             return None;
         }
         let [x, y, w, h] = self.page;
@@ -752,6 +841,7 @@ impl Web {
 
 impl App for Web {
     fn start(&mut self, waker: Waker) {
+        self.speak();
         self.asked.waker = Some(waker.clone());
         self.shield.waker = Some(waker.clone());
         self.shield.sync(self.prefs.block_ads, &self.prefs.unblocked);
@@ -760,6 +850,8 @@ impl App for Web {
                 self.engine = Some(e);
                 // (before the first page is asked for)
                 self.tell_shield();
+                self.tell_sites();
+                self.tell_language();
                 self.first_tabs();
                 if self.prefs.block_ads {
                     self.shield.refresh(false);
@@ -807,6 +899,18 @@ impl App for Web {
         (color, if self.prefs.glass { alpha.min(0.12) } else { alpha })
     }
 
+    fn pip(&mut self) -> Option<PipSpec> {
+        self.pip.as_ref().map(|p| PipSpec::new("Picture in Picture", p.size))
+    }
+
+    fn draw_pip(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        self.draw_pip_window(ui, size, host);
+    }
+
+    fn pip_closed(&mut self) {
+        self.end_pip();
+    }
+
     fn tick(&mut self, host: &mut Host) {
         self.ask_for_buffers(host);
         host.redraw |= self.take();
@@ -818,6 +922,7 @@ impl App for Web {
             self.tell(format_args!("{line}"));
         }
         self.hand_over(host);
+        self.tell_sound();
         self.save();
         if std::mem::take(&mut self.new_title) {
             let title = &self.tabs.current().title;
@@ -827,6 +932,14 @@ impl App for Web {
     }
 
     fn raw_key(&mut self, event: &KeyEvent, m: &Modifiers, _serial: u32, host: &mut Host) -> bool {
+        // a question takes the keyboard until it is answered
+        if self.ask.is_some() {
+            if event.keysym == Keysym::Escape {
+                self.ask = None;
+            }
+            host.redraw = true;
+            return true;
+        }
         // an open menu has the keyboard
         if let Some(menu) = &mut self.menu {
             let key = match event.keysym {
@@ -858,6 +971,8 @@ impl App for Web {
             (true, _, 20, _) => Some(if m.shift { cmd::REOPEN } else { cmd::NEW_TAB }),
             (true, _, 40, _) => Some(cmd::BOOKMARK),
             (true, _, 31, _) if m.shift => Some(cmd::TO_NOTES),
+            (true, _, 45, _) if m.shift => Some(cmd::UNCLUTTER),
+            (true, _, 25, _) if m.shift => Some(cmd::PIP),
             (true, _, 33, _) => Some(cmd::FIND),
             (true, _, 13 | 78, _) => Some(cmd::ZOOM_IN),
             (true, _, 12 | 74, _) => Some(cmd::ZOOM_OUT),
@@ -917,7 +1032,7 @@ impl App for Web {
             return true;
         }
         if event.keysym == Keysym::Escape && !self.typing {
-            if self.page_full {
+            if self.page_full || self.tabs.peek().is_some_and(|t| t.full) {
                 self.tell(format_args!("unfullscreen"));
             } else if self.tabs.current().loading {
                 self.tell(format_args!("stop"));
@@ -977,7 +1092,8 @@ impl App for Web {
     }
 
     fn raw_key_release(&mut self, event: &KeyEvent, m: &Modifiers) {
-        if self.pasted == Some(event.raw_code + 8) {
+        if self.ask.is_some() {
+        } else if self.pasted == Some(event.raw_code + 8) {
             self.pasted = None;
         } else if !self.typing && !self.in_own_page() && !self.find.as_ref().is_some_and(|f| f.typing) {
             self.tell(format_args!("key 0 {} {} {}", event.raw_code + 8, page_symbol(event, m), mods(m)));
@@ -985,6 +1101,10 @@ impl App for Web {
     }
 
     fn raw_pointer(&mut self, ev: &PointerEvt, m: &Modifiers, host: &mut Host) -> bool {
+        // (nothing reaches the page while a question is open)
+        if self.ask.is_some() && !matches!(ev.kind, PointerKind::Release { .. }) {
+            return false;
+        }
         let ctrl = m.ctrl;
         let m = mods(m);
         let at = self.inside(ev.pos);
@@ -1071,7 +1191,7 @@ impl App for Web {
     fn menus(&self) -> Vec<Menu> {
         vec![
             Menu::new("Tabs", vec![Item::new(cmd::NEW_TAB, "New Tab").key("Ctrl+T").icon("plus"), Item::new(cmd::CLOSE_TAB, "Close Tab").key("Ctrl+W").icon("x"), Item::new(cmd::REOPEN, "Reopen Closed Tab").key("Ctrl+Shift+T").enabled(!self.closed.is_empty()), Item::sep(), Item::new(cmd::NEXT_TAB, "Next Tab").key("Ctrl+Tab").enabled(self.tabs.list.len() > 1), Item::new(cmd::PREVIOUS_TAB, "Previous Tab").key("Ctrl+Shift+Tab").enabled(self.tabs.list.len() > 1)]),
-            Menu::new("Page", vec![Item::new(cmd::ADDRESS, "Open Address").key("Ctrl+L").icon("search"), Item::new(cmd::RELOAD, "Reload").key("Ctrl+R").icon("refresh-cw"), Item::sep(), Item::new(cmd::TO_NOTES, "Save to Notes").key("Ctrl+Shift+S").icon("sticky-note"), Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"), Item::new(cmd::SETTINGS, "Browser Settings…").key("Ctrl+,").icon("settings"), Item::new(cmd::QUIT, "Quit").key("Ctrl+Q")]),
+            Menu::new("Page", vec![Item::new(cmd::ADDRESS, "Open Address").key("Ctrl+L").icon("search"), Item::new(cmd::RELOAD, "Reload").key("Ctrl+R").icon("refresh-cw"), Item::sep(), Item::new(cmd::TO_NOTES, "Save to Myelin").key("Ctrl+Shift+S").icon("sticky-note"), Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"), Item::new(cmd::SETTINGS, "Browser Settings…").key("Ctrl+,").icon("settings"), Item::new(cmd::QUIT, "Quit").key("Ctrl+Q")]),
             Menu::new("Bookmarks", self.bookmark_menu()),
             Menu::new("History", self.history_menu()),
         ]
@@ -1086,10 +1206,12 @@ impl App for Web {
         self.hand_over(host);
         self.open_wanted_menu();
         chrome::resize_borders(ui, host, size);
+        // (a question asked in this very frame waits for the next one: its click is not an answer)
+        let deaf = self.ask.is_some().then(|| ui.hold_input());
         let held = self.menu.is_some().then(|| popmenu::shield(ui));
         let [w, h] = size;
         let ink = ui.ink;
-        let c = look::colors(ui.dark);
+        let c = look::colors(ui);
         let mut top = 0.0;
 
         // in full screen there is only the page
@@ -1169,6 +1291,10 @@ impl App for Web {
                     ui.text_raw(w / 2.0, h * 0.45 + i as f32 * 22.0, &line, 13.0, i == 0, ink, 0.8, Align::Center);
                 }
             }
+            (_, None) if self.out_in_pip() => {
+                ui.fill(self.page, 0.0, c.bar, 1.0);
+                ui.text(w / 2.0, h * 0.45, "Playing in picture-in-picture", 14.0, false, ink, 0.7, Align::Center);
+            }
             (Some(f), None) => {
                 // at its own size: a frame made for the size before is not stretched
                 let (pw, ph) = (f.w as f32 / host.scale, f.h as f32 / host.scale);
@@ -1185,10 +1311,10 @@ impl App for Web {
         if !t.status.is_empty() {
             let t = fit(ui, &t.status, 12.5, false, w * 0.6);
             let tw = ui.measure_raw(&t, 12.5, false) + 20.0;
-            ui.fill([0.0, h - 23.0, tw, 23.0], 7.0, c.bar, 1.0);
+            ui.sheet([0.0, h - 23.0, tw, 23.0], 7.0);
             ui.text_raw(10.0, h - 7.0, &t, 12.5, false, ink, 0.8, Align::Left);
         }
-        self.offered_list(ui, c);
+        self.offered_list(ui);
         if self.menu.is_none() && self.inside(ui.mouse).is_some() && !ui.hit(self.list) && !self.find.as_ref().is_some_and(|f| ui.hit(f.rect)) {
             host.cursor = Some(match t.over.as_str() {
                 "link" => Cursor::Pointer,
@@ -1196,15 +1322,19 @@ impl App for Web {
                 _ => Cursor::Default,
             });
         }
-        self.find_bar(ui, w, top, c, host);
+        self.find_bar(ui, w, top);
         self.noted_card(ui, size, host);
         self.draw_notice(ui, size, host);
+        if let Some((at, said)) = self.hint.take() {
+            ui.sheet(at, 9.0);
+            ui.text_raw(at[0] + 10.0, at[1] + 17.0, &said, 12.0, false, ui.ink, 0.92, Align::Left);
+        }
         if let Some(held) = under {
             held.restore(ui);
         }
-        self.downloads_list(ui, w, top, c, host);
-        self.shield_panel(ui, w, top, c, host);
-        self.script_question(ui, w, top, c, host);
+        self.downloads_list(ui, w, top, host);
+        self.shield_panel(ui, w, top, host);
+        self.script_question(ui, w, top, host);
         if let (Some(held), Some(menu)) = (held, &mut self.menu) {
             // (a page on a surface of its own cannot be blurred from here: glass over it would be see-through and unreadable)
             menu.solid = covered;
@@ -1219,6 +1349,13 @@ impl App for Web {
         }
         // (a menu opened this frame is drawn on the next)
         host.redraw |= self.menu.is_some();
+        // a question, over everything
+        if let Some(deaf) = deaf {
+            ui.release_input(deaf);
+            self.draw_ask(ui, size, host);
+        } else {
+            host.redraw |= self.ask.is_some();
+        }
     }
 }
 
@@ -1256,5 +1393,163 @@ mod tests {
         assert_eq!(address("memrium://new-tab").unwrap(), "memrium://new-tab");
         assert_eq!(address("/tmp/мій файл#1.txt").unwrap(), "file:///tmp/%D0%BC%D1%96%D0%B9%20%D1%84%D0%B0%D0%B9%D0%BB%231.txt");
         assert_eq!(address("  "), None);
+    }
+}
+
+/// The window itself, drawn without an engine: its own pages and panels, for looking at (WEB_SHOTS) and pressing.
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use chebrium::canvas::Canvas;
+    use chebrium::soft::{Gfx, SoftDraw};
+    use chebrium::stylesheet::Sheet;
+    use chebrium::style::Style;
+    use chebrium::ui::State;
+
+    const W: usize = 1100;
+    const H: usize = 720;
+
+    struct Rig {
+        app: Web,
+        state: State,
+        gfx: Gfx,
+        host: Host,
+        dark: bool,
+        sheet: &'static Sheet,
+        buf: Vec<u8>,
+    }
+
+    impl Rig {
+        fn new(dark: bool, sheet: &'static Sheet) -> Rig {
+            let mut app = Web::default();
+            for (url, title) in [("https://lviv.travel/", "Weekend in Lviv"), ("https://nixos.org/manual", "NixOS Manual"), ("https://example.com/", "Example")] {
+                app.store.visit(url);
+                app.store.titled(url, title);
+                app.store.toggle_bookmark(url, title);
+            }
+            let id = app.tabs.add();
+            let t = app.tabs.current();
+            (t.uri, t.title) = ("https://lviv.travel/".into(), "Weekend in Lviv".into());
+            assert_eq!(t.id, id);
+            Rig { app, state: State::default(), gfx: Gfx::new(), host: Host::default(), dark, sheet, buf: Vec::new() }
+        }
+
+        fn frame(&mut self) {
+            let back = if self.dark { [34u8, 30, 28, 255] } else { [235u8, 225, 215, 255] };
+            let mut buf = back.repeat(W * H);
+            let mut canvas = Canvas::new(&mut buf, W, H);
+            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+            let dt = self.state.begin_frame();
+            let style = Style::new(self.dark, [0.23, 0.55, 1.0]).with_controls(self.sheet.apply(Default::default()));
+            let mut ui = Ui::new(&mut painter, &mut self.state, style, dt);
+            self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
+            let seen = ui.edit_seen;
+            self.state.end_frame(seen);
+            self.buf = buf;
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                self.frame();
+            }
+        }
+
+        fn click(&mut self, p: [f32; 2]) {
+            self.state.pointer_move(p);
+            self.frame();
+            self.state.pointer_down(p);
+            self.frame();
+            self.state.pointer_up();
+            self.frame();
+        }
+
+        fn shot(&self, name: &str) {
+            let Ok(dir) = std::env::var("WEB_SHOTS") else { return };
+            let mut rgba = self.buf.clone();
+            rgba.chunks_exact_mut(4).for_each(|px| px.swap(0, 2));
+            image::save_buffer(std::path::Path::new(&dir).join(name), &rgba, W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_kept_site_is_told_and_the_window_stays() {
+        let mut r = Rig::new(false, Sheet::memrium());
+        r.app.prefs_file = None;
+        let id = r.app.tabs.current().id;
+        r.app.tabs.current().own = None;
+        r.app.tabs.current().uri = "https://example.com/video".into();
+        r.app.page_says_full(id, true);
+        assert!(r.app.page_full);
+        r.app.flip_switch(5);
+        assert!(!r.app.page_full && r.app.tabs.current().full);
+        r.app.flip_switch(5);
+        assert!(r.app.page_full);
+        r.app.page_says_full(id, false);
+        assert!(!r.app.page_full && !r.app.tabs.current().full);
+    }
+
+    #[test]
+    fn pages_and_panels_draw_in_every_theme() {
+        let mut sheets = vec![("memrium", Sheet::memrium())];
+        for (name, css) in chebrium::stylesheet::THEMES {
+            sheets.push((name, &*Box::leak(Box::new(Sheet::parse(css).0))));
+        }
+        for (name, sheet) in sheets {
+            for dark in [false, true] {
+                let look = if dark { "dark" } else { "light" };
+                let mut r = Rig::new(dark, sheet);
+                r.app.open_settings(Some(settings::Section::Look));
+                r.settle();
+                r.shot(&format!("look-{name}-{look}.png"));
+                if name != "memrium" && name != "mono" {
+                    continue;
+                }
+                for section in [settings::Section::General, settings::Section::Bookmarks, settings::Section::History, settings::Section::Privacy, settings::Section::About, settings::Section::Pages] {
+                    r.app.open_settings(Some(section));
+                    r.settle();
+                    r.shot(&format!("settings-{}-{name}-{look}.png", section.address().rsplit('/').next().unwrap()));
+                }
+                r.app.new_tab(newtab::ADDRESS);
+                r.settle();
+                r.shot(&format!("newtab-{name}-{look}.png"));
+                // the panels over a page
+                r.app.tabs.at = 0;
+                r.app.downloads.begun(1, "/tmp/a picture.png".into());
+                r.app.downloads.advanced(1, 0.4, 120_000);
+                r.app.downloads.begun(2, "/tmp/tickets.pdf".into());
+                r.app.downloads.ended(2, None);
+                r.settle();
+                r.shot(&format!("downloads-{name}-{look}.png"));
+                (r.app.downloads.open, r.app.shield.open) = (false, true);
+                r.app.find = Some(page::Find { text: "lviv".into(), count: Some(3), ..Default::default() });
+                r.app.notice = Some(("Saved to Myelin".into(), std::time::Instant::now()));
+                r.settle();
+                r.shot(&format!("shield-{name}-{look}.png"));
+                r.app.prefs.layout = "panel".into();
+                r.app.apply_prefs();
+                r.settle();
+                r.shot(&format!("panel-{name}-{look}.png"));
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_taken_back_is_asked_about_first() {
+        let mut r = Rig::new(false, Sheet::memrium());
+        r.settle();
+        let mut host = Host::default();
+        r.app.command(cmd::CLEAR_HISTORY, &mut host);
+        r.settle();
+        r.shot("ask.png");
+        assert!(r.app.ask.is_some() && !r.app.store.history.is_empty());
+        // beside the card: no
+        r.click([40.0, 600.0]);
+        assert!(r.app.ask.is_none() && !r.app.store.history.is_empty());
+        r.app.command(cmd::CLEAR_HISTORY, &mut host);
+        r.settle();
+        r.click([W as f32 / 2.0 + 75.0, H as f32 / 2.0 + 33.0]);
+        r.settle();
+        assert!(r.app.ask.is_none() && r.app.store.history.is_empty());
     }
 }

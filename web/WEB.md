@@ -35,6 +35,21 @@ with `wpe_display_set_available_input_devices` the protection answered "ok" and 
 That this was the only reason is not proven. A control in Brave: driven over DevTools it failed the same way, left alone
 it played on, so test YouTube without automation of that kind.
 
+## Per-site switches and picture-in-picture (2026-12-14)
+- ⋮ → This Site: allow copy and right click, allow paste, "always in front of the screen", don't hold me, dark colours,
+  full screen stays in tab, say the browser is Chrome / a phone, say we are in another city (with its time zone). Kept
+  in `web.toml` (`[sites]`), told to the engine in one line (`sites …`), done by `engine/sites.js`. Frames of other
+  sites inside a page are not reached by the switches. The dark colours are an inversion.
+- ⋮ → Video (speed, 10 s, controls), Clear What Covers the Page (Ctrl+Shift+X).
+- Picture in Picture (Ctrl+Shift+P): the page's video fills a small second view of the engine's (`pip …`), its frames
+  go through `FRAMES_FILE.pip` to chebrium's picture-in-picture window.
+
+## Sound of a tab
+⋮ → Sound of This Tab sends the front tab to another device; Memrium Mixer (`apps/mixer`) shows it with its title.
+The sandbox hides which PipeWire stream is whose, so the browser writes its sounding tabs to
+`$XDG_RUNTIME_DIR/memrium-web-audio.json` and they are matched by order (`memrium_core::sound::match_web`): with
+several sounding tabs a mismatch is possible.
+
 ## Build and run
 
     nix-build web/nix/wpewebkit.nix --cores 6 -o ~/.local/share/memrium/wpewebkit

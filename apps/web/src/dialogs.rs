@@ -2,7 +2,6 @@
 //! files for an upload (asked of the file manager's dialog).
 
 use crate::engine::escape;
-use crate::look::Colors;
 use crate::Web;
 use chebrium::app::{Host, Waker};
 use chebrium::draw::Align;
@@ -161,7 +160,7 @@ impl Web {
         self.asked.list.iter().find(|q| q.tab == t.id).map(|q| q.kind == "prompt")
     }
 
-    pub(crate) fn script_question(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, c: Colors, host: &mut Host) {
+    pub(crate) fn script_question(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, host: &mut Host) {
         let key = self.asked.key.take();
         let Some((tab, from)) = self.tabs.peek().filter(|t| t.own.is_none()).map(|t| (t.id, site(&t.uri).to_string())) else { return };
         let Some(at) = self.asked.list.iter().position(|q| q.tab == tab) else { return };
@@ -173,9 +172,8 @@ impl Web {
         let height = 54.0 + lines.len() as f32 * 20.0 + if prompt { 46.0 } else { 0.0 } + 58.0;
         let r = [((w - width) / 2.0).round(), top + 24.0, width, height];
         ui.fill(self.page, 0.0, [0.0; 3], 0.35);
-        ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 17.0, ink, 0.2);
-        ui.fill(r, 16.0, c.bar, 1.0);
-        let title = if leave { "Leave this page?".to_string() } else { format!("{from} says") };
+        ui.sheet(r, 16.0);
+        let title = if leave { chebrium::i18n::tr("Leave this page?").into_owned() } else { chebrium::i18n::trf("{} says", &[from]) };
         let title = fit(ui, &title, 15.0, true, width - 40.0);
         ui.text_raw(r[0] + 20.0, r[1] + 32.0, &title, 15.0, true, ink, 0.95, Align::Left);
         let mut y = r[1] + 62.0;

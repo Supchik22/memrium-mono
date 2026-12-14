@@ -3193,6 +3193,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-mixer"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "memrium-core",
+ "serde_json",
+]
+
+[[package]]
 name = "memrium-monitor"
 version = "0.1.0"
 dependencies = [
@@ -3201,7 +3211,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "memrium-notes"
+name = "memrium-myelin"
 version = "0.1.0"
 dependencies = [
  "chebrium",
@@ -3314,6 +3324,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "chebrium",
+ "image",
  "libc",
  "memrium-core",
  "memrium-web-core",

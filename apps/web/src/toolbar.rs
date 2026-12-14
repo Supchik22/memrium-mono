@@ -8,7 +8,7 @@ use chebrium::chrome;
 use chebrium::draw::Align;
 use chebrium::popmenu::PopMenu;
 use chebrium::ui::{Cursor, Ui};
-use chebrium::widgets::{fit, round_button, Round};
+use chebrium::widgets::{self, fit, round_button, Round};
 use chebrium::app::Host;
 
 const TOOL: f32 = 44.0;
@@ -83,6 +83,7 @@ impl Web {
         let on_button = ui.hit([nav, cy - 15.0, x - nav, 30.0]) || ui.hit([dots[0] - 16.0, cy - 16.0, 32.0, 32.0]) || self.downloads.any() && ui.hit([dots[0] - 50.0, cy - 16.0, 32.0, 32.0]);
         c.capsule(ui, [dots[0] - 16.0, cy - 16.0, 32.0, 32.0], 0.85);
         if round_button(ui, dots[0], dots[1], "ellipsis-vertical", Round::ink(30.0).glyph(17.0)) {
+            self.look_at_sound();
             let items = self.main_menu();
             self.menu = Some(PopMenu::new([w - 6.0 - 270.0, cy + 19.0], items));
         }
@@ -104,9 +105,7 @@ impl Web {
             }
             ui.push_clip([place[0] - 3.0, place[1] - 3.0, place[2] + 6.0, place[3] + 6.0]);
             self.address_pill(ui, place, 24.0, c, host);
-            if on_close {
-                ui.fill(close, 10.0, ink, 0.13);
-            }
+            widgets::list_row(ui, close, 10.0, 0x7eb0_c105, on_close, false);
             ui.glyph(close[0] + 10.0, cy, 12.0, "x", ink, if on_close { 0.95 } else { 0.6 });
             ui.pop_clip();
             // the offered pages are not as narrow as a tab may be
@@ -144,7 +143,6 @@ impl Web {
 
     /// The toolbar and the bookmarks; where the page starts.
     pub(crate) fn toolbar(&mut self, ui: &mut Ui<'_>, w: f32, c: Colors, host: &mut Host) -> f32 {
-        let ink = ui.ink;
         let marks = self.show_marks && self.store.bookmarks.iter().any(|b| !b.removed);
         let bottom = STRIP + TOOL + if marks { MARKS } else { 0.0 };
         c.ground(ui, [0.0, STRIP, w, bottom - STRIP], c.bar, 1.0);
@@ -167,6 +165,7 @@ impl Web {
         let pill = [x + 6.0, cy - 17.0, (right - 24.0 - x - 6.0).max(80.0), 34.0];
         self.address_pill(ui, pill, 0.0, c, host);
         if round_button(ui, dots[0], dots[1], "ellipsis-vertical", Round::ink(30.0).glyph(17.0)) {
+            self.look_at_sound();
             let items = self.main_menu();
             self.menu = Some(PopMenu::new([w - 6.0 - 270.0, cy + 19.0], items));
         }
@@ -212,8 +211,13 @@ impl Web {
             self.downloads.open = false;
             ui.click = false;
         }
-        let chip_r = [star_r[0] - guard - chip, star[1] - 12.0, (chip - 4.0).max(0.0), 24.0];
-        let text = [pill[0] + 27.0, pill[1], (pill[2] - 27.0 - 36.0 - guard - chip - after).max(20.0), pill[3]];
+        // the site is told it has the whole screen while the window stays: said here, a press takes the screen back
+        let lied = !self.page_full && self.tabs.peek().is_some_and(|t| t.own.is_none() && t.full);
+        let told = if lied { 28.0 } else { 0.0 };
+        let told_at = [star[0] - 28.0 - guard, star[1]];
+        let told_r = [told_at[0] - 14.0, told_at[1] - 14.0, told, 28.0];
+        let chip_r = [star_r[0] - guard - told - chip, star[1] - 12.0, (chip - 4.0).max(0.0), 24.0];
+        let text = [pill[0] + 27.0, pill[1], (pill[2] - 27.0 - 36.0 - guard - told - chip - after).max(20.0), pill[3]];
         // Alt+Enter: what is typed, in a tab of its own
         if std::mem::take(&mut self.in_new_tab) {
             if let Some(a) = ui.edit_text("address").and_then(|t| address(t, self.prefs.search_url())) {
@@ -229,24 +233,19 @@ impl Web {
             editing = false;
         }
         // the first press selects the whole address
-        if !editing && ui.click && ui.hit(pill) && !ui.hit(star_r) && !(chip > 0.0 && ui.hit(chip_r)) {
+        if !editing && ui.click && ui.hit(pill) && !ui.hit(star_r) && !(chip > 0.0 && ui.hit(chip_r)) && !(lied && ui.hit(told_r)) {
             ui.begin_edit("address", &self.tabs.current().uri);
             ui.click = false;
             editing = true;
         }
         let over = ui.hit(pill);
         let radius = pill[3] / 2.0;
-        if editing {
-            let accent = ui.accent;
-            ui.fill([pill[0] - 2.0, pill[1] - 2.0, pill[2] + 4.0, pill[3] + 4.0], radius + 2.0, accent, 1.0);
-            ui.fill(pill, radius, c.bar, 1.0);
-        } else {
-            c.capsule(ui, pill, 1.0);
-            ui.fill(pill, radius, c.field, if c.glass.is_some() { 0.3 } else { 1.0 });
-            if over {
-                ui.fill(pill, radius, ink, 0.06);
-                ui.want_cursor(Cursor::Text);
-            }
+        c.capsule(ui, pill, 1.0);
+        let state = if editing { "focus" } else if over { "hover" } else { "" };
+        let round = ui.corner(radius);
+        ui.boxed("field", state, pill, round, 1.0);
+        if over && !editing {
+            ui.want_cursor(Cursor::Text);
         }
         let uri = self.tabs.current().uri.clone();
         let lead = if !editing && crate::settings::Section::of(&uri).is_some() { "settings" } else if editing || uri.is_empty() { "search" } else if uri.starts_with("https://") { "lock" } else { "info" };
@@ -280,26 +279,43 @@ impl Web {
         ui.pop_clip();
         if chip > 0.0 {
             let over = ui.hit(chip_r);
-            ui.fill(chip_r, 12.0, ink, if over { 0.14 } else { 0.07 });
+            ui.plate(chip_r, 12.0, false, over);
             ui.text_raw(chip_r[0] + chip_r[2] / 2.0, star[1] + 4.3, &format!("{percent}%"), 12.0, false, ink, 0.85, Align::Center);
             if over && ui.click {
                 self.command(cmd::ZOOM_USUAL, host);
             }
         }
-        if let Some(here) = &here {
-            if ui.hit(self.shield.button) {
-                ui.fill(self.shield.button, 14.0, ink, 0.1);
+        if lied {
+            let over = ui.hit(told_r);
+            widgets::list_row(ui, told_r, 14.0, 0x7eb0_f511, over, false);
+            let accent = ui.accent;
+            ui.glyph(told_at[0], told_at[1], 15.0, "fullscreen", accent, 1.0);
+            if over {
+                // (in words, below the field)
+                let said = chebrium::i18n::tr("The site thinks it is full screen. Press to leave.");
+                let width = ui.measure_raw(&said, 12.0, false) + 20.0;
+                // (under the icon, but no further right than the field: the icon is near the window's edge)
+                let at = [(told_at[0] - width / 2.0).min(pill[0] + pill[2] - width).max(8.0).round(), pill[1] + pill[3] + 6.0, width, 26.0];
+                ui.want_cursor(Cursor::Pointer);
+                self.hint = Some((at, said.into_owned()));
+                if ui.click {
+                    self.tell(format_args!("unfullscreen"));
+                    ui.click = false;
+                }
             }
+        }
+        if let Some(here) = &here {
+            let over = ui.hit(self.shield.button);
+            widgets::list_row(ui, self.shield.button, 14.0, 0x7eb0_5415, over, false);
             let on = self.prefs.block_ads && !crate::shield::left_alone(&self.prefs.unblocked, here);
             let accent = ui.accent;
             ui.glyph(guard_at[0], guard_at[1], 15.0, if on { "shield-check" } else { "shield-off" }, if on { accent } else { ink }, if on { 1.0 } else { 0.55 });
         }
         let kept = self.store.bookmarked(&self.tabs.current().uri);
-        if ui.hit(star_r) {
-            ui.fill(star_r, 14.0, ink, 0.1);
-            if ui.click {
-                self.command(cmd::BOOKMARK, host);
-            }
+        let on_star = ui.hit(star_r);
+        widgets::list_row(ui, star_r, 14.0, 0x7eb0_57a4, on_star, false);
+        if on_star && ui.click {
+            self.command(cmd::BOOKMARK, host);
         }
         let accent = ui.accent;
         ui.glyph(star[0], star[1], 15.0, "star", if kept { accent } else { ink }, if kept { 1.0 } else { 0.65 });
@@ -318,19 +334,17 @@ impl Web {
     }
 
     /// The list under the address pill (drawn after the page, to lie over it).
-    pub(crate) fn offered_list(&self, ui: &mut Ui<'_>, c: Colors) {
+    pub(crate) fn offered_list(&self, ui: &mut Ui<'_>) {
         if self.offered.is_empty() {
             return;
         }
         let ink = ui.ink;
         let l = self.list;
-        ui.fill([l[0] - 1.0, l[1] - 1.0, l[2] + 2.0, l[3] + 2.0], 17.0, ink, 0.16);
-        ui.fill(l, 16.0, c.bar, 1.0);
+        ui.sheet(l, 16.0);
         for (i, (url, title, kept)) in self.offered.iter().enumerate() {
             let r = [l[0] + 5.0, l[1] + 5.0 + i as f32 * ROW, l[2] - 10.0, ROW];
-            if self.chosen == Some(i) || ui.hit(r) {
-                ui.fill(r, 12.0, ink, 0.09);
-            }
+            let over = ui.hit(r);
+            widgets::list_row(ui, r, ui.corner(12.0), 0x7eb0_0ff0 + i as u64, over, self.chosen == Some(i));
             self.icons.draw(ui, url, [r[0] + 15.0, r[1] + ROW / 2.0], 14.0, if *kept { "star" } else { "history" }, 0.55);
             let name = fit(ui, if title.is_empty() { url } else { title }, ADDRESS, false, r[2] * 0.5);
             ui.text_raw(r[0] + 32.0, r[1] + ROW / 2.0 + 4.8, &name, ADDRESS, false, ink, 0.92, Align::Left);
@@ -352,11 +366,10 @@ impl Web {
                 break;
             }
             let r = [x, area[1] + 2.0, width, area[3] - 4.0];
-            if ui.hit(r) {
-                ui.fill(r, 12.0, ink, 0.09);
-                if ui.click {
-                    taken = Some(i);
-                }
+            let over = ui.hit(r);
+            widgets::list_row(ui, r, ui.corner(12.0), 0x7eb0_3a00 + i as u64, over, false);
+            if over && ui.click {
+                taken = Some(i);
             }
             let mid = r[1] + r[3] / 2.0;
             self.icons.draw(ui, &b.url, [r[0] + 13.0, mid], 14.0, "globe", 0.6);
@@ -389,6 +402,13 @@ impl Web {
             Item::new(cmd::FIND, "Find in Page…").key("Ctrl+F"),
             Item::parent("Zoom", vec![Item::new(cmd::ZOOM_IN, "Zoom In").key("Ctrl++"), Item::new(cmd::ZOOM_OUT, "Zoom Out").key("Ctrl+-"), Item::new(cmd::ZOOM_USUAL, "Actual Size").key("Ctrl+0")]),
             Item::new(cmd::FULLSCREEN, "Full Screen").key("F11"),
+            Item::sep(),
+            Item::parent("This Site", self.site_menu()),
+            Item::new(cmd::PIP, "Picture in Picture").key("Ctrl+Shift+P").checked(self.pip.is_some()).enabled(self.site_here().is_some()),
+            Item::parent("Video", Web::video_menu()),
+            Item::parent("Sound of This Tab", self.sound_menu()),
+            Item::new(cmd::UNCLUTTER, "Clear What Covers the Page").key("Ctrl+Shift+X").enabled(self.site_here().is_some()),
+            Item::sep(),
             Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"),
             Item::new(cmd::SETTINGS, "Settings").key("Ctrl+,").icon("settings"),
             Item::sep(),

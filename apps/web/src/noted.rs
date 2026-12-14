@@ -45,8 +45,8 @@ impl Noted {
 
 /// Notes as built beside this browser, else the installed one.
 fn notes_program() -> Command {
-    let near = std::env::current_exe().ok().map(|e| e.with_file_name("memrium_notes")).filter(|p| p.is_file());
-    let mut c = Command::new(near.unwrap_or_else(|| "memrium_notes".into()));
+    let near = std::env::current_exe().ok().map(|e| e.with_file_name("memrium_myelin")).filter(|p| p.is_file());
+    let mut c = Command::new(near.unwrap_or_else(|| "memrium_myelin".into()));
     c.stdin(Stdio::null());
     c
 }
@@ -87,10 +87,8 @@ impl Web {
         self.noted.rect = Some(r);
         let hot = self.noted.over(ui.mouse);
         let r = [r[0], r[1] - if hot { 4.0 } else { 0.0 }, r[2], r[3]];
-        let dark = ui.dark;
-        let (paper, ink) = if dark { ([0.17, 0.17, 0.19], [0.94, 0.94, 0.95]) } else { ([1.0, 0.995, 0.98], [0.12, 0.12, 0.14]) };
-        ui.fill([r[0] - 1.0, r[1] + 3.0, r[2] + 2.0, r[3] + 1.0], 13.0, [0.0; 3], if hot { 0.28 } else { 0.18 });
-        ui.fill(r, 12.0, paper, 1.0);
+        let ink = ui.ink;
+        ui.sheet(r, 12.0);
         ui.fill([r[0] + 14.0, r[1] + 11.0, 22.0, 4.0], 2.0, [1.0, 0.77, 0.0], 1.0);
         ui.text(r[0] + 14.0, r[1] + 34.0, &cut(&page.title, 28).0, 13.0, true, ink, 0.95, Align::Left);
         let words = page.quotes.last().map_or("In your notes", String::as_str);
@@ -103,7 +101,7 @@ impl Web {
         let cross = [r[0] + r[2] - 16.0, r[1] + 15.0];
         let on_cross = (ui.mouse[0] - cross[0]).hypot(ui.mouse[1] - cross[1]) < 10.0;
         if hot {
-            ui.fill([cross[0] - 9.0, cross[1] - 9.0, 18.0, 18.0], 9.0, ink, if on_cross { 0.18 } else { 0.08 });
+            chebrium::widgets::list_row(ui, [cross[0] - 9.0, cross[1] - 9.0, 18.0, 18.0], 9.0, 0x7eb0_707e, on_cross, false);
             ui.glyph(cross[0], cross[1], 10.0, "x", ink, 0.8);
             ui.want_cursor(Cursor::Pointer);
         }
@@ -112,7 +110,7 @@ impl Web {
             if on_cross {
                 self.noted.away = url;
             } else if let Err(e) = notes_program().arg("--open").arg(&page.path).spawn() {
-                self.notice = Some((format!("Could not open Notes: {e}"), std::time::Instant::now()));
+                self.notice = Some((chebrium::i18n::trf("Could not open Myelin: {}", &[e.to_string()]), std::time::Instant::now()));
             }
             host.redraw = true;
         }

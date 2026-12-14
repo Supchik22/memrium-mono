@@ -1,6 +1,5 @@
 //! What belongs to the page and is drawn over it: the context menu, and the find bar.
 
-use crate::look::Colors;
 use crate::{cmd, Web};
 use chebrium::app::Host;
 use chebrium::appmenu::Item;
@@ -36,7 +35,7 @@ impl Web {
         let mut out = Vec::new();
         let clip = |label: &str| Item::new(cmd::TO_NOTES, label).key("Ctrl+Shift+S").icon("sticky-note");
         if !t.link.is_empty() {
-            out.extend([Item::new(cmd::OPEN_LINK, "Open Link in New Tab").icon("plus"), Item::new(cmd::COPY_LINK, "Copy Link Address"), Item::new(cmd::LINK_TO_NOTES, "Save Link to Notes").icon("sticky-note"), Item::sep()]);
+            out.extend([Item::new(cmd::OPEN_LINK, "Open Link in New Tab").icon("plus"), Item::new(cmd::COPY_LINK, "Copy Link Address"), Item::new(cmd::LINK_TO_NOTES, "Save Link to Myelin").icon("sticky-note"), Item::sep()]);
         }
         if !t.image.is_empty() {
             out.extend([Item::new(cmd::OPEN_IMAGE, "Open Image in New Tab"), Item::new(cmd::COPY_IMAGE, "Copy Image Address"), Item::sep()]);
@@ -44,7 +43,7 @@ impl Web {
         if t.editable {
             out.extend([Item::new(cmd::UNDO, "Undo").key("Ctrl+Z"), Item::sep(), Item::new(cmd::CUT, "Cut").key("Ctrl+X").enabled(t.selection), Item::new(cmd::COPY, "Copy").key("Ctrl+C").enabled(t.selection), Item::new(cmd::PASTE, "Paste").key("Ctrl+V"), Item::new(cmd::SELECT_ALL, "Select All").key("Ctrl+A")]);
         } else if t.selection {
-            out.extend([Item::new(cmd::COPY, "Copy").key("Ctrl+C"), clip("Save Selection to Notes")]);
+            out.extend([Item::new(cmd::COPY, "Copy").key("Ctrl+C"), clip("Save Selection to Myelin")]);
         } else if t.link.is_empty() && t.image.is_empty() {
             out.extend([
                 Item::new(cmd::BACK, "Back").key("Alt+Left").enabled(tab.is_some_and(|t| t.back)).icon("arrow-left"),
@@ -53,7 +52,7 @@ impl Web {
                 Item::sep(),
                 Item::new(cmd::BOOKMARK, "Bookmark This Page").key("Ctrl+D").icon("star"),
                 Item::new(cmd::COPY_ADDRESS, "Copy Page Address"),
-                clip("Save Page to Notes"),
+                clip("Save Page to Myelin"),
                 Item::new(cmd::FIND, "Find in Page…").key("Ctrl+F").icon("search"),
                 Item::sep(),
                 Item::new(cmd::SELECT_ALL, "Select All").key("Ctrl+A"),
@@ -86,10 +85,10 @@ impl Web {
         }
         self.noted.look_again();
         let said = match done {
-            Ok(Clipped::New(_)) => "Saved to Notes".to_string(),
+            Ok(Clipped::New(_)) => "Saved to Myelin".to_string(),
             Ok(Clipped::Added(_)) => "Added to the page's note".to_string(),
-            Ok(Clipped::Kept(_)) => "Already in Notes".to_string(),
-            Err(e) => format!("Could not save: {e}"),
+            Ok(Clipped::Kept(_)) => "Already in Myelin".to_string(),
+            Err(e) => chebrium::i18n::trf("Could not save: {}", &[e.to_string()]),
         };
         self.notice = Some((said, std::time::Instant::now()));
     }
@@ -103,10 +102,10 @@ impl Web {
         }
         let shown = self.notice.as_ref().filter(|n| n.1.elapsed().as_millis() < 2200).map(|n| n.0.clone());
         if let Some(said) = &shown {
-            let w = said.chars().count() as f32 * 7.5 + 40.0;
+            let w = ui.measure(said, 13.0, false) + 40.0;
             let r = [(size[0] - w) / 2.0, size[1] - 56.0, w, 36.0];
-            ui.fill(r, 18.0, [0.1, 0.1, 0.12], 0.92);
-            ui.text(size[0] / 2.0, r[1] + 23.0, said, 13.0, false, [1.0; 3], 1.0, Align::Center);
+            ui.sheet(r, 18.0);
+            ui.text(size[0] / 2.0, r[1] + 23.0, said, 13.0, false, ui.ink, 0.95, Align::Center);
         }
         host.redraw |= shown.is_some() || self.clipping.is_some();
     }
@@ -125,14 +124,13 @@ impl Web {
     }
 
     /// The find bar, in the page's top right corner.
-    pub(crate) fn find_bar(&mut self, ui: &mut Ui<'_>, w: f32, top: f32, c: Colors, _host: &mut Host) {
+    pub(crate) fn find_bar(&mut self, ui: &mut Ui<'_>, w: f32, top: f32) {
         let Some(mut find) = self.find.take() else { return };
         let ink = ui.ink;
         let width = 340.0f32.min(w - 16.0);
         let r = [w - width - 14.0, top + 6.0, width, 44.0];
         find.rect = r;
-        ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 13.0, ink, 0.18);
-        ui.fill(r, 12.0, c.bar, 1.0);
+        ui.sheet(r, 12.0);
         let field = [r[0] + 6.0, r[1] + 7.0, r[2] - 170.0, 30.0];
         if std::mem::take(&mut find.focus) {
             ui.begin_edit("find", &find.text);

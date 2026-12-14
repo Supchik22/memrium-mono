@@ -1,6 +1,7 @@
 //! The colours and the few shapes of a Chromium-like window: a coloured frame with the tabs, and the toolbar that the
 //! front tab runs into.
 
+use chebrium::design::Tonal;
 use chebrium::picture::Pic;
 use chebrium::ui::Ui;
 use std::sync::Arc;
@@ -10,10 +11,8 @@ pub struct Colors {
     /// behind the tabs
     pub frame: [f32; 3],
     pub frame_alpha: f32,
-    /// the toolbar, the bookmarks and the front tab
+    /// the toolbar, the bookmarks, the front tab and the browser's own pages
     pub bar: [f32; 3],
-    /// the address pill
-    pub field: [f32; 3],
     /// liquid glass: how much of what lies behind the window shows through the header (`None`: off)
     pub glass: Option<f32>,
 }
@@ -36,12 +35,14 @@ fn rgb(c: u32) -> [f32; 3] {
     [16, 8, 0].map(|s| ((c >> s) & 255) as f32 / 255.0)
 }
 
-pub fn colors(dark: bool) -> Colors {
-    if dark {
-        Colors { frame: rgb(0x1f2020), frame_alpha: 0.92, bar: rgb(0x3c3c3c), field: rgb(0x282828), glass: None }
-    } else {
-        Colors { frame: rgb(0xd3e3fd), frame_alpha: 0.92, bar: rgb(0xffffff), field: rgb(0xe9eef6), glass: None }
-    }
+/// The header as the theme has it: its own window colour, else the accent's surface; the frame a shade deeper.
+pub fn colors(ui: &Ui<'_>) -> Colors {
+    let bar = match &ui.style_rules().window_bg {
+        Some(c) => ui.style_colour(c).0,
+        None => Tonal::new(ui.accent, ui.dark).surface,
+    };
+    let frame = if ui.dark { mix(bar, [0.0; 3], 0.4) } else { mix(bar, ui.ink, 0.12) };
+    Colors { frame, frame_alpha: 0.92, bar, glass: None }
 }
 
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -56,8 +57,7 @@ pub fn light(c: [f32; 3]) -> bool {
 pub fn tinted(base: [f32; 3]) -> (Colors, [f32; 3]) {
     let bright = light(base);
     let ink = if bright { [0.09, 0.09, 0.11] } else { [0.96, 0.96, 0.97] };
-    let field = mix(base, if bright { [0.0; 3] } else { [1.0; 3] }, if bright { 0.07 } else { 0.12 });
-    (Colors { frame: mix(base, [0.0; 3], if bright { 0.1 } else { 0.28 }), frame_alpha: 0.96, bar: base, field, glass: None }, ink)
+    (Colors { frame: mix(base, [0.0; 3], if bright { 0.1 } else { 0.28 }), frame_alpha: 0.96, bar: base, glass: None }, ink)
 }
 
 /// `#rrggbb` (the `#` may be left out).

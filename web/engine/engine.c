@@ -13,13 +13,17 @@
  *         accent R G B (the desktop's accent, 0..255: the colour of selected text)
  *         marks ROUND MOVE (0/1: selected text drawn rounded, and its shape moving)
  *         release N (a buffer is the engine's again) | share 1 FORMAT:MODIFIER … | share 0 (see buffers.h)
+ *         sites HOST|FLAGS|AGENT|LAT|LON|ZONE … (what is turned on per site; FLAGS: c copy, p paste, a awake, h not held,
+ *         d dark; AGENT: - chrome android iphone; LAT LON ZONE: - for one's own place) | video WHAT | unclutter
+ *         pip ID W H (the video of page ID fills a picture of this size, sent apart from the pages') | pip 0 | pipack
+ *         pipdo toggle|back|forward | lang TAG… (what sites are asked for, the first most)
  *         hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
  *   out:  frame ID SLOT W H | title ID TEXT | uri ID URL | progress ID 0..1 | loading ID 0|1 | history ID BACK FORWARD
  *         pointer ID link|text|default | status ID URL | opened ID BACKGROUND | closed ID
  *         icon ID W H HEX (the site's icon, premultiplied BGRA) | copy ID TEXT (a page put text on the clipboard)
  *
  *         link ID URL, image ID URL, then menu ID FLAGS (1 a text field, 2 text is selected): a context menu is wanted
- *         found ID COUNT | fullscreen ID 0|1
+ *         found ID COUNT | fullscreen ID 0|1 | pipframe ID W H (in FRAMES_FILE.pip) | pipplays ID 0|1 [W H of the video] | pipend ID
  *         dialogdefault N TEXT, then dialog ID N alert|confirm|prompt|leave TEXT: the page's script waits for `answer`
  *         choose ID MULTIPLE TYPES (MIME types, with commas): files are wanted for the page, `chosen` gives them
  *         download N PATH | downloading N 0..1 BYTES | downloaded N | downloadfail N WHY (files go to the downloads
@@ -50,6 +54,7 @@
 /* selection_js and quotes_js, made from the .js files by engine.nix */
 #include "selection.h"
 #include "quotes.h"
+#include "sites.h"
 
 #include "buffers.h"
 
@@ -222,6 +227,12 @@ static void take_rules(const char *line)
     g_strfreev(part);
 }
 
+/* picture in picture: its page, the size of its picture and the file the frames go into */
+static Page *pip;
+static int pip_width, pip_height, pip_fd = -1, pip_in_flight, pip_waiting, pip_w, pip_h;
+static guint8 *pip_kept;
+static size_t pip_bytes, pip_room;
+
 static void send_frame(void)
 {
     size_t n = (size_t)kept_w * kept_h * 4;
@@ -243,8 +254,48 @@ static void forget_frame(void)
     waiting = 0;
 }
 
+static void pip_send(void)
+{
+    if (pwrite(pip_fd, pip_kept, pip_bytes, 0) != (ssize_t)pip_bytes)
+        return;
+    printf("pipframe %d %d %d\n", pip->id, pip_w, pip_h);
+    fflush(stdout);
+    pip_in_flight = 1;
+    pip_waiting = 0;
+}
+
+static void pip_rendered(WPEBuffer *buffer)
+{
+    GError *error = NULL;
+    GBytes *bytes = wpe_buffer_import_to_pixels(buffer, &error);
+    if (!bytes) {
+        g_clear_error(&error);
+        return;
+    }
+    int w = wpe_buffer_get_width(buffer), h = wpe_buffer_get_height(buffer);
+    size_t n = (size_t)w * h * 4;
+    if (w <= 0 || h <= 0 || n > SLOT_BYTES || g_bytes_get_size(bytes) < n)
+        return;
+    const guint8 *pixels = g_bytes_get_data(bytes, NULL);
+    if (pip_w == w && pip_h == h && !memcmp(pip_kept, pixels, n))
+        return;
+    if (n > pip_room)
+        pip_kept = g_realloc(pip_kept, pip_room = n);
+    memcpy(pip_kept, pixels, n);
+    pip_bytes = n;
+    pip_w = w;
+    pip_h = h;
+    pip_waiting = 1;
+    if (!pip_in_flight)
+        pip_send();
+}
+
 static void rendered(WPEView *v, WPEBuffer *buffer, Page *page)
 {
+    if (page == pip) {
+        pip_rendered(buffer);
+        return;
+    }
     if (page != shown)
         return;
     if (hand_over(page->id, v, buffer)) {
@@ -293,16 +344,22 @@ static void fit(Page *page)
     if (!top)
         return;
     wpe_toplevel_scale_changed(top, scale);
-    wpe_toplevel_resize(top, width, height);
-    wpe_toplevel_resized(top, width, height);
-    wpe_view_resized(page->view, width, height);
+    int w = page == pip ? pip_width : width, h = page == pip ? pip_height : height;
+    wpe_toplevel_resize(top, w, h);
+    wpe_toplevel_resized(top, w, h);
+    wpe_view_resized(page->view, w, h);
 }
+
+static int site_has(Page *page, char flag);
+
 
 static void show(Page *page)
 {
     if (shown && shown != page) {
         wpe_view_focus_out(shown->view);
-        wpe_view_set_visible(shown->view, FALSE);
+        /* a page that is to believe it is watched stays shown (its frames are not sent on) */
+        if (!site_has(shown, 'a') && shown != pip)
+            wpe_view_set_visible(shown->view, FALSE);
     }
     shown = page;
     forget_frame();
@@ -343,6 +400,11 @@ static gboolean script_dialog(WebKitWebView *v, WebKitScriptDialog *dialog, Page
     WebKitScriptDialogType type = webkit_script_dialog_get_dialog_type(dialog);
     const char *kind = type == WEBKIT_SCRIPT_DIALOG_CONFIRM ? "confirm" : type == WEBKIT_SCRIPT_DIALOG_PROMPT ? "prompt"
         : type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM ? "leave" : "alert";
+    /* "leave this page?" is not asked for a site that may not hold the user */
+    if (type == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM && site_has(page, 'h')) {
+        webkit_script_dialog_confirm_set_confirmed(dialog, TRUE);
+        return TRUE;
+    }
     Asked *one = g_new0(Asked, 1);
     int n = next_dialog++;
     one->page = page->id;
@@ -517,11 +579,168 @@ static void download_started(WebKitNetworkSession *s, WebKitDownload *download, 
     }
 }
 
+/* what the user turned on for single sites */
+typedef struct {
+    char *host, *flags, *agent, *lat, *lon, *zone;
+} Site;
+
+static Site *sites;
+static int site_count;
+
+static Site *site_of(const char *uri)
+{
+    GUri *parsed = uri ? g_uri_parse(uri, G_URI_FLAGS_NONE, NULL) : NULL;
+    const char *host = parsed ? g_uri_get_host(parsed) : NULL;
+    Site *found = NULL;
+    for (int i = 0; host && i < site_count && !found; i++) {
+        size_t h = strlen(host), n = strlen(sites[i].host);
+        if (n && h >= n && !g_ascii_strcasecmp(host + h - n, sites[i].host) && (h == n || host[h - n - 1] == '.'))
+            found = &sites[i];
+    }
+    if (parsed)
+        g_uri_unref(parsed);
+    return found;
+}
+
+static int site_has(Page *page, char flag)
+{
+    Site *s = site_of(webkit_web_view_get_uri(page->web));
+    return s && strchr(s->flags, flag);
+}
+
+/* one feature of sites.js, on the sites that have it turned on */
+static void add_feature(Page *page, const char *call, char **hosts, WebKitUserContentInjectedFrames frames, WebKitUserScriptInjectionTime when)
+{
+    char *source = g_strconcat(sites_js, call, NULL);
+    WebKitUserScript *script = webkit_user_script_new(source, frames, when, (const char *const *)hosts, NULL);
+    webkit_user_content_manager_add_script(page->content, script);
+    webkit_user_script_unref(script);
+    g_free(source);
+}
+
+static void equip(Page *page)
+{
+    static const struct { char flag; const char *name; } features[] = { { 'c', "copy" }, { 'p', "paste" }, { 'a', "awake" }, { 'h', "nohold" }, { 'd', "dark" } };
+    webkit_user_content_manager_remove_all_scripts(page->content);
+    webkit_user_content_manager_add_script(page->content, selection);
+    add_feature(page, "(\"listen\");", NULL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
+    for (size_t f = 0; f < G_N_ELEMENTS(features); f++) {
+        GPtrArray *hosts = g_ptr_array_new_with_free_func(g_free);
+        for (int i = 0; i < site_count; i++)
+            if (strchr(sites[i].flags, features[f].flag))
+                g_ptr_array_add(hosts, g_strdup_printf("*://*.%s/*", sites[i].host));
+        if (hosts->len) {
+            g_ptr_array_add(hosts, NULL);
+            char *call = g_strdup_printf("(\"%s\");", features[f].name);
+            /* darkness is judged once the page is there, and its frames are turned back by it */
+            int dark = features[f].flag == 'd';
+            add_feature(page, call, (char **)hosts->pdata, dark ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+                        dark ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
+            g_free(call);
+        }
+        g_ptr_array_free(hosts, TRUE);
+    }
+    for (int i = 0; i < site_count; i++) {
+        if (!strcmp(sites[i].zone, "-"))
+            continue;
+        char *hosts[] = { g_strdup_printf("*://*.%s/*", sites[i].host), NULL };
+        char *call = g_strdup_printf("(\"place\", [%s, %s, \"%s\"]);", sites[i].lat, sites[i].lon, sites[i].zone);
+        add_feature(page, call, hosts, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
+        g_free(call);
+        g_free(hosts[0]);
+    }
+}
+
+/* the browser a site is told it talks to; TRUE: that changed */
+static int disguise(Page *page, const char *uri)
+{
+    Site *s = site_of(uri);
+    const char *agent = !s ? NULL
+        : !strcmp(s->agent, "chrome") ? "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+        : !strcmp(s->agent, "android") ? "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36"
+        : !strcmp(s->agent, "iphone") ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+        : NULL;
+    const char *before = g_object_get_data(G_OBJECT(page->web), "memrium-agent");
+    if (before == agent)
+        return 0;
+    g_object_set_data(G_OBJECT(page->web), "memrium-agent", (gpointer)agent);
+    webkit_settings_set_user_agent(webkit_web_view_get_settings(page->web), agent);
+    return 1;
+}
+
+/* the page goes back from the picture-in-picture to being a tab */
+static void pip_leave(void)
+{
+    Page *page = pip;
+    if (!page)
+        return;
+    pip = NULL;
+    pip_waiting = 0;
+    webkit_web_view_evaluate_javascript(page->web, "document.exitFullscreen()", -1, NULL, NULL, NULL, NULL, NULL);
+    if (page != shown)
+        wpe_view_set_visible(page->view, FALSE);
+    else
+        forget_frame();
+    fit(page);
+}
+
+static void pip_filled(GObject *source, GAsyncResult *result, gpointer id)
+{
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, NULL);
+    char *told = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : g_strdup("");
+    if (*told)
+        say("pipplays", GPOINTER_TO_INT(id), told);
+    else {
+        /* nothing to show */
+        if (pip && pip->id == GPOINTER_TO_INT(id))
+            pip_leave();
+        say("pipend", GPOINTER_TO_INT(id), "");
+    }
+    g_free(told);
+    if (value)
+        g_object_unref(value);
+}
+
+static void take_sites(const char *line)
+{
+    for (int i = 0; i < site_count; i++) {
+        g_free(sites[i].host);
+        g_free(sites[i].flags);
+        g_free(sites[i].agent);
+        g_free(sites[i].lat);
+        g_free(sites[i].lon);
+        g_free(sites[i].zone);
+    }
+    site_count = 0;
+    char **each = g_strsplit(line, " ", -1);
+    sites = g_renew(Site, sites, g_strv_length(each) + 1);
+    for (char **e = each; *e; e++) {
+        char **f = g_strsplit(*e, "|", -1);
+        if (g_strv_length(f) == 6 && *f[0])
+            sites[site_count++] = (Site){ g_strdup(f[0]), g_strdup(f[1]), g_strdup(f[2]), g_strdup(f[3]), g_strdup(f[4]), g_strdup(f[5]) };
+        g_strfreev(f);
+    }
+    g_strfreev(each);
+    GHashTableIter all;
+    gpointer page;
+    g_hash_table_iter_init(&all, pages);
+    while (g_hash_table_iter_next(&all, NULL, &page)) {
+        equip(page);
+        disguise(page, webkit_web_view_get_uri(((Page *)page)->web));
+    }
+}
+
 static void load_changed(WebKitWebView *v, WebKitLoadEvent event, Page *page)
 {
     /* where it goes now may be a site left alone, or no longer one */
     if (event != WEBKIT_LOAD_FINISHED && allowed(page) != page->blocking)
         refill(page);
+    /* (the first request has left already: it is made again as the other browser) */
+    if (event != WEBKIT_LOAD_FINISHED && event != WEBKIT_LOAD_COMMITTED && disguise(page, webkit_web_view_get_uri(v))) {
+        char *uri = g_strdup(webkit_web_view_get_uri(v));
+        webkit_web_view_load_uri(v, uri);
+        g_free(uri);
+    }
     if (event == WEBKIT_LOAD_COMMITTED)
         page->committed = 1;
 }
@@ -541,6 +760,8 @@ static gboolean decide_response(WebKitPolicyDecision *decision)
 static void close_page(Page *page)
 {
     forget_waiting(page->id);
+    if (pip == page)
+        pip = NULL;
     if (shown == page)
         shown = NULL;
     g_hash_table_foreach_remove(held, of_view, page->view);
@@ -630,6 +851,16 @@ static void command(char *line)
         refill_all();
         return;
     }
+    if (g_str_has_prefix(line, "lang ")) {
+        char **tags = g_strsplit(line + 5, " ", -1);
+        webkit_web_context_set_preferred_languages(webkit_web_context_get_default(), (const char *const *)tags);
+        g_strfreev(tags);
+        return;
+    }
+    if (g_str_has_prefix(line, "sites")) {
+        take_sites(line + 5);
+        return;
+    }
     if (g_str_has_prefix(line, "rules ")) {
         take_rules(line + 6);
         return;
@@ -701,9 +932,53 @@ static void command(char *line)
             width = w;
             height = h;
             scale = x;
-            if (shown)
+            if (pip)
+                fit(pip);
+            if (shown && shown != pip)
                 fit(shown);
         }
+        return;
+    }
+    if (sscanf(line, "pip %d %d %d", &a, &w, &h) == 3) {
+        Page *page = g_hash_table_lookup(pages, GINT_TO_POINTER(a));
+        if (!page || w <= 0 || h <= 0)
+            return;
+        pip_width = MIN(w, 1920);
+        pip_height = MIN(h, 1080);
+        if (page == pip) {
+            fit(page);
+            return;
+        }
+        pip_leave();
+        pip = page;
+        pip_w = pip_h = pip_in_flight = pip_waiting = 0;
+        wpe_view_set_visible(page->view, TRUE);
+        fit(page);
+        char *script = g_strconcat(sites_js, "(\"fill\");", NULL);
+        webkit_web_view_evaluate_javascript(page->web, script, -1, NULL, NULL, NULL, pip_filled, GINT_TO_POINTER(a));
+        g_free(script);
+        return;
+    }
+    if (!strcmp(line, "pip 0")) {
+        pip_leave();
+        return;
+    }
+    if (!strcmp(line, "pipack")) {
+        pip_in_flight = 0;
+        if (pip && pip_waiting)
+            pip_send();
+        return;
+    }
+    if (g_str_has_prefix(line, "pipdo ")) {
+        if (!pip)
+            return;
+        const char *what = line + 6;
+        int toggle = !strcmp(what, "toggle");
+        if (!toggle && strcmp(what, "back") && strcmp(what, "forward"))
+            return;
+        char *script = g_strconcat(sites_js, toggle ? "(\"toggle\");" : "(\"video\", \"", toggle ? "" : what, toggle ? "" : "\");", NULL);
+        webkit_web_view_evaluate_javascript(pip->web, script, -1, NULL, NULL, NULL, toggle ? pip_filled : NULL, GINT_TO_POINTER(pip->id));
+        g_free(script);
         return;
     }
     if (!shown)
@@ -736,6 +1011,18 @@ static void command(char *line)
         /* the passages kept in Notes (a list in JSON), to be marked on the page */
         char *script = g_strconcat(quotes_js, "(", line + 7, ");", NULL);
         webkit_web_view_evaluate_javascript(web, script, -1, "memrium", NULL, NULL, NULL, NULL);
+        g_free(script);
+    } else if (g_str_has_prefix(line, "video ")) {
+        /* (the word goes into the script as it is: letters only) */
+        const char *what = line + 6;
+        if (strspn(what, "abcdefghijklmnopqrstuvwxyz") != strlen(what))
+            return;
+        char *script = g_strconcat(sites_js, "(\"video\", \"", what, "\");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
+        g_free(script);
+    } else if (!strcmp(line, "unclutter")) {
+        char *script = g_strconcat(sites_js, "(\"unclutter\");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
         g_free(script);
     } else if (!strcmp(line, "unfullscreen")) {
         webkit_web_view_evaluate_javascript(web, "document.exitFullscreen()", -1, NULL, NULL, NULL, NULL, NULL);
@@ -801,6 +1088,9 @@ static void changed(GObject *object, GParamSpec *spec, Page *page)
         history(page);
     } else if (!strcmp(name, "estimated-load-progress")) {
         printf("progress %d %.3f\n", page->id, webkit_web_view_get_estimated_load_progress(page->web));
+        fflush(stdout);
+    } else if (!strcmp(name, "is-playing-audio")) {
+        printf("audio %d %d\n", page->id, webkit_web_view_is_playing_audio(page->web));
         fflush(stdout);
     } else if (!strcmp(name, "is-loading")) {
         printf("loading %d %d\n", page->id, webkit_web_view_is_loading(page->web));
@@ -969,6 +1259,11 @@ static void not_found(WebKitFindController *find, Page *page)
 /* a page (a video) takes the whole window or gives it back; the browser makes the window so */
 static gboolean enter_fullscreen(WebKitWebView *v, Page *page)
 {
+    /* (the picture-in-picture's own doing: the browser's window has nothing to do with it) */
+    if (page == pip) {
+        g_object_set_data(G_OBJECT(v), "memrium-pip", GINT_TO_POINTER(1));
+        return FALSE;
+    }
     printf("fullscreen %d 1\n", page->id);
     fflush(stdout);
     return FALSE;
@@ -976,6 +1271,15 @@ static gboolean enter_fullscreen(WebKitWebView *v, Page *page)
 
 static gboolean leave_fullscreen(WebKitWebView *v, Page *page)
 {
+    if (g_object_get_data(G_OBJECT(v), "memrium-pip")) {
+        g_object_set_data(G_OBJECT(v), "memrium-pip", NULL);
+        /* the page left it on its own (went elsewhere, or its player did): the picture is over */
+        if (page == pip) {
+            pip_leave();
+            say("pipend", page->id, "");
+        }
+        return FALSE;
+    }
     printf("fullscreen %d 0\n", page->id);
     fflush(stdout);
     return FALSE;
@@ -986,7 +1290,6 @@ static Page *add_page(int id, WebKitWebView *related)
     Page *page = g_new0(Page, 1);
     page->id = id;
     page->content = webkit_user_content_manager_new();
-    webkit_user_content_manager_add_script(page->content, selection);
     if (sheet)
         webkit_user_content_manager_add_style_sheet(page->content, sheet);
     page->web = WEBKIT_WEB_VIEW(related
@@ -1001,6 +1304,7 @@ static Page *add_page(int id, WebKitWebView *related)
         exit(1);
     }
     g_hash_table_insert(pages, GINT_TO_POINTER(id), page);
+    equip(page);
     /* a text file or an old page that names no encoding is nearly always this one today */
     webkit_settings_set_default_charset(webkit_web_view_get_settings(page->web), "UTF-8");
     take_over_views(page->view);
@@ -1043,6 +1347,9 @@ int main(int argc, char **argv)
     }
     /* the browser's window has these; without being told, pages think there is no mouse */
     wpe_display_set_available_input_devices(display, WPE_AVAILABLE_INPUT_DEVICE_MOUSE | WPE_AVAILABLE_INPUT_DEVICE_KEYBOARD);
+    char *pip_file = g_strconcat(argv[1], ".pip", NULL);
+    pip_fd = open(pip_file, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    g_free(pip_file);
     session = webkit_network_session_new(argv[2], argv[3]);
     char *cookies = g_build_filename(argv[2], "cookies.sqlite", NULL);
     webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);

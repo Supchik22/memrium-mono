@@ -1,13 +1,17 @@
 //! The browser's own settings: kept in `web.toml` beside the other programs' settings, changed in a tab of their own
 //! (Ctrl+, or the ⋮ menu), with the bookmarks, the history and the sizes of sites beside them.
 
+use crate::language::{BROWSER, SITES};
 use crate::look::Colors;
 use crate::tabs::Own;
 use crate::{cmd, Web, SETTINGS_PAGE};
 use chebrium::app::Host;
+use chebrium::design::space;
 use chebrium::draw::Align;
-use chebrium::form::Form;
-use chebrium::ui::Ui;
+use chebrium::find::Finder;
+use chebrium::glide;
+use chebrium::layout::{self, Node};
+use chebrium::ui::{Cursor, Ui};
 use chebrium::widgets::{self, fit, round_button, Round};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -29,6 +33,14 @@ const OWN: usize = HEADERS.len();
 const COLORS: [&str; 8] = ["#2b2d31", "#1f3a5f", "#1e4d3b", "#47306b", "#6b2d45", "#8a4b2a", "#e8dcc8", "#dbe7f6"];
 /// The panel's heights.
 const HEIGHTS: [(u32, &str); 3] = [(40, "Slim"), (46, "Usual"), (54, "Roomy")];
+
+fn language_at(code: &str) -> usize {
+    BROWSER.iter().position(|l| l.0 == code).unwrap_or(0)
+}
+
+fn page_language_at(code: &str) -> usize {
+    SITES.iter().position(|l| l.0 == code).unwrap_or(0)
+}
 
 const HOME: &str = "https://duckduckgo.com/";
 
@@ -65,11 +77,17 @@ pub struct Prefs {
     pub round_selection: bool,
     pub moving_selection: bool,
     pub moving_tabs: bool,
+    /// the browser's words and what sites are asked for: first parts of `language::BROWSER` and `SITES` (empty: the
+    /// system's)
+    pub language: String,
+    pub page_language: String,
+    /// what is turned on for single sites (kept last: a table in the file)
+    pub sites: std::collections::BTreeMap<String, crate::sites::SiteRules>,
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), sites: Default::default() }
     }
 }
 
@@ -183,59 +201,115 @@ pub struct Page {
     scroll: f32,
     /// the home address while it is typed
     home: String,
-    /// how tall the section was drawn last
-    height: f32,
+    /// what is looked for among the bookmarks or in the history
+    search: String,
+    /// the plate under the chosen section, gliding
+    hl: glide::Highlight,
 }
 
-const PITCH: f32 = 42.0;
 /// Visits listed in the history.
 const SHOWN: usize = 200;
 
-/// A card of `n` rows with a title over it; where the next one starts.
-fn card(ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], title: &str, n: usize, rows: impl FnOnce(&mut Ui<'_>, &mut Form)) -> f32 {
-    let ink = ui.ink;
-    let head = if title.is_empty() { 0.0 } else { 22.0 };
-    if head > 0.0 {
-        ui.text(x + 4.0, y + 12.0, title, 13.0, true, ink, 0.7, Align::Left);
-    }
-    let r = [x, y + head, w, n as f32 * PITCH + 12.0];
-    ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 15.0, ink, 0.09);
-    ui.fill(r, 14.0, c.bar, 1.0);
-    let mut f = Form::new(x + 18.0, r[1] + 6.0 + PITCH / 2.0, w - 36.0, PITCH);
-    rows(ui, &mut f);
-    r[1] + r[3] + 24.0
+/// What a frame of the page edits and asks for.
+struct Edit {
+    language_at: usize,
+    page_language_at: usize,
+    p: Prefs,
+    search_at: usize,
+    layout_at: usize,
+    header_at: usize,
+    clear: f32,
+    share: f32,
+    home: String,
+    colour: String,
+    sync: bool,
+    /// the usual zoom a step up or down
+    step: i32,
+    forget: Option<String>,
+    open: Option<String>,
+    remove: Option<(String, String)>,
+    unblock: Option<String>,
+    update: bool,
+    clear_history: bool,
 }
 
-/// What a press in a list of pages asked for.
-enum Asked {
-    Open(String),
-    Remove(usize),
-}
-
-/// A row of a list of pages: its name, its address, and a button at the end when `remove` names its glyph.
-fn page_row(ui: &mut Ui<'_>, icons: &crate::icons::Icons, f: &mut Form, i: usize, [name, url]: [&str; 2], remove: Option<&str>) -> Option<Asked> {
-    let ink = ui.ink;
-    let r = [f.x - 10.0, f.y - PITCH / 2.0 + 2.0, f.cw + 20.0, PITCH - 4.0];
-    let button = [f.x + f.cw - 22.0, f.y];
-    let on_button = remove.is_some() && ui.hit([button[0] - 14.0, button[1] - 14.0, 28.0, 28.0]);
-    let over = ui.hit(r);
-    if over {
-        ui.fill(r, 10.0, ink, 0.07);
-    }
-    icons.draw(ui, url, [f.x + 8.0, f.y], 16.0, "globe", 0.6);
-    let room = f.cw - 70.0;
-    let name = fit(ui, if name.is_empty() { url } else { name }, 13.5, false, room * 0.55);
-    ui.text_raw(f.x + 28.0, f.y + 4.7, &name, 13.5, false, ink, 0.93, Align::Left);
-    let nw = ui.measure_raw(&name, 13.5, false);
-    let address = fit(ui, url, 12.0, false, (room - nw - 28.0).max(0.0));
-    ui.text_raw(f.x + 40.0 + nw, f.y + 4.7, &address, 12.0, false, ink, 0.45, Align::Left);
-    f.y += PITCH;
-    if let Some(glyph) = remove {
-        if round_button(ui, button[0], button[1], glyph, Round::ink(28.0).glyph(14.0)) {
-            return Some(Asked::Remove(i));
+/// A row of a list of pages: its name, its address, and for a bookmark a button that removes it.
+fn page_row<'a>(icons: &'a crate::icons::Icons, key: u64, title: &'a str, url: &'a str, removable: bool) -> Node<'a, Edit> {
+    layout::custom(0.0, 34.0, move |ui, r, e: &mut Edit| {
+        let ink = ui.ink;
+        let cy = r[1] + r[3] / 2.0;
+        let button = [r[0] + r[2] - 16.0, cy];
+        let on_button = removable && ui.hit([button[0] - 14.0, button[1] - 14.0, 28.0, 28.0]);
+        let over = ui.hit(r);
+        widgets::list_row(ui, r, ui.corner(10.0), 0x7eb0_a000 + key, over, false);
+        icons.draw(ui, url, [r[0] + 14.0, cy], 16.0, "globe", 0.6);
+        let room = r[2] - if removable { 72.0 } else { 40.0 };
+        let name = fit(ui, if title.is_empty() { url } else { title }, 13.5, false, room * 0.55);
+        ui.text_raw(r[0] + 34.0, cy + 4.7, &name, 13.5, false, ink, 0.93, Align::Left);
+        let nw = ui.measure_raw(&name, 13.5, false);
+        let address = fit(ui, url, 12.0, false, (room - nw - 16.0).max(0.0));
+        ui.text_raw(r[0] + 46.0 + nw, cy + 4.7, &address, 12.0, false, ink, 0.45, Align::Left);
+        if over && !on_button {
+            ui.want_cursor(Cursor::Pointer);
+            if ui.click {
+                e.open = Some(url.to_string());
+            }
         }
+        if removable && round_button(ui, button[0], button[1], "x", Round::ink(28.0).glyph(14.0)) {
+            e.remove = Some((url.to_string(), title.to_string()));
+        }
+    })
+}
+
+/// The ready header colours as dots to pick from.
+fn swatches<'a>() -> Node<'a, Edit> {
+    layout::custom(COLORS.len() as f32 * 34.0, 30.0, |ui, r, e: &mut Edit| {
+        for (i, hex) in COLORS.iter().enumerate() {
+            let at = [r[0] + 13.0 + i as f32 * 34.0, r[1] + r[3] / 2.0];
+            let dot = [at[0] - 13.0, at[1] - 13.0, 26.0, 26.0];
+            if e.p.header.eq_ignore_ascii_case(hex) {
+                let accent = ui.accent;
+                ui.fill([dot[0] - 3.0, dot[1] - 3.0, 32.0, 32.0], 16.0, accent, 1.0);
+            } else {
+                let ink = ui.ink;
+                ui.fill([dot[0] - 1.0, dot[1] - 1.0, 28.0, 28.0], 14.0, ink, 0.25);
+            }
+            ui.fill(dot, 13.0, crate::look::parse_color(hex).unwrap_or_default(), 1.0);
+            if ui.hit(dot) {
+                ui.want_cursor(Cursor::Pointer);
+                if ui.click {
+                    e.p.header = (*hex).into();
+                }
+            }
+        }
+    })
+}
+
+/// The switch of the bookmarks bar, in the layout chosen.
+fn marks_of(e: &mut Edit) -> &mut bool {
+    if e.layout_at == 1 {
+        &mut e.p.panel_bookmarks
+    } else {
+        &mut e.p.bookmarks_bar
     }
-    (over && !on_button && ui.click).then(|| Asked::Open(url.to_string()))
+}
+
+/// A card of lines under its heading (none: the card alone).
+fn group<'a>(heading: &str, lines: Vec<Node<'a, Edit>>) -> Node<'a, Edit> {
+    if heading.is_empty() {
+        layout::card(layout::column(lines).gap(2.0)).pad(8.0)
+    } else {
+        layout::group(heading, lines)
+    }
+}
+
+/// A list of pages with a field on top that narrows it.
+fn found<'a>(search: &'a mut String, hint: &'a str, rows: Vec<Node<'a, Edit>>, nothing: &str) -> Vec<Node<'a, Edit>> {
+    let field = layout::custom(0.0, 36.0, move |ui, r, _: &mut Edit| {
+        ui.search_field(r, "web-settings-search", search, hint);
+    });
+    let list = if rows.is_empty() { vec![layout::note(nothing)] } else { rows };
+    vec![field, group("", list)]
 }
 
 impl Web {
@@ -274,6 +348,7 @@ impl Web {
     fn show_section(&mut self, section: Section) {
         if self.settings.section != section {
             (self.settings.section, self.settings.scroll) = (section, 0.0);
+            self.settings.search.clear();
         }
         self.tabs.current().uri = section.address();
     }
@@ -291,307 +366,319 @@ impl Web {
         }
     }
 
+    /// The sections down the left: names beside their glyphs, glyphs alone in a narrow window.
+    fn sections(&mut self, ui: &mut Ui<'_>, area: [f32; 4], narrow: bool, host: &mut Host) {
+        let width = if narrow { 40.0 } else { 194.0 };
+        let mut chosen = None;
+        let now = self.settings.section;
+        let mut lines: Vec<Node<Option<Section>>> = Vec::new();
+        if !narrow {
+            lines.push(layout::custom(0.0, 40.0, |ui, r, _| {
+                let ink = ui.ink;
+                ui.text(r[0] + 16.0, r[1] + 24.0, "Settings", 20.0, true, ink, 0.95, Align::Left);
+            }));
+        }
+        let above = lines.len() as f32 * 44.0;
+        lines.extend(SECTIONS.iter().map(|&(section, glyph, name)| {
+            layout::custom(0.0, 36.0, move |ui, r, pick: &mut Option<Section>| {
+                let ink = ui.ink;
+                let on = section == now;
+                let over = ui.hit(r);
+                if !on {
+                    widgets::list_row(ui, r, ui.corner(18.0), 0x7eb0_5ec0 + section as u64, over, false);
+                }
+                ui.glyph(r[0] + 20.0, r[1] + 18.0, 15.0, glyph, ink, if on { 0.95 } else { 0.7 });
+                if !narrow {
+                    ui.text(r[0] + 40.0, r[1] + 22.7, name, 13.5, on, ink, if on { 0.97 } else { 0.8 }, Align::Left);
+                }
+                if over && !on {
+                    ui.want_cursor(Cursor::Pointer);
+                    if ui.click {
+                        *pick = Some(section);
+                    }
+                }
+            })
+        }));
+        let at = [area[0] + 8.0, area[1] + 12.0];
+        let i = SECTIONS.iter().position(|s| s.0 == now).unwrap_or(0) as f32;
+        host.redraw |= self.settings.hl.follow(Some([at[0], at[1] + above + i * 40.0, width, 36.0]), ui.dt(), f32::MAX);
+        let (colour, alpha) = ui.style_colour(&ui.style_rules().row_selected);
+        self.settings.hl.paint(ui, ui.corner(18.0), colour, alpha);
+        layout::column(lines).gap(4.0).show(ui, at[0], at[1], width, &mut chosen);
+        if let Some(section) = chosen {
+            ui.end_edit();
+            self.show_section(section);
+            ui.click = false;
+            host.redraw = true;
+        }
+    }
+
     pub(crate) fn settings_page(&mut self, ui: &mut Ui<'_>, area: [f32; 4], c: Colors, host: &mut Host) {
-        let ink = ui.ink;
-        ui.fill(area, 0.0, c.field, 1.0);
-        // the sections: names beside, or glyphs alone in a narrow window
+        ui.fill(area, 0.0, c.bar, 1.0);
         let narrow = area[2] < 760.0;
         let side = if narrow { 56.0 } else { 210.0 };
-        if !narrow {
-            ui.text(area[0] + 24.0, area[1] + 40.0, "Settings", 20.0, true, ink, 0.95, Align::Left);
-        }
-        let mut y = area[1] + if narrow { 12.0 } else { 62.0 };
-        for (section, glyph, name) in SECTIONS {
-            let r = [area[0] + 8.0, y, side - 16.0, 36.0];
-            let on = self.settings.section == section;
-            let over = ui.hit(r);
-            if on {
-                let accent = ui.accent;
-                ui.fill(r, 18.0, accent, 0.22);
-            } else if over {
-                ui.fill(r, 18.0, ink, 0.08);
-            }
-            ui.glyph(r[0] + 20.0, y + 18.0, 15.0, glyph, ink, if on { 0.95 } else { 0.7 });
-            if !narrow {
-                ui.text(r[0] + 40.0, y + 22.7, name, 13.5, on, ink, if on { 0.97 } else { 0.8 }, Align::Left);
-            }
-            if over && ui.click && !on {
-                ui.end_edit();
-                self.show_section(section);
-                ui.click = false;
-                host.redraw = true;
-            }
-            y += 40.0;
-        }
+        self.sections(ui, area, narrow, host);
         let rest = [area[0] + side, area[1], (area[2] - side).max(1.0), area[3]];
         let w = (rest[2] - 48.0).clamp(300.0, 680.0);
         let x = (rest[0] + (rest[2] - w) / 2.0).round();
-        let s = widgets::scroll_area(ui, rest, self.settings.height, &mut self.settings.scroll).fence(ui);
-        let top = s.y(24.0);
-        let (_, _, title) = SECTIONS[SECTIONS.iter().position(|s| s.0 == self.settings.section).unwrap_or(0)];
-        ui.text(x + 4.0, top + 20.0, title, 20.0, true, ink, 0.95, Align::Left);
-        let at = [x, top + 44.0, w];
-        let end = match self.settings.section {
-            Section::General => self.general(ui, c, at, host),
-            Section::Look => self.look_section(ui, c, at, host),
-            Section::Pages => self.pages(ui, c, at, host),
-            Section::Bookmarks => self.bookmarks_section(ui, c, at, host),
-            Section::History => self.history_section(ui, c, at, host),
-            Section::Privacy => self.privacy(ui, c, at, host),
-            Section::About => self.about(ui, c, at),
+
+        let section = self.settings.section;
+        let searching = ui.edit_text("web-settings-search").map(str::to_string);
+        if let Some(typed) = &searching {
+            self.settings.search = typed.clone();
+        }
+        let finder = Finder::new(&self.settings.search);
+        let prefs = &self.prefs;
+        let mut e = Edit {
+            search_at: prefs.search_at(),
+            language_at: language_at(&prefs.language),
+            page_language_at: page_language_at(&prefs.page_language),
+            layout_at: usize::from(prefs.compact()),
+            header_at: prefs.header_at(),
+            clear: prefs.glass_clear as f32,
+            share: prefs.front_share as f32,
+            home: self.settings.home.clone(),
+            colour: prefs.header.clone(),
+            sync: self.phones.on,
+            p: prefs.clone(),
+            step: 0,
+            forget: None,
+            open: None,
+            remove: None,
+            unblock: None,
+            update: false,
+            clear_history: false,
         };
+        let title = SECTIONS.iter().find(|s| s.0 == section).map_or("", |s| s.2);
+        let mut body: Vec<Node<Edit>> = vec![layout::custom(0.0, 28.0, move |ui, r, _: &mut Edit| {
+            let ink = ui.ink;
+            ui.text(r[0] + 4.0, r[1] + 20.0, title, 20.0, true, ink, 0.95, Align::Left);
+        })];
+        let (store, icons) = (&self.store, &self.icons);
+        match section {
+            Section::General => {
+                let own: Vec<(usize, &str)> = BROWSER.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
+                let asked: Vec<(usize, &str)> = SITES.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
+                body.push(group("Language", vec![
+                    layout::form_row("Browser", layout::pick(&own, |e: &mut Edit| &mut e.language_at)),
+                    layout::form_row("Websites", layout::pick(&asked, |e: &mut Edit| &mut e.page_language_at)),
+                ]));
+                let names: Vec<(usize, &str)> = SEARCHES.iter().enumerate().map(|(i, s)| (i, s.1)).collect();
+                body.push(group("Search", vec![layout::form_row("Search with", layout::pick(&names, |e: &mut Edit| &mut e.search_at))]));
+                body.push(group("Start", vec![
+                    layout::form_row("Home page", layout::field("web-home", None, "", |e: &mut Edit| &mut e.home)),
+                    layout::switch_row("Bring back last tabs", |e: &mut Edit| &mut e.p.restore),
+                ]));
+                body.push(group("Phone", vec![layout::switch_row("Sync with the paired phone", |e: &mut Edit| &mut e.sync), layout::hint(self.phones.status())]));
+                body.push(layout::note("Bookmarks, history and open tabs, over Memrium Link. The phone has a switch of its own."));
+            }
+            Section::Look => {
+                let layouts: Vec<(usize, &str)> = LAYOUTS.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
+                body.push(group("Window", vec![
+                    layout::form_row("Layout", layout::pick(&layouts, |e: &mut Edit| &mut e.layout_at)),
+                    layout::switch_row("Show the bookmarks bar", marks_of),
+                    layout::switch_row("Tabs move smoothly", |e: &mut Edit| &mut e.p.moving_tabs),
+                ]));
+                let headers: Vec<(usize, &str)> = HEADERS.iter().map(|h| h.1).chain(["Own"]).enumerate().collect();
+                let mut colour = vec![layout::form_row("Colour", layout::pick(&headers, |e: &mut Edit| &mut e.header_at))];
+                if prefs.header_at() == OWN {
+                    colour.push(layout::form_row("Ready ones", swatches()));
+                    colour.push(layout::form_row("Or type it", layout::field("web-header", None, "#rrggbb", |e: &mut Edit| &mut e.colour)));
+                }
+                body.push(group("Header colour", colour));
+                let mut glass = vec![layout::switch_row("Header of liquid glass", |e: &mut Edit| &mut e.p.glass)];
+                if prefs.glass {
+                    glass.push(layout::form_row("See-through", layout::slider_unit(10.0..=90.0, "%", |e: &mut Edit| &mut e.clear)));
+                }
+                body.push(group("Liquid glass", glass));
+                body.push(group("Buttons", vec![
+                    layout::switch_row("Back and forward", |e: &mut Edit| &mut e.p.history_buttons),
+                    layout::switch_row("Reload", |e: &mut Edit| &mut e.p.reload_button),
+                ]));
+                if prefs.compact() {
+                    body.push(group("One panel", vec![
+                        layout::form_row("Height", layout::pick(&HEIGHTS, |e: &mut Edit| &mut e.p.panel_height)),
+                        layout::form_row("Front tab width", layout::slider_unit(30.0..=70.0, "%", |e: &mut Edit| &mut e.share)),
+                        layout::switch_row("Other tabs as icons only", |e: &mut Edit| &mut e.p.icon_tabs),
+                    ]));
+                }
+                body.push(group("Selected text", vec![
+                    layout::switch_row("Rounded selection", |e: &mut Edit| &mut e.p.round_selection),
+                    layout::switch_row("Selection changes shape smoothly", |e: &mut Edit| &mut e.p.moving_selection),
+                ]));
+            }
+            Section::Pages => {
+                let zoom = format!("{}%", prefs.zoom);
+                let value = layout::custom(64.0, 30.0, move |ui, r, _: &mut Edit| {
+                    let ink = ui.ink;
+                    ui.text_raw(r[0] + r[2] / 2.0, r[1] + 19.5, &zoom, 12.5, false, ink, 0.95, Align::Center);
+                });
+                body.push(group("Size", vec![layout::row(vec![
+                    layout::label("Usual zoom").fill(),
+                    layout::button("‹", |e: &mut Edit| e.step = -1),
+                    value,
+                    layout::button("›", |e: &mut Edit| e.step = 1),
+                ])]));
+                let mut sites: Vec<Node<Edit>> = Vec::new();
+                for (site, percent) in self.zooms.sites() {
+                    let gone = site.clone();
+                    let remove = layout::custom(28.0, 30.0, move |ui, r, e: &mut Edit| {
+                        if round_button(ui, r[0] + 14.0, r[1] + 15.0, "x", Round::ink(28.0).glyph(14.0)) {
+                            e.forget = Some(gone.clone());
+                        }
+                    });
+                    sites.push(layout::row(vec![layout::name(site).fill(), layout::hint(format!("{percent}%")), remove]));
+                }
+                if sites.is_empty() {
+                    sites.push(layout::note("None. Ctrl + and Ctrl − on a page set one."));
+                }
+                body.push(group("Sites with a size of their own", sites));
+            }
+            Section::Bookmarks => {
+                let kept: Vec<Node<Edit>> = (0..store.bookmarks.len())
+                    .rev()
+                    .map(|i| (i, &store.bookmarks[i]))
+                    .filter(|(_, b)| !b.removed && finder.matches(&format!("{} {}", b.title, b.url)))
+                    .map(|(i, b)| page_row(icons, i as u64, &b.title, &b.url, true))
+                    .collect();
+                let nothing = if finder.is_empty() { "No bookmarks yet. Ctrl+D keeps the page in front." } else { "No Results" };
+                body.extend(found(&mut self.settings.search, "Search bookmarks…", kept, nothing));
+            }
+            Section::History => {
+                // (the whole history is looked through, the newest matches shown)
+                let recent = store.recent(if finder.is_empty() { SHOWN } else { store.history.len() });
+                let rows: Vec<Node<Edit>> = recent
+                    .into_iter()
+                    .map(|i| (i, &store.history[i]))
+                    .filter(|(_, v)| finder.matches(&format!("{} {}", v.title, v.url)))
+                    .take(SHOWN)
+                    .map(|(i, v)| page_row(icons, i as u64, &v.title, &v.url, false))
+                    .collect();
+                let nothing = if finder.is_empty() { "Nothing visited yet." } else { "No Results" };
+                body.extend(found(&mut self.settings.search, "Search the history…", rows, nothing));
+            }
+            Section::Privacy => {
+                let mut shield = vec![layout::hint(self.shield.status()).fill()];
+                if !self.shield.busy() {
+                    shield.push(layout::button("Update lists", |e: &mut Edit| e.update = true));
+                }
+                body.push(group("Shield", vec![layout::switch_row("Block ads and trackers", |e: &mut Edit| &mut e.p.block_ads), layout::row(shield)]));
+                body.push(layout::note(chebrium::i18n::trf("Rules from {}, fetched from their authors every few days.", &[crate::shield::Shield::names().to_string()])));
+                if !prefs.unblocked.is_empty() {
+                    let lines = prefs.unblocked.iter().map(|site| {
+                        let gone = site.clone();
+                        layout::row(vec![layout::name(site.clone()).fill(), layout::danger_button("Remove", move |e: &mut Edit| e.unblock = Some(gone.clone()))])
+                    });
+                    body.push(group("Nothing is blocked on", lines.collect()));
+                }
+                body.push(group("History", vec![layout::row(vec![
+                    layout::hint(chebrium::i18n::trf("{} pages remembered", &[store.history.len().to_string()])).fill(),
+                    layout::danger_button("Clear history", |e: &mut Edit| e.clear_history = true),
+                ])]));
+                body.push(layout::note("Clearing also forgets the sizes of sites, and icons of pages neither kept nor open."));
+            }
+            Section::About => {
+                let data = crate::engine::data_dir().display().to_string();
+                let file = self.prefs_file.as_ref().map_or_else(String::new, |p| p.display().to_string());
+                let lines = [("Pages drawn by", "WPE WebKit".to_string()), ("Data", data), ("Settings", file)].map(|(name, value)| {
+                    layout::form_row(name, layout::custom(0.0, 30.0, move |ui, r, _: &mut Edit| {
+                        let ink = ui.ink;
+                        let value = widgets::fit_start(ui, &value, 12.5, false, r[2]);
+                        ui.text_raw(r[0] + r[2], r[1] + 19.5, &value, 12.5, false, ink, 0.7, Align::Right);
+                    }))
+                });
+                body.push(group("Memrium Web (prototype)", lines.into()));
+            }
+        }
+
+        let mut page = layout::column(body).gap(space::L);
+        let content = page.measure(w, ui) + 48.0;
+        let s = widgets::scroll_area(ui, rest, content, &mut self.settings.scroll).fence(ui);
+        page.show(ui, x, s.y(24.0), w, &mut e);
         s.end(ui);
-        let height = end - top + 24.0;
-        if (height - self.settings.height).abs() > 0.5 {
-            self.settings.height = height;
-            host.redraw = true;
-        }
+        drop(page);
+        // (what was typed this frame narrows the list in the next)
+        host.redraw |= ui.edit_text("web-settings-search").map(str::to_string) != searching;
+        self.apply_edit(e, host);
     }
 
-    fn changed(&mut self, p: Prefs, host: &mut Host) {
-        if p != self.prefs {
-            self.prefs = p;
+    /// What was changed or asked for on the page.
+    fn apply_edit(&mut self, mut e: Edit, host: &mut Host) {
+        let before = &self.prefs;
+        if e.language_at != language_at(&before.language) {
+            e.p.language = BROWSER[e.language_at].0.into();
+        }
+        if e.page_language_at != page_language_at(&before.page_language) {
+            e.p.page_language = SITES[e.page_language_at].0.into();
+        }
+        let (words, asked) = (e.p.language != before.language, e.p.page_language != before.page_language);
+        if e.search_at != before.search_at() {
+            e.p.search = SEARCHES[e.search_at].0.into();
+        }
+        if e.layout_at != usize::from(before.compact()) {
+            e.p.layout = LAYOUTS[e.layout_at].0.into();
+        }
+        if e.header_at != before.header_at() {
+            e.p.header = HEADERS.get(e.header_at).map_or(COLORS[1], |h| h.0).into();
+        } else if e.colour != before.header && crate::look::parse_color(&e.colour).is_some() {
+            e.p.header = e.colour.trim().to_string();
+        }
+        if e.clear != before.glass_clear as f32 {
+            e.p.glass_clear = e.clear.round() as u32;
+        }
+        if e.share != before.front_share as f32 {
+            e.p.front_share = e.share.round() as u32;
+        }
+        if e.home != self.settings.home {
+            e.p.home = e.home.trim().to_string();
+        }
+        self.settings.home = e.home;
+        if e.step != 0 {
+            e.p.zoom = crate::zoom::step(e.p.zoom, e.step > 0);
+        }
+        // (the shield's switch has more to do than to be kept)
+        let block = std::mem::replace(&mut e.p.block_ads, before.block_ads);
+        if e.p != self.prefs {
+            self.prefs = e.p;
             self.apply_prefs();
+            if words {
+                self.speak();
+            }
+            if asked {
+                self.tell_language();
+            }
             host.redraw = true;
-        }
-    }
-
-    fn general(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let mut p = self.prefs.clone();
-        let home = &mut self.settings.home;
-        let y = card(ui, c, [x, y, w], "Search", 1, |ui, f| {
-            let mut at = p.search_at();
-            let names: Vec<(usize, &str)> = SEARCHES.iter().enumerate().map(|(i, s)| (i, s.1)).collect();
-            if f.pick(ui, "Search with", &mut at, &names) {
-                p.search = SEARCHES[at].0.into();
-            }
-        });
-        let y = card(ui, c, [x, y, w], "Start", 2, |ui, f| {
-            if f.text(ui, "Home page", "web-home", home, None) {
-                p.home = home.trim().to_string();
-            }
-            f.toggle(ui, "Bring back last tabs", &mut p.restore);
-        });
-        self.changed(p, host);
-        let mut sync = self.phones.on;
-        let status = self.phones.status();
-        let y = card(ui, c, [x, y, w], "Phone", 2, |ui, f| {
-            f.toggle(ui, "Sync with the paired phone", &mut sync);
-            let status = fit(ui, &status, 12.5, false, f.cw);
-            ui.text_raw(f.x, f.y + 4.5, &status, 12.5, false, ui.ink, 0.65, Align::Left);
-        });
-        ui.text(x + 4.0, y - 8.0, "Bookmarks, history and open tabs, over Memrium Link. The phone has a switch of its own.", 12.0, false, ui.ink, 0.55, Align::Left);
-        if sync != self.phones.on {
-            self.phones.switch(sync);
-            host.redraw = true;
-        }
-        y + 22.0
-    }
-
-    fn look_section(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let mut p = self.prefs.clone();
-        let y = card(ui, c, [x, y, w], "Window", 3, |ui, f| {
-            let mut at = usize::from(p.compact());
-            let names: Vec<(usize, &str)> = LAYOUTS.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
-            if f.pick(ui, "Layout", &mut at, &names) {
-                p.layout = LAYOUTS[at].0.into();
-            }
-            f.toggle(ui, "Show the bookmarks bar", p.marks_bar_mut());
-            f.toggle(ui, "Tabs move smoothly", &mut p.moving_tabs);
-        });
-        let at = p.header_at();
-        let y = card(ui, c, [x, y, w], "Header colour", if at == OWN { 3 } else { 1 }, |ui, f| {
-            let mut at = at;
-            let names: Vec<(usize, &str)> = HEADERS.iter().map(|h| h.1).chain(["Own"]).enumerate().collect();
-            if f.pick(ui, "Colour", &mut at, &names) {
-                p.header = HEADERS.get(at).map_or(COLORS[1], |h| h.0).into();
-            }
-            if p.header_at() != OWN {
-                return;
-            }
-            ui.row(f.x, f.y, "Ready ones");
-            for (i, hex) in COLORS.iter().enumerate() {
-                let at = [f.x + 164.0 + i as f32 * 34.0, f.y];
-                let r = [at[0] - 13.0, at[1] - 13.0, 26.0, 26.0];
-                if p.header.eq_ignore_ascii_case(hex) {
-                    let accent = ui.accent;
-                    ui.fill([r[0] - 3.0, r[1] - 3.0, 32.0, 32.0], 16.0, accent, 1.0);
-                } else {
-                    ui.fill([r[0] - 1.0, r[1] - 1.0, 28.0, 28.0], 14.0, ui.ink, 0.25);
-                }
-                ui.fill(r, 13.0, crate::look::parse_color(hex).unwrap_or_default(), 1.0);
-                if ui.hit(r) && ui.click {
-                    p.header = (*hex).into();
-                }
-            }
-            f.y += PITCH;
-            let mut typed = p.header.clone();
-            if f.text(ui, "Or type it", "web-header", &mut typed, Some("#rrggbb")) && crate::look::parse_color(&typed).is_some() {
-                p.header = typed.trim().to_string();
-            }
-        });
-        let y = card(ui, c, [x, y, w], "Liquid glass", if p.glass { 2 } else { 1 }, |ui, f| {
-            f.toggle(ui, "Header of liquid glass", &mut p.glass);
-            if p.glass {
-                let mut clear = p.glass_clear as f32;
-                f.slider_text(ui, "See-through", &mut clear, 10.0, 90.0, &|v| format!("{v:.0}%"));
-                p.glass_clear = clear.round() as u32;
-            }
-        });
-        let y = card(ui, c, [x, y, w], "Buttons", 2, |ui, f| {
-            f.toggle(ui, "Back and forward", &mut p.history_buttons);
-            f.toggle(ui, "Reload", &mut p.reload_button);
-        });
-        let y = if !p.compact() {
-            y
-        } else {
-            card(ui, c, [x, y, w], "One panel", 3, |ui, f| {
-                f.pick(ui, "Height", &mut p.panel_height, &HEIGHTS);
-                let mut share = p.front_share as f32;
-                f.slider_text(ui, "Front tab width", &mut share, 30.0, 70.0, &|v| format!("{v:.0}%"));
-                p.front_share = share.round() as u32;
-                f.toggle(ui, "Other tabs as icons only", &mut p.icon_tabs);
-            })
-        };
-        let y = card(ui, c, [x, y, w], "Selected text", 2, |ui, f| {
-            f.toggle(ui, "Rounded selection", &mut p.round_selection);
-            f.toggle(ui, "Selection changes shape smoothly", &mut p.moving_selection);
-        });
-        self.changed(p, host);
-        y
-    }
-
-    fn pages(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let mut p = self.prefs.clone();
-        let mut step = 0;
-        let mut y = card(ui, c, [x, y, w], "Size", 1, |ui, f| step = f.stepper(ui, "Usual zoom", &format!("{}%", p.zoom)));
-        if step != 0 {
-            p.zoom = crate::zoom::step(p.zoom, step > 0);
-        }
-        self.changed(p, host);
-        let sites = self.zooms.sites();
-        let mut forget = None;
-        y = card(ui, c, [x, y, w], "Sites with a size of their own", sites.len().max(1), |ui, f| {
-            if sites.is_empty() {
-                ui.text(f.x, f.y + 4.5, "None. Ctrl + and Ctrl − on a page set one.", 13.0, false, ui.ink, 0.55, Align::Left);
-            }
-            for (site, percent) in &sites {
-                ui.text_raw(f.x, f.y + 4.5, site, 13.0, false, ui.ink, 0.92, Align::Left);
-                ui.text_raw(f.x + f.cw - 48.0, f.y + 4.5, &format!("{percent}%"), 13.0, false, ui.ink, 0.7, Align::Right);
-                if round_button(ui, f.x + f.cw - 16.0, f.y, "x", Round::ink(28.0).glyph(14.0)) {
-                    forget = Some(site.clone());
-                }
-                f.y += PITCH;
-            }
-        });
-        if let Some(site) = forget {
-            self.zooms.forget(&site);
-            host.redraw = true;
-        }
-        y
-    }
-
-    fn bookmarks_section(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let kept: Vec<usize> = (0..self.store.bookmarks.len()).rev().filter(|&i| !self.store.bookmarks[i].removed).collect();
-        let mut asked = None;
-        let (store, icons) = (&self.store, &self.icons);
-        let y = card(ui, c, [x, y, w], "", kept.len().max(1), |ui, f| {
-            if kept.is_empty() {
-                ui.text(f.x, f.y + 4.5, "No bookmarks yet. Ctrl+D keeps the page in front.", 13.0, false, ui.ink, 0.55, Align::Left);
-            }
-            for &i in &kept {
-                let b = &store.bookmarks[i];
-                asked = page_row(ui, icons, f, i, [&b.title, &b.url], Some("x")).or(asked.take());
-            }
-        });
-        match asked {
-            Some(Asked::Open(url)) => self.new_tab(&url),
-            Some(Asked::Remove(i)) => {
-                let b = &self.store.bookmarks[i];
-                let (url, title) = (b.url.clone(), b.title.clone());
-                self.store.toggle_bookmark(&url, &title);
-            }
-            None => return y,
-        }
-        host.redraw = true;
-        y
-    }
-
-    fn history_section(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let recent = self.store.recent(SHOWN);
-        let mut asked = None;
-        let (store, icons) = (&self.store, &self.icons);
-        let y = card(ui, c, [x, y, w], "", recent.len().max(1), |ui, f| {
-            if recent.is_empty() {
-                ui.text(f.x, f.y + 4.5, "Nothing visited yet.", 13.0, false, ui.ink, 0.55, Align::Left);
-            }
-            for &i in &recent {
-                let v = &store.history[i];
-                asked = page_row(ui, icons, f, i, [&v.title, &v.url], None).or(asked.take());
-            }
-        });
-        if let Some(Asked::Open(url)) = asked {
-            self.new_tab(&url);
-            host.redraw = true;
-        }
-        y
-    }
-
-    fn privacy(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3], host: &mut Host) -> f32 {
-        let (mut block, mut update, mut remove) = (self.prefs.block_ads, false, None);
-        let (status, busy) = (self.shield.status(), self.shield.busy());
-        let y = card(ui, c, [x, y, w], "Shield", 2, |ui, f| {
-            f.toggle(ui, "Block ads and trackers", &mut block);
-            ui.row(f.x, f.y, &status);
-            update = !busy && ui.button([f.x + f.cw - 130.0, f.y - 14.0, 130.0, 28.0], "Update lists", false);
-        });
-        ui.text(x + 4.0, y - 8.0, &format!("Rules from {}, fetched from their authors every few days.", crate::shield::Shield::names()), 12.0, false, ui.ink, 0.55, Align::Left);
-        let mut y = y + 22.0;
-        if !self.prefs.unblocked.is_empty() {
-            let sites = self.prefs.unblocked.clone();
-            y = card(ui, c, [x, y, w], "Nothing is blocked on", sites.len(), |ui, f| {
-                for site in &sites {
-                    ui.row(f.x, f.y, site);
-                    if ui.danger_button([f.x + f.cw - 90.0, f.y - 14.0, 90.0, 28.0], "Remove") {
-                        remove = Some(site.clone());
-                    }
-                    f.y += PITCH;
-                }
-            });
         }
         if block != self.prefs.block_ads {
             self.set_shield(None, block);
+            host.redraw = true;
         }
-        if let Some(site) = remove {
+        if e.sync != self.phones.on {
+            self.phones.switch(e.sync);
+            host.redraw = true;
+        }
+        if let Some(site) = e.unblock {
             self.set_shield(Some(&site), true);
+            host.redraw = true;
         }
-        if update {
+        if e.update {
             self.shield.refresh(true);
         }
-        let visits = self.store.history.len();
-        let mut clear = false;
-        let y = card(ui, c, [x, y, w], "History", 1, |ui, f| {
-            ui.row(f.x, f.y, &format!("{visits} pages remembered"));
-            clear = ui.button([f.x + f.cw - 130.0, f.y - 14.0, 130.0, 28.0], "Clear history", false);
-        });
-        ui.text(x + 4.0, y, "Clearing also forgets the sizes of sites, and icons of pages neither kept nor open.", 12.0, false, ui.ink, 0.55, Align::Left);
-        if clear {
+        if let Some(site) = e.forget {
+            self.zooms.forget(&site);
+            host.redraw = true;
+        }
+        if let Some((url, title)) = e.remove {
+            self.ask = Some(crate::Ask::Bookmark { url, title });
+            host.redraw = true;
+        }
+        if e.clear_history {
             self.command(cmd::CLEAR_HISTORY, host);
         }
-        y + 20.0
-    }
-
-    fn about(&mut self, ui: &mut Ui<'_>, c: Colors, [x, y, w]: [f32; 3]) -> f32 {
-        let data = crate::engine::data_dir().display().to_string();
-        let file = self.prefs_file.as_ref().map_or_else(String::new, |p| p.display().to_string());
-        card(ui, c, [x, y, w], "Memrium Web (prototype)", 3, |ui, f| {
-            for (name, value) in [("Pages drawn by", "WPE WebKit"), ("Data", data.as_str()), ("Settings", file.as_str())] {
-                ui.row(f.x, f.y, name);
-                let value = widgets::fit_start(ui, value, 12.5, false, f.cw - 130.0);
-                ui.text_raw(f.x + f.cw, f.y + 4.5, &value, 12.5, false, ui.ink, 0.7, Align::Right);
-                f.y += PITCH;
-            }
-        })
+        if let Some(url) = e.open {
+            self.new_tab(&url);
+            host.redraw = true;
+        }
     }
 }
 

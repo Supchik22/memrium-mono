@@ -39,6 +39,12 @@ pub enum Said {
     /// matches of what is searched for
     Found(u32, u32),
     Fullscreen(u32, bool),
+    /// a picture for the picture-in-picture, whether its video plays (with its size when it begins), and its end
+    PipFrame { tab: u32, w: u32, h: u32 },
+    PipPlays(u32, bool, Option<(u32, u32)>),
+    PipEnd(u32),
+    /// a page began or ceased to make sound
+    Audio(u32, bool),
     /// the colour a page asks its surroundings to be
     Theme(u32, Option<[u8; 3]>),
     /// the text a prompt starts with, told before its `Dialog`
@@ -116,6 +122,14 @@ pub fn parse(line: &str) -> Option<Said> {
         }
         "found" => Said::Found(tab, n.next()??.try_into().ok()?),
         "fullscreen" => Said::Fullscreen(tab, rest == "1"),
+        "pipframe" => Said::PipFrame { tab, w: n.next()??.try_into().ok()?, h: n.next()??.try_into().ok()? },
+        "pipplays" => {
+            let playing = n.next()?? == 1;
+            let mut next = || n.next().flatten().and_then(|v| u32::try_from(v).ok());
+            Said::PipPlays(tab, playing, next().zip(next()))
+        }
+        "pipend" => Said::PipEnd(tab),
+        "audio" => Said::Audio(tab, rest == "1"),
         // (the first number of these is the dialog's or the download's)
         "dialogdefault" => Said::DialogDefault(tab, unescape(rest)),
         "dialog" => {
@@ -236,6 +250,7 @@ pub struct Engine {
     to: ChildStdin,
     frames_path: PathBuf,
     frames: Option<File>,
+    pip_frames: Option<File>,
     pub said: Receiver<Said>,
 }
 
@@ -289,7 +304,7 @@ impl Engine {
             let _ = tx.send(Said::Ended);
             waker.wake();
         });
-        Ok(Engine { child, to, frames_path, frames: None, said })
+        Ok(Engine { child, to, frames_path, frames: None, pip_frames: None, said })
     }
 
     pub fn tell(&mut self, line: std::fmt::Arguments<'_>) {
@@ -298,6 +313,20 @@ impl Engine {
     }
 
     /// The pixels of a frame that was announced; the engine is then free to write the next.
+    /// The picture-in-picture's frame, and the engine may write the next.
+    pub fn take_pip_frame(&mut self, w: u32, h: u32) -> Option<Vec<u8>> {
+        if self.pip_frames.is_none() {
+            let mut path = self.frames_path.clone().into_os_string();
+            path.push(".pip");
+            self.pip_frames = File::open(path).ok();
+        }
+        let n = w as u64 * h as u64 * 4;
+        let mut data = vec![0; usize::try_from(n).ok().filter(|_| n <= SLOT_BYTES)?];
+        let read = self.pip_frames.as_ref()?.read_exact_at(&mut data, 0);
+        self.tell(format_args!("pipack"));
+        read.ok().map(|()| data)
+    }
+
     pub fn take_frame(&mut self, slot: u64, w: u32, h: u32) -> Option<Vec<u8>> {
         if self.frames.is_none() {
             self.frames = File::open(&self.frames_path).ok();
@@ -315,6 +344,7 @@ impl Drop for Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_file(&self.frames_path);
+        let _ = std::fs::remove_file(format!("{}.pip", self.frames_path.display()));
     }
 }
 

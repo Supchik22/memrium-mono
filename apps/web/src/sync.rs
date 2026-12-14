@@ -78,8 +78,8 @@ impl Phones {
         match (self.on, names.is_empty(), waiting) {
             (false, ..) => "Off".into(),
             (true, true, _) => "No phone heard from yet".into(),
-            (true, false, 0) => format!("With {}", names.join(", ")),
-            (true, false, n) => format!("With {} · {n} to be sent", names.join(", ")),
+            (true, false, 0) => chebrium::i18n::trf("With {}", &[names.join(", ")]),
+            (true, false, n) => chebrium::i18n::trf("With {} · {} to be sent", &[names.join(", "), n.to_string()]),
         }
     }
 
@@ -117,9 +117,9 @@ impl Web {
         let page = self.tabs.peek().is_some_and(|t| memrium_web_core::acceptable(&t.uri));
         let mut out: Vec<Item> = if self.phones.peers.len() < 2 {
             let name = self.phones.peers.first().map_or("Phone", |p| p.name.as_str());
-            vec![Item::new(cmd::SEND_TO_PHONE, format!("Send Page to {name}")).enabled(page)]
+            vec![Item::new(cmd::SEND_TO_PHONE, chebrium::i18n::trf("Send Page to {}", &[name.to_string()])).enabled(page)]
         } else {
-            self.phones.peers.iter().enumerate().map(|(i, p)| Item::new(cmd::SEND_TO_PHONE + 1 + i as u32, format!("Send Page to {}", p.name)).enabled(page)).collect()
+            self.phones.peers.iter().enumerate().map(|(i, p)| Item::new(cmd::SEND_TO_PHONE + 1 + i as u32, chebrium::i18n::trf("Send Page to {}", &[p.name.clone()])).enabled(page)).collect()
         };
         let tabs: Vec<Item> = self.phones.tabs().enumerate().map(|(i, (_, t))| Item::new(cmd::PHONE_TABS + i as u32, crate::named(&t.title, &t.url))).collect();
         if !tabs.is_empty() {

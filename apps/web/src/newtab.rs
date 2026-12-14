@@ -8,7 +8,7 @@ use crate::Web;
 use chebrium::app::Host;
 use chebrium::draw::Align;
 use chebrium::ui::{Cursor, Ui};
-use chebrium::widgets::fit;
+use chebrium::widgets::{self, fit};
 
 pub const ADDRESS: &str = "memrium://new-tab";
 
@@ -55,7 +55,7 @@ pub fn offered(store: &Store, n: usize) -> Vec<(String, String)> {
 impl Web {
     pub(crate) fn new_tab_page(&mut self, ui: &mut Ui<'_>, area: [f32; 4], c: Colors, host: &mut Host) {
         let ink = ui.ink;
-        ui.fill(area, 0.0, c.field, 1.0);
+        ui.fill(area, 0.0, c.bar, 1.0);
         let mid = area[0] + area[2] / 2.0;
         let columns = (((area[2] - 40.0) / TILE[0]) as usize).clamp(2, COLUMNS);
         let pages = offered(&self.store, columns * ROWS);
@@ -68,8 +68,8 @@ impl Web {
         let w = (area[2] - 48.0).clamp(240.0, 540.0);
         let pill = [mid - w / 2.0, top + 56.0, w, 44.0];
         let over = ui.hit(pill);
-        ui.fill([pill[0] - 1.0, pill[1] - 1.0, pill[2] + 2.0, pill[3] + 2.0], 23.0, ink, if over { 0.2 } else { 0.1 });
-        ui.fill(pill, 22.0, c.bar, 1.0);
+        let round = ui.corner(22.0);
+        ui.boxed("field", if over { "hover" } else { "" }, pill, round, 1.0);
         ui.glyph(pill[0] + 22.0, pill[1] + 22.0, 16.0, "search", ink, 0.6);
         ui.text(pill[0] + 42.0, pill[1] + 27.0, "Search or type an address", 14.0, false, ink, 0.5, Align::Left);
         if over {
@@ -86,15 +86,15 @@ impl Web {
             let here = (pages.len() - row * columns).min(columns);
             let r = [mid - here as f32 * TILE[0] / 2.0 + column as f32 * TILE[0], top + 124.0 + row as f32 * TILE[1], TILE[0], TILE[1]];
             let over = ui.hit(r);
+            widgets::list_row(ui, [r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(16.0), 0x7eb0_9e00 + i as u64, over, false);
             if over {
-                ui.fill([r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], 16.0, ink, 0.08);
                 ui.want_cursor(Cursor::Pointer);
                 if ui.click {
                     taken = Some(url.clone());
                 }
             }
             let at = [r[0] + r[2] / 2.0, r[1] + 36.0];
-            ui.fill([at[0] - 25.0, at[1] - 25.0, 50.0, 50.0], 25.0, c.bar, 1.0);
+            ui.plate([at[0] - 25.0, at[1] - 25.0, 50.0, 50.0], 25.0, false, over);
             self.icons.draw(ui, url, at, 24.0, "globe", 0.75);
             let name = fit(ui, name, 12.5, false, r[2] - 16.0);
             ui.text_raw(at[0], r[1] + 82.0, &name, 12.5, false, ink, 0.85, Align::Center);

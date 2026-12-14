@@ -5,7 +5,7 @@ use crate::look::{spinner, Colors, Flares};
 use chebrium::draw::Align;
 use chebrium::picture::Pic;
 use chebrium::ui::Ui;
-use chebrium::widgets::fit;
+use chebrium::widgets::{self, fit, round_button, Round};
 use std::sync::Arc;
 
 /// Height of the top row.
@@ -43,6 +43,8 @@ pub struct Tab {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
+    /// the page believes it has the whole screen
+    pub full: bool,
     /// the zoom the engine was told, percent (0: none yet)
     pub zoom: u32,
     /// the last picture of the page: shown at once when the tab is come back to
@@ -124,7 +126,7 @@ fn name_of(t: &Tab) -> String {
     match uri.strip_prefix("file://").and_then(|p| p.trim_end_matches('/').rsplit('/').next()) {
         Some(file) => file.to_string(),
         None if !t.uri.is_empty() => t.uri.clone(),
-        None => "New Tab".into(),
+        None => chebrium::i18n::tr("New Tab").into_owned(),
     }
 }
 
@@ -339,7 +341,7 @@ impl Tabs {
             let r = [s.x, inset, (s.width - GAP).max(0.0), height];
             let faded = (s.width / small.max(1.0)).clamp(0.0, 1.0);
             if r[2] > 8.0 {
-                ui.fill(r, height / 2.0, ink, 0.07 * faded);
+                ui.fill(r, ui.corner(height / 2.0), ink, 0.07 * faded);
             }
         }
         let places: Vec<[f32; 4]> = self.list.iter().map(|t| self.seats.iter().find(|s| s.id == t.id && s.left.is_none()).map_or([from, inset, 0.0, height], |s| [s.x + s.shift, inset, (s.width - GAP).max(0.0), height])).collect();
@@ -369,8 +371,12 @@ impl Tabs {
             let hov = over == Some(i);
             if self.glass {
                 ui.glass(r, height / 2.0, 0.7);
+                if hov {
+                    ui.fill(r, height / 2.0, ink, 0.1);
+                }
+            } else {
+                ui.plate(r, height / 2.0, false, hov);
             }
-            ui.fill(r, height / 2.0, ink, if hov { 0.12 } else if self.glass { 0.02 } else { 0.06 });
             ui.push_clip(r);
             let mid = r[1] + r[3] / 2.0;
             let narrow = r[2] < 62.0;
@@ -391,13 +397,7 @@ impl Tabs {
                 }
             }
             if closable {
-                let close = [r[0] + r[2] - 26.0, mid - 9.0, 18.0, 18.0];
-                let on_x = ui.hit(close);
-                if on_x {
-                    ui.fill(close, 9.0, ink, 0.13);
-                }
-                ui.glyph(close[0] + 9.0, mid, 12.0, "x", ink, if on_x { 0.95 } else { 0.65 });
-                if on_x && ui.click {
+                if round_button(ui, r[0] + r[2] - 17.0, mid, "x", Round::ink(18.0).glyph(12.0)) {
                     out.clicked = Some(Click::Close(t.id));
                     ui.pop_clip();
                     continue;
@@ -412,13 +412,9 @@ impl Tabs {
         let end = self.seats.iter().map(|s| s.width).sum::<f32>() + from;
         let plus = [end.min(to - PLUS + 4.0) + 2.0, panel.height / 2.0 - 14.0, 28.0, 28.0];
         let on_plus = ui.hit(plus);
-        if on_plus {
-            ui.fill(plus, 14.0, ink, 0.1);
-            if ui.click {
-                out.clicked = Some(Click::New);
-            }
+        if round_button(ui, plus[0] + 14.0, plus[1] + 14.0, "plus", Round::ink(28.0).glyph(16.0)) {
+            out.clicked = Some(Click::New);
         }
-        ui.glyph(plus[0] + 14.0, plus[1] + 14.0, 16.0, "plus", ink, 0.85);
         out.used = over.is_some() || on_plus;
         (out, front_place)
     }
@@ -461,7 +457,7 @@ impl Tabs {
             let Some((uri, name)) = &s.left else { continue };
             if r[2] > 34.0 {
                 ui.push_clip(r);
-                ui.fill([r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], 8.0, ink, 0.07 * faded);
+                ui.fill([r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], ui.corner(8.0), ink, 0.07 * faded);
                 icons.draw(ui, uri, [r[0] + 19.0, r[1] + r[3] / 2.0 - 1.0], 16.0, "globe", 0.5 * faded);
                 if r[2] > 56.0 {
                     let name = fit(ui, name, 13.0, false, r[2] - 40.0);
@@ -496,18 +492,17 @@ impl Tabs {
             if front && c.glass.is_some() {
                 // a piece of glass of its own, standing free over the toolbar
                 let pane = [r[0] + 2.0, r[1], (r[2] - 4.0).max(0.0), r[3] - 4.0];
-                ui.glass(pane, 11.0, 1.0);
-                ui.fill(pane, 11.0, c.bar, 0.35);
+                ui.glass(pane, ui.corner(11.0), 1.0);
+                ui.fill(pane, ui.corner(11.0), c.bar, 0.35);
             } else if front {
                 // rounded above, running into the toolbar below
+                let curve = ui.corner(CURVE);
                 ui.push_clip([r[0], r[1], r[2], r[3]]);
-                ui.fill([r[0], r[1], r[2], r[3] + CURVE], CURVE, c.bar, 1.0);
+                ui.fill([r[0], r[1], r[2], r[3] + curve], curve, c.bar, 1.0);
                 ui.pop_clip();
-                self.flares.draw(ui, [r[0], r[2]], STRIP, CURVE, scale, c.bar);
+                self.flares.draw(ui, [r[0], r[2]], STRIP, curve, scale, c.bar);
             } else {
-                if hov {
-                    ui.fill([r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], 8.0, ink, 0.09);
-                }
+                widgets::list_row(ui, [r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], ui.corner(8.0), 0x7ab0_0000 + t.id as u64, hov, false);
                 // a line between two tabs that have no shape of their own
                 let next = i + 1;
                 if !hov && next != self.at && over != Some(next) {
@@ -539,12 +534,7 @@ impl Tabs {
                 }
             }
             if closable {
-                let on_x = ui.hit(close);
-                if on_x {
-                    ui.fill(close, 9.0, ink, 0.13);
-                }
-                ui.glyph(close[0] + 9.0, mid, 12.0, "x", ink, if on_x { 0.95 } else { 0.65 });
-                if on_x && ui.click {
+                if round_button(ui, close[0] + 9.0, mid, "x", Round::ink(18.0).glyph(12.0)) {
                     out.clicked = Some(Click::Close(t.id));
                     ui.pop_clip();
                     continue;
@@ -560,13 +550,9 @@ impl Tabs {
         }
         let plus = [end_of_row + 8.0, TOP + 2.0, 28.0, 28.0];
         let on_plus = ui.hit(plus);
-        if on_plus {
-            ui.fill(plus, 14.0, ink, 0.1);
-            if ui.click {
-                out.clicked = Some(Click::New);
-            }
+        if round_button(ui, plus[0] + 14.0, plus[1] + 14.0, "plus", Round::ink(28.0).glyph(16.0)) {
+            out.clicked = Some(Click::New);
         }
-        ui.glyph(plus[0] + 14.0, plus[1] + 14.0, 16.0, "plus", ink, 0.85);
         out.used = over.is_some() || on_plus;
         out
     }
