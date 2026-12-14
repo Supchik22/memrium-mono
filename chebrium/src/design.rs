@@ -9,7 +9,7 @@
 //! the language takes [`Tonal::new`] for its colours and [`controls`] for how controls are built (the Settings preset and
 //! the widgets demo apply the same values), and uses the scales below instead of numbers of its own.
 
-use crate::style::{Controls, ControlKind, SwitchLook};
+use crate::style::{Controls, SwitchLook};
 use crate::ui::texture::{from_oklch, oklch};
 use crate::draw::Align;
 use crate::ui::Ui;
@@ -179,16 +179,14 @@ pub fn controls() -> Controls {
 
 /// The controls of this language with the looks of a style file.
 pub fn styled(sheet: &'static crate::stylesheet::Sheet) -> Controls {
-    sheet.apply(Controls { accent_pick: true, parts: [6, 1, 1, 1, 3], ..Controls::default() })
+    sheet.apply(Controls::default())
 }
 
 /// A container of the page: its tone with a hairline of `outline_variant` round it, inside `r`.
 pub fn container(ui: &mut Ui<'_>, t: &Tonal, r: [f32; 4], corner: f32) {
-    let (mut edge, mut fill, mut corner) = (t.outline_variant, t.container, corner);
-    if let Some(s) = ui.controls.sheet {
-        let rules = s.rules(ui.dark);
-        (edge, fill, corner) = (rules.border.resolve(ui.accent, ui.ink).0, rules.container.resolve(ui.accent, ui.ink).0, rules.radius);
-    }
+    let _ = (t, corner);
+    let rules = ui.style_rules();
+    let (edge, fill, corner) = (rules.border.resolve(ui.accent, ui.ink).0, rules.container.resolve(ui.accent, ui.ink).0, rules.radius);
     ui.fill(r, corner, edge, 1.0);
     let line = ui.dev_px(1.0);
     ui.fill([r[0] + line, r[1] + line, r[2] - 2.0 * line, r[3] - 2.0 * line], (corner - line).max(0.0), fill, 1.0);
@@ -241,7 +239,7 @@ impl Variant {
             Variant::Arc => ("arc", SwitchLook::Orbit),
             Variant::Ink => ("ink", SwitchLook::Ink),
         };
-        base.parts[0] = crate::style::part_look(0, slider);
+        base.slider = crate::style::slider_shape(slider);
         base.switch = switch;
         base
     }
@@ -250,7 +248,7 @@ impl Variant {
 /// The controls of libadwaita: rounded squares of 9 px (not pills), buttons and fields that are a tenth of ink, a trough of
 /// 10 px with a white 20 px knob, a classic switch, boxes of 15 % ink, the chosen segment a lighter key.
 pub fn adwaita_controls() -> Controls {
-    Controls { kind: ControlKind::Flat, depth: 0.0, round: 0.35, accent_pick: false, thickness: 1.0, switch: SwitchLook::Classic, parts: [7, 5, 3, 5, 4], ..Controls::default() }
+    styled(crate::stylesheet::theme("adwaita"))
 }
 
 #[cfg(test)]
@@ -295,7 +293,7 @@ mod tests {
 pub fn chip(ui: &mut Ui<'_>, x: f32, y: f32, label: &str, tint: Option<[f32; 3]>) -> f32 {
     let w = ui.measure_raw(label, 11.5, true) + 16.0;
     let (ink, col) = (ui.ink, tint.unwrap_or(ui.ink));
-    ui.fill([x, y, w, 20.0], 10.0, col, if tint.is_some() { 0.18 } else { 0.08 });
+    ui.fill([x, y, w, 20.0], ui.corner(10.0), col, if tint.is_some() { 0.18 } else { 0.08 });
     ui.text_raw(x + 8.0, y + 14.5, label, 11.5, true, if tint.is_some() { col } else { ink }, if tint.is_some() { 1.0 } else { 0.62 }, Align::Left);
     w + 6.0
 }
@@ -304,7 +302,7 @@ pub fn chip(ui: &mut Ui<'_>, x: f32, y: f32, label: &str, tint: Option<[f32; 3]>
 pub fn badge(ui: &mut Ui<'_>, right: f32, cy: f32, label: &str, colour: [f32; 3]) -> f32 {
     let tw = ui.measure(label, 10.5, true);
     let r = [right - tw - 16.0, cy - 9.0, tw + 16.0, 18.0];
-    ui.fill(r, 9.0, colour, if ui.dark { 0.24 } else { 0.14 });
+    ui.fill(r, ui.corner(9.0), colour, if ui.dark { 0.24 } else { 0.14 });
     ui.text(r[0] + 8.0, cy + 3.8, label, 10.5, true, colour, 1.0, Align::Left);
     r[0]
 }
@@ -330,8 +328,9 @@ pub fn confirm(ui: &mut Ui<'_>, area: [f32; 4], title: &str, message: &str, acti
     ui.fill(area, 0.0, [0.0; 3], if ui.dark { 0.45 } else { 0.28 });
     ui.d.cover(card);
     let plate = Tonal::new(ui.accent, ui.dark).surface;
-    ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], 19.0, ui.ink, 0.12);
-    ui.fill(card, 18.0, plate, 1.0);
+    let round = ui.corner(18.0);
+    ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], round + 1.0, ui.ink, 0.12);
+    ui.fill(card, round, plate, 1.0);
     let (ink, x) = (ui.ink, card[0] + 20.0);
     ui.text(x, card[1] + 34.0, title, 16.0, true, ink, 0.97, Align::Left);
     for (i, line) in lines.iter().enumerate() {
@@ -346,6 +345,14 @@ pub fn confirm(ui: &mut Ui<'_>, area: [f32; 4], title: &str, message: &str, acti
         answer = Some(true);
     }
     answer
+}
+
+/// The colour of text and lines, and through its see-through fills of every "grey": a very deep shade of the accent in
+/// the light look, a very pale one in the dark. A grey accent gives neutral greys.
+pub fn ink(accent: [f32; 3], dark: bool) -> [f32; 3] {
+    let [_, c, hue] = oklch(accent);
+    let (l, chroma) = if dark { (0.95, (c * 0.3).min(0.04)) } else { (0.30, (c * 0.6).min(0.11)) };
+    from_oklch([l, chroma, hue])
 }
 
 /// Which side of the thing it names a tooltip stands on.
@@ -374,7 +381,7 @@ pub fn tooltip(ui: &mut Ui<'_>, at: [f32; 2], side: Side, text: &str) {
     let k = ui.px();
     let snap = |v: f32| (v * k).round() / k;
     let r = [snap(r[0]), snap(r[1]), snap(r[2]), snap(r[3])];
-    ui.fill(r, radius::S, plate, alpha);
+    ui.fill(r, ui.corner(radius::S), plate, alpha);
     // a triangle of one-device-pixel strips against the plate's edge; the last pixel of each is faded by what is left of it
     let half = (5.5 * k).round();
     let depth = POINT * k;
@@ -406,6 +413,8 @@ pub fn tooltip(ui: &mut Ui<'_>, at: [f32; 2], side: Side, text: &str) {
 /// The caller keeps the `TabPill` for as long as the tabs are on screen.
 #[derive(Default)]
 pub struct TabPill {
+    /// where the pill was drawn last (a window that puts it in its title row must not drag itself by it)
+    pub rect: [f32; 4],
     /// the tabs drawn last, by name, with each one's width on its way
     widths: Vec<(String, f32)>,
     /// some tab was still opening or closing in the last frame
@@ -425,7 +434,7 @@ impl TabPill {
 
     /// Draw `tabs` (sign, name) in the middle of `r`, `open` being the chosen one; returns the one that was clicked.
     pub fn draw(&mut self, ui: &mut Ui<'_>, r: [f32; 4], tabs: &[(&str, &str)], open: usize) -> Option<usize> {
-        let (ink, accent, h) = (ui.ink, ui.accent, Self::HEIGHT);
+        let (ink, h) = (ui.ink, Self::HEIGHT);
         let full: Vec<f32> = tabs.iter().map(|&(_, name)| Self::TAB + space::M + ui.measure(name, text::BODY.0, true)).collect();
         let want = |i: usize| if i == open { full[i] } else { Self::TAB };
         // (another set of tabs starts as it should be, without sliding there)
@@ -444,8 +453,9 @@ impl TabPill {
         }
         let total: f32 = self.widths.iter().map(|w| w.1).sum::<f32>() + 2.0 * space::XS;
         let mut x = (r[0] + (r[2] - total) / 2.0).round();
+        self.rect = [x, r[1], total, h];
         // an opaque bed, so a page can scroll under it
-        ui.fill([x, r[1], total, h], h / 2.0, Tonal::new(accent, ui.dark).container, 1.0);
+        ui.bed([x, r[1], total, h], h / 2.0);
         x += space::XS;
         let (mut clicked, mut hint) = (None, None);
         for (i, (&(icon, name), w)) in tabs.iter().zip(&self.widths).enumerate() {
@@ -453,8 +463,8 @@ impl TabPill {
             let hov = ui.hit(c);
             let mid = c[1] + c[3] / 2.0;
             if i == open {
-                ui.fill(c, c[3] / 2.0, accent, 1.0);
-                ui.glyph(x + 22.0, mid, 17.0, icon, [1.0; 3], 1.0);
+                ui.plate(c, c[3] / 2.0, true, hov);
+                ui.glyph(x + 22.0, mid, 17.0, icon, ui.on_plate(), 1.0);
                 // the name comes out letter by letter as the tab opens: each one rises from below, a little after the one before
                 let p = ((w.1 - Self::TAB) / (full[i] - Self::TAB).max(1.0)).clamp(0.0, 1.0);
                 if p > 0.02 {
@@ -467,14 +477,14 @@ impl TabPill {
                         let q = q * q * (3.0 - 2.0 * q);
                         if q > 0.0 && !ch.is_whitespace() {
                             let off = ui.measure(&prefix, text::BODY.0, true);
-                            ui.text(x + 40.0 + off, mid + 4.5 + (1.0 - q) * 11.0, &ch.to_string(), text::BODY.0, true, [1.0; 3], q, Align::Left);
+                            ui.text(x + 40.0 + off, mid + 4.5 + (1.0 - q) * 11.0, &ch.to_string(), text::BODY.0, true, ui.on_plate(), q, Align::Left);
                         }
                         prefix.push(*ch);
                     }
                 }
             } else {
                 if hov {
-                    ui.fill(c, c[3] / 2.0, ink, 0.08);
+                    ui.fill(c, ui.corner(c[3] / 2.0), ink, 0.08);
                     ui.want_cursor(crate::ui::Cursor::Pointer);
                     hint = Some((x + w.1 / 2.0, name));
                     if ui.click {

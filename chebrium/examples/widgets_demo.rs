@@ -48,8 +48,6 @@ struct Values {
     /// the backdrop behind the window, and light (0) or dark (1)
     bg: usize,
     night: usize,
-    /// the look chosen for each of `chebrium::style::PARTS`
-    parts: [usize; 5],
     /// Memrium Design: its controls and its tonal colours instead of the picked ones
     design: usize,
     /// 0 glass, 1 jelly plates
@@ -60,7 +58,7 @@ struct Values {
 
 const BACKDROPS: [&str; 7] = ["Sunset", "Ocean", "Forest", "Paper", "Night", "White", "Black"];
 
-const TEXTURES: [&str; 4] = ["Keys", "Flat", "Mono", "Jelly"];
+const THEMES: [&str; 6] = ["memrium", "keys", "flat", "mono", "jelly", "adwaita"];
 const SWITCHES: [&str; 5] = ["Texture", "Classic", "Handle", "Ring", "Tick"];
 
 fn backdrop(ui: &mut Ui<'_>, dark: bool, which: usize) {
@@ -108,10 +106,7 @@ fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
     }
     ui.text(x + 20.0, y + 34.0, "Theme", 17.0, true, ink, 0.95, Align::Left);
     ui.segmented([x + w - 20.0 - 250.0, y + 16.0, 250.0, 26.0], &["Custom", "Design", "Adwaita"], &mut v.design);
-    let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Texture".into(), TEXTURES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
-    for (i, p) in chebrium::style::PARTS.iter().enumerate() {
-        rows.push((p.1.to_string(), p.2.iter().map(|l| l.1.to_string()).collect(), v.parts[i]));
-    }
+    let mut rows: Vec<(String, Vec<String>, usize)> = vec![("Theme".into(), THEMES.iter().map(|s| s.to_string()).collect(), v.tex), ("Switches".into(), SWITCHES.iter().map(|s| s.to_string()).collect(), v.sw), ("Background".into(), BACKDROPS.iter().map(|s| s.to_string()).collect(), v.bg)];
     let step = (h - 66.0) / rows.len() as f32;
     for (i, (title, names, mut sel)) in rows.into_iter().enumerate() {
         let ry = y + 52.0 + i as f32 * step;
@@ -122,7 +117,7 @@ fn panel(ui: &mut Ui<'_>, v: &mut Values, x: f32, y: f32, w: f32, h: f32) {
             0 => v.tex = sel,
             1 => v.sw = sel,
             2 => v.bg = sel,
-            n => v.parts[n - 3] = sel,
+                _ => {}
         }
     }
 }
@@ -133,12 +128,9 @@ fn window(ui: &mut Ui<'_>, v: &mut Values) {
     ui.dark = v.night == 1;
     ui.ink = if ui.dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
     // what is shown is what the pickers say (the desktop's own look is not used in this window)
-    ui.controls.kind = chebrium::style::ControlKind::parse(&TEXTURES[v.tex].to_lowercase());
+    ui.controls = chebrium::stylesheet::theme(THEMES[v.tex]).apply(ui.controls);
     let tonal = chebrium::design::Tonal::new(ui.accent, ui.dark);
     ui.controls.switch = chebrium::style::SwitchLook::parse(&SWITCHES[v.sw].to_lowercase());
-    for i in 0..5 {
-        ui.controls.parts[i] = v.parts[i] as u8;
-    }
     if v.design == 1 {
         let d = chebrium::design::controls();
         ui.controls = d;
@@ -367,7 +359,7 @@ fn pick(names: &[&str], var: &str, default: usize) -> usize {
 }
 
 fn values() -> Values {
-    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&TEXTURES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, plate: std::env::var("DEMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0), jelly: std::env::var_os("DEMO_JELLY").is_some() as usize, design: std::env::var("DEMO_DESIGN").ok().map(|v| v.parse().unwrap_or(1)).unwrap_or(0), parts: std::env::var("DEMO_PARTS").ok().map(|v| { let mut a = [0usize; 5]; for (i, n) in v.split(',').take(5).enumerate() { a[i] = n.trim().parse().unwrap_or(0); } a }).unwrap_or([0; 5]) }
+    Values { checks: [true, false, true, false], radio: 1, on: true, off: false, seg: 1, volume: 40.0, bright: 75.0, name: "Memrium".into(), pass: "secret".into(), number: 12.0, row: 2, scroll: 0.0, status: "none yet".into(), sort: 0, reverse: false, drop_rect: [0.0; 4], drop_clicked: false, list_rect: [0.0; 4], tex: pick(&THEMES, "DEMO_CONTROLS", 3), sw: pick(&SWITCHES, "DEMO_SWITCH", 0), bg: pick(&BACKDROPS, "DEMO_BACKDROP", 0), night: std::env::var_os("DEMO_DARK").is_some() as usize, plate: std::env::var("DEMO_GLASS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0), jelly: std::env::var_os("DEMO_JELLY").is_some() as usize, design: std::env::var("DEMO_DESIGN").ok().map(|v| v.parse().unwrap_or(1)).unwrap_or(0) }
 }
 
 fn main() {

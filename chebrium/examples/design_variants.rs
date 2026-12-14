@@ -1,4 +1,4 @@
-//! The playful looks of sliders and switches, as the toolkit draws them (`Controls::parts[0]` and `Controls::switch`).
+//! The playful looks of sliders and switches, as the toolkit draws them (`Controls::slider` and `Controls::switch`).
 //!   cargo run -p chebrium --release --example design_variants               # a window
 //!   cargo run -p chebrium --release --example design_variants -- out_dir    # variants-light.png, variants-dark.png
 
@@ -7,7 +7,7 @@ use chebrium::canvas::Canvas;
 use chebrium::design::{self, radius, space, Tonal};
 use chebrium::draw::Align;
 use chebrium::soft::{Gfx, SoftDraw};
-use chebrium::style::{part_look, Style, SwitchLook};
+use chebrium::style::{slider_shape, Style, SwitchLook};
 use chebrium::ui::{State, Ui};
 
 const W: usize = 1176;
@@ -49,7 +49,7 @@ fn page(ui: &mut Ui<'_>, v: &mut Demo) {
     for (i, (name, slider, switch)) in LOOKS.iter().enumerate() {
         let (x, y) = (space::XL + (i % 3) as f32 * (CARD + space::XL), 76.0 + (i / 3) as f32 * 208.0);
         ui.controls = design::controls();
-        ui.controls.parts[0] = part_look(0, slider);
+        ui.controls.slider = slider_shape(slider);
         ui.controls.switch = *switch;
         ui.fill([x, y, CARD, 192.0], radius::L, t.container, 1.0);
         ui.text(x + space::XL, y + 32.0, name, 17.0, true, t.on_surface, 1.0, Align::Left);

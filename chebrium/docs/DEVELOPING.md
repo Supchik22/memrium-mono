@@ -129,10 +129,10 @@ Use these instead of drawing your own; they keep the programs alike.
 - `widgets::wave_bar(ui, r, &mut v, alpha, fill, rail, playing) -> Seek`: the same, with the played part a wave that
   runs while `playing` and lies flat when paused or held (a music player's seek line).
 - `widgets::jelly_button(ui, cx, cy, d, "play", colour /*None: accent*/, alpha) -> pressed`: a program's main round
-  button in coloured jelly (the `Jelly` texture's material, like the Memrium icon plates); swells under the pointer,
-  gives when pressed, whatever texture the rest has.
-- Control textures (`ControlKind`, chosen by the user in Settings › Style): Keys, Flat, Mono,
-  Jelly. A program draws controls with `ui.button`, `ui.slider`, `ui.segmented` ... and gets the texture for free.
+  button in coloured jelly (like the Memrium icon plates); swells under the pointer, gives when pressed, whatever the
+  theme.
+- Themes are `.css` files (DESIGN.md, "Style files"), chosen by the user in Settings › Controls. A program draws with
+  `ui.button`, `ui.slider`, `ui.segmented` ... and wears the theme for free.
 - `widgets::fit(ui, text, size, bold, max_w)` / `fit_start(..)`: text cut with an ellipsis at the end / start.
 - `widgets::facts_panel(ui, x, y, w, &[("Name", value)])`: glass card of name/value lines (photo or film details).
 
@@ -149,7 +149,7 @@ list; never a second copy in a `bin/`.** (In December 2026 four programs each ha
 | Pill with a word | `design::chip(ui, x, y, text, tint) -> width` | quiet grey, or tinted |
 | Tag at the end of a row ("Installed") | `design::badge(ui, right, cy, text, colour) -> left` | |
 | Tab bar with icons, the open one showing its name letter by letter | `design::TabPill` | check `moving()` when you draw only on demand |
-| Box for a group of rows | `ui.card(rect, radius)` | follows the control texture the user chose; do not paint your own fill + hairline |
+| Box for a group of rows | `ui.card(rect, radius)` | made by the theme (`container`); do not paint your own fill + hairline |
 | Colours of a surface, a card, a chosen row | `design::Tonal::new(accent, dark)` | tinted by the accent: `surface` (page), `container` (cards, sidebars), `container_high`, `primary_container` |
 | Search in any list | `find::Finder` | see "Searching a list" |
 | Cut an object out of a picture, read its text, search pictures by meaning | crate `memrium-vision` (`crates/vision`) | carries the neural networks: in a long-running program use `memrium_vision::client` (asks the `memrium_vision` program), not the engine |
@@ -373,3 +373,52 @@ next to the shell binary (the Nix package puts them there), `widgets/manifests` 
   `<dir>/memrium/config.toml` holds `[[desk_widgets]]`, `kind = "ext:disk"`, `x = 300.0`, `y = 200.0`.
 - Not done: restarting a widget that crashed, a widget with its own settings page in Settings (it can keep a file of its own
   or draw its own controls), a picture of an external widget in Fettle's Widgets tab (it is added from the desktop menu).
+
+## Writing to the theme
+
+A program must look right in every theme, pale ones and outlined ones included.
+
+| Need | Use | Never |
+|---|---|---|
+| Corner of a card, pill, tile, chip | `ui.corner(18.0)` (the radius at full roundness) | a bare number |
+| A group of rows | `ui.card(r, radius)` | `ui.fill(r, .., ui.ink, 0.05)` |
+| A clickable tile, chip or tab of your own | `ui.plate(r, radius, chosen, hovered)` | a fill of ink or accent |
+| Text or an icon on a chosen plate | `ui.on_plate()` | `[1.0; 3]` (unreadable in pale themes) |
+| What plates lie in (tab bar, rail) | `ui.bed(r, radius)` | |
+| Text and lines | `ui.ink`, `ui.accent` | a grey or a colour of your own (greys come from the accent) |
+| A bar or pill floating over the content | `ui.sheet(r, radius)` | a white or black fill of your own |
+| Delete, Remove | `ui.danger_button` | a button tinted red by hand |
+| A surface no widget covers | `ui.boxed("selector", state, r, radius, fade)` | drawing shadows and fades by hand |
+
+A new look is a theme file, never a branch in Rust.
+
+## Bringing a program up to these rules
+
+1. Place pages with `chebrium::layout` (LAYOUT.md): no positions or heights computed by hand. Settings' converted pages
+   (`shell/src/settings_more.rs`) are the examples.
+2. Search the program for `ui.fill(` and `[1.0; 3]` and replace what the table above covers.
+3. A long list of things becomes tiles with a search field on top (`ui.search_field`, `layout::grid`), as on the Phone
+   page (`shell/src/settings_phone.rs`).
+4. Ask before something is destroyed: `design::confirm`.
+5. If the window has no title bar, page tabs stand in the title row, level with the window buttons.
+6. Look at it in at least Memrium Design, Keys, Mono and Breeze, light and dark.
+
+## Picture in picture
+
+One small window over everything, for any program (`app::PipSpec`, `app::pip_controls`; `src/app/pip.rs`):
+
+```rust
+fn pip(&mut self) -> Option<PipSpec> { self.playing.then(|| PipSpec::new("Video", (420, 236))) }
+fn draw_pip(&mut self, ui: &mut Ui, size: [f32; 2], host: &mut Host) {
+    // paint the whole size, then the buttons; they also move and size the window
+    match app::pip_controls(ui, size, host, !self.paused) { Some(PipAction::Close) => self.playing = false, _ => {} }
+}
+fn pip_closed(&mut self) { self.playing = false; }
+```
+
+- Read what other threads sent in `App::tick`: it runs before the little window's frames too, and a hidden main window
+  gets none of its own.
+- layer-shell (Plasma, Hyprland, Sway): an overlay. Elsewhere a window with app id `<id>.pip`, which the Memrium
+  compositor keeps on top; GNOME leaves that to the user.
+- A video drawn another way (graphics buffers, `Host::live`) has to be turned into a `Pic` for it.
+- To try: `cargo run -p chebrium --example pip_demo`.

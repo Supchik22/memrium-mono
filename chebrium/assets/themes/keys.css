@@ -1,0 +1,78 @@
+/* Keys: domed keys with a pale ring, sunk wells, raised cards. Laid over memrium.css.
+   A box is: shadow (x is not used: down, blur), border (width, paint), background (paint).
+   A paint is a colour or gradient(top, bottom). The Depth setting scales shadows and gradients. */
+
+* { roundness: 100%; }
+slider { look: texture; }
+switch { look: texture; }
+
+button {
+    background: gradient(white, rgb(237, 240, 245));
+    border: 2.5px white;
+    shadow: 0px 3px 0px alpha(rgb(77, 97, 117), 22%);
+}
+button.primary {
+    background: gradient(mix(accent, white, 11%), mix(accent, white, 4%));
+    border: 2.5px mix(accent, white, 24%);
+    shadow: 0px 3px 0px alpha(rgb(77, 97, 117), 22%);
+}
+
+button.danger {
+    background: gradient(mix(accent, white, 11%), mix(accent, white, 4%));
+    border: 2.5px mix(accent, white, 24%);
+    shadow: 0px 3px 0px alpha(rgb(77, 97, 117), 22%);
+}
+
+/* a well: what keys sit in and text is typed into */
+field { background: gradient(alpha(mix(text, black, 45%), 12%), alpha(text, 12%)); }
+bed   { background: gradient(alpha(mix(text, black, 45%), 12%), alpha(text, 12%)); }
+
+field:focus { border: 1px alpha(accent, 60%); }
+
+check { background: gradient(alpha(mix(text, black, 45%), 12%), alpha(text, 12%)); border: none; }
+check:checked { background: gradient(mix(accent, white, 11%), mix(accent, white, 4%)); border: 2px mix(accent, white, 24%); }
+
+knob {
+    background: gradient(white, rgb(230, 234, 241));
+    border: 2.5px white;
+    shadow: 0px 3px 0px alpha(rgb(77, 97, 117), 30%);
+}
+
+segmented { background: gradient(alpha(mix(text, black, 45%), 12%), alpha(text, 12%)); }
+segmented:selected {
+    background: gradient(mix(accent, white, 11%), mix(accent, white, 4%));
+    border: 2px mix(accent, white, 16%);
+}
+
+/* a card: a group of settings */
+container {
+    background: mix(tone(accent, 98.5%, 0.006), text, 5%);
+    border: 1px alpha(white, 90%);
+    shadow: 0px 2px 8px alpha(black, 7%);
+}
+
+@dark {
+    button {
+        background: gradient(rgb(88, 88, 89), rgb(68, 68, 69));
+        border: 2px gradient(rgb(128, 128, 128), rgb(46, 46, 46));
+        shadow: 0px 3px 0px alpha(black, 33%);
+    }
+    button.primary {
+        background: gradient(mix(accent, white, 11%), mix(accent, white, 4%));
+        border: 2.5px mix(accent, white, 24%);
+        shadow: 0px 3px 0px alpha(black, 30%);
+    }
+    field { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
+    bed   { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
+    knob {
+        background: gradient(rgb(190, 196, 208), rgb(180, 188, 202));
+        border: 2.5px rgb(224, 232, 242);
+        shadow: 0px 3px 0px alpha(black, 42%);
+    }
+    check { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
+    container {
+        background: mix(tone(accent, 17%, 0.016), text, 5%);
+        border: 1px alpha(white, 10%);
+        shadow: 0px 2px 8px alpha(black, 26%);
+    }
+}

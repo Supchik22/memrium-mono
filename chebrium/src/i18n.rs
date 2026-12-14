@@ -18,8 +18,20 @@ static CURRENT: RwLock<Option<Lang>> = RwLock::new(None);
 /// The languages the shell can speak: (code, name shown in the settings).
 pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("uk", "Українська")];
 
+static FORCED: RwLock<Option<&'static str>> = RwLock::new(None);
+
+/// This program speaks `code` whatever the desktop's language is (`None`: it follows the desktop again).
+pub fn force_language(code: Option<&'static str>) {
+    *FORCED.write().unwrap_or_else(|e| e.into_inner()) = code;
+    if let Some(code) = code {
+        set_language(code);
+    }
+}
+
 /// Choose the language: a code from `LANGUAGES`, or "auto" to follow the environment (`LC_ALL`, `LC_MESSAGES`, `LANG`).
 pub fn set_language(choice: &str) {
+    let kept = *FORCED.read().unwrap_or_else(|e| e.into_inner());
+    let choice = kept.unwrap_or(choice);
     let code = match choice {
         "auto" | "" => detect(),
         c => c,

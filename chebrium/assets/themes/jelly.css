@@ -1,0 +1,51 @@
+/* Jelly: bodies light at the top and deep at the bottom, a bright rim and a soft shadow in their own colour. */
+
+* { roundness: 100%; }
+switch { look: drop; }
+
+button {
+    background: gradient(white, rgb(226, 229, 237));
+    border: 1.5px gradient(white, rgb(247, 248, 252));
+    shadow: 0px 3px 8px alpha(rgb(41, 56, 87), 18%);
+}
+button.primary {
+    background: gradient(mix(accent, white, 26%), mix(accent, black, 16%));
+    border: 1.5px gradient(mix(accent, white, 58%), mix(accent, white, 22%));
+    shadow: 0px 4px 10px alpha(accent, 34%);
+}
+button.danger {
+    background: gradient(mix(accent, white, 26%), mix(accent, black, 16%));
+    border: 1.5px gradient(mix(accent, white, 58%), mix(accent, white, 22%));
+    shadow: 0px 4px 10px alpha(accent, 34%);
+}
+button.primary:hover { background: gradient(mix(accent, white, 34%), mix(accent, black, 8%)); }
+
+field { background: gradient(rgb(236, 238, 244), rgb(247, 248, 251)); border: 1.5px gradient(rgb(220, 223, 232), white); }
+
+container {
+    background: gradient(white, rgb(249, 250, 252));
+    border: 1px white;
+    shadow: 0px 3px 12px alpha(rgb(41, 56, 87), 8%);
+}
+bed { background: gradient(rgb(230, 232, 240), rgb(240, 242, 247)); }
+
+check         { background: gradient(rgb(232, 234, 241), white); border: 1px alpha(text, 18%); }
+check:checked { background: gradient(mix(accent, white, 26%), mix(accent, black, 16%)); border: 1px mix(accent, white, 40%); }
+
+knob { background: gradient(white, rgb(228, 231, 238)); border: 1.5px white; shadow: 0px 3px 7px alpha(black, 24%); }
+
+segmented          { background: gradient(rgb(226, 229, 237), rgb(240, 242, 247)); }
+segmented:selected {
+    background: gradient(mix(accent, white, 26%), mix(accent, black, 16%));
+    border: 1.5px gradient(mix(accent, white, 58%), mix(accent, white, 22%));
+}
+
+@dark {
+    button { background: gradient(rgb(82, 84, 100), rgb(58, 60, 72)); border: 1.5px gradient(rgb(118, 121, 140), rgb(72, 74, 90)); shadow: 0px 3px 8px alpha(black, 34%); }
+    field { background: gradient(rgb(38, 40, 50), rgb(46, 48, 58)); border: 1.5px gradient(rgb(30, 32, 40), rgb(70, 72, 86)); }
+    container { background: gradient(rgb(49, 51, 64), rgb(41, 43, 54)); border: 1px alpha(white, 8%); shadow: 0px 3px 12px alpha(black, 30%); }
+    bed { background: gradient(rgb(36, 38, 48), rgb(48, 50, 62)); }
+    check { background: gradient(rgb(36, 38, 48), rgb(52, 54, 66)); }
+    knob { background: gradient(rgb(196, 199, 212), rgb(168, 171, 186)); border: 1.5px rgb(214, 217, 228); }
+    segmented { background: gradient(rgb(36, 38, 48), rgb(48, 50, 62)); }
+}

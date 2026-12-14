@@ -11,7 +11,7 @@
 //! it keeps), the widgets only remember small things for their motion, keyed by where they are.
 
 use crate::draw::Align;
-use crate::ui::{inside, texture, Cursor, Ui};
+use crate::ui::{inside, Cursor, Ui};
 use std::ops::Range;
 
 // ------------------------------------------------------------------------------------------------------------ text
@@ -117,24 +117,15 @@ pub fn round_button(ui: &mut Ui<'_>, cx: f32, cy: f32, icon: &str, look: Round) 
 // ------------------------------------------------------------------------------------------- on and chosen plates
 
 /// The plate under something that is switched on (a toolbar button, a mode, a chosen tile) that keeps its ink label: a
-/// wash of the accent `strength` strong, or pale accent jelly in the `Jelly` texture. Fades with `alpha`.
+/// wash of the accent `strength` strong. Fades with `alpha`.
 pub fn on_plate(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, strength: f32, alpha: f32) {
-    if ui.is_jelly() {
-        let c = texture::jelly_pale(ui.dark, ui.accent, if ui.dark { 0.5 } else { 0.62 });
-        texture::jelly_or_fill(ui, r, radius, c, 0.0, alpha);
-    } else {
-        ui.fill(r, radius, ui.accent, strength * alpha);
-    }
+    ui.fill(r, radius, ui.accent, strength * alpha);
 }
 
 /// The solid bar under the chosen row whose label turns white on it (a menu's highlight, a list's gliding selection), in
-/// `colour` (the accent, or red for a destructive entry): jelly in the `Jelly` texture. Fades with `alpha`.
+/// `colour` (the accent, or red for a destructive entry). Fades with `alpha`.
 pub fn selection_bar(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, colour: [f32; 3], alpha: f32) {
-    if ui.is_jelly() {
-        texture::jelly_or_fill(ui, r, radius, colour, 0.0, alpha);
-    } else {
-        ui.fill(r, radius, colour, 0.92 * alpha);
-    }
+    ui.fill(r, radius, colour, 0.92 * alpha);
 }
 
 // ------------------------------------------------------------------------------------------------------ seek bars
@@ -174,25 +165,13 @@ pub fn seek_bar(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill:
     let y = cy - h / 2.0;
     ui.fill([r[0], y, r[2], h], h / 2.0, [1.0; 3], 0.24 * alpha);
     let fw = (r[2] * value.clamp(0.0, 1.0)).max(0.0);
-    // jelly while the bar shows whole; over a film, fading with the other controls, it is flat
-    let jelly = ui.is_jelly() && alpha >= 0.98;
     if fw > 0.5 {
-        if jelly {
-            texture::jelly_flat(ui, [r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 1.0);
-        } else {
-            ui.fill([r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 0.98 * alpha);
-        }
+        ui.fill([r[0], y, fw, h], h / 2.0, fill.unwrap_or(ui.accent), 0.98 * alpha);
     }
     if grown > 0.05 {
         let d = r[3] * 2.0 + 2.0;
         let kx = r[0] + fw;
-        if jelly {
-            // the jelly knob swells in instead of fading in
-            let s = d * (0.45 + 0.55 * grown);
-            texture::jelly(ui, [kx - s / 2.0, cy - s / 2.0, s, s], s / 2.0, texture::jelly_white(ui.dark), 0.0);
-        } else {
-            ui.fill([kx - d / 2.0, cy - d / 2.0, d, d], d / 2.0, [1.0; 3], grown * alpha);
-        }
+        ui.fill([kx - d / 2.0, cy - d / 2.0, d, d], d / 2.0, [1.0; 3], grown * alpha);
     }
     Seek { hover, dragging, at }
 }
@@ -204,16 +183,10 @@ pub fn hline(ui: &mut Ui<'_>, r: [f32; 4]) {
     ui.fill(r, 0.0, ink, a);
 }
 
-/// A pale well behind a group of controls (a toolbar pill, a search box): in the `Jelly` texture a flat well with jelly's
-/// chromatic rim, in the others a faint wash of ink.
+/// A pale well behind a group of controls (a toolbar pill, a search box): a faint wash of ink.
 pub fn well(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
-    if ui.controls.kind == crate::style::ControlKind::Jelly {
-        let body = if ui.dark { [0.17, 0.18, 0.22] } else { [0.95, 0.955, 0.97] };
-        crate::ui::texture::jelly_well(ui, r, radius, body, 0.0);
-    } else {
-        let ink = ui.ink;
-        ui.fill(r, radius, ink, 0.065);
-    }
+    let ink = ui.ink;
+    ui.fill(r, radius, ink, 0.065);
 }
 
 /// A round button of coloured jelly, the material of the `Jelly` texture (the plates of the Memrium icons), `d` across and
@@ -335,20 +308,11 @@ fn wave_bar_with(ui: &mut Ui<'_>, r: [f32; 4], value: &mut f32, alpha: f32, fill
 /// `hovered` is whether the pointer is on it (for a row in a [`scroll_area`], ask [`Scrolled::hit`]).
 pub fn list_row(ui: &mut Ui<'_>, r: [f32; 4], radius: f32, key: u64, hovered: bool, selected: bool) {
     let wash = ui.ease(key, if hovered { 1.0 } else { 0.0 }, 22.0);
-    if let Some(s) = ui.style_rules() {
-        let (c, a) = ui.style_colour(if selected { &s.row_selected } else { &s.row_hover });
-        let a = a * if selected { 1.0 } else { wash };
-        if a > 0.001 {
-            ui.fill(r, radius, c, a);
-        }
-    } else if selected && ui.is_jelly() {
-        // pale accent jelly: the row's text stays in ink
-        let c = texture::jelly_pale(ui.dark, ui.accent, if ui.dark { 0.55 } else { 0.68 });
-        texture::jelly(ui, r, radius, c, wash);
-    } else if selected {
-        ui.fill(r, radius, ui.accent, 0.28);
-    } else if wash > 0.01 {
-        ui.fill(r, radius, ui.ink, 0.07 * wash);
+    let s = ui.style_rules();
+    let (c, a) = ui.style_colour(if selected { &s.row_selected } else { &s.row_hover });
+    let a = a * if selected { 1.0 } else { wash };
+    if a > 0.001 {
+        ui.fill(r, radius, c, a);
     }
 }
 
@@ -440,13 +404,13 @@ fn bar_draw(ui: &mut Ui<'_>, key: u64, track: [f32; 4], content: f32, viewport: 
     let lift = ui.ease(key + 3, if hot || dragging { 1.0 } else { 0.0 }, 18.0);
     let (len, pos) = thumb(track[3], content, viewport, shown);
     let styled = ui.style_rules();
-    let bw = styled.map_or(4.0, |s| s.scroll_width.clamp(2.0, BAR_ZONE - 5.0)) + 3.0 * lift;
+    let bw = styled.scroll_width.clamp(2.0, BAR_ZONE - 5.0) + 3.0 * lift;
     let x = track[0] + track[2] - 3.0 - bw;
     let ink = ui.ink;
     if lift > 0.01 {
         ui.fill([x, track[1], bw, track[3]], bw / 2.0, ink, 0.06 * lift);
     }
-    let (colour, alpha) = styled.map_or((ink, 0.26), |s| ui.style_colour(&s.scroll_colour));
+    let (colour, alpha) = ui.style_colour(&styled.scroll_colour);
     ui.fill([x, track[1] + pos, bw, len], bw / 2.0, colour, (alpha + 0.22 * lift).min(1.0));
 }
 

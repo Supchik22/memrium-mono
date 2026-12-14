@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 /// How the shell decorates windows: it decides what a program's own header looks like.
+/// The theme of a desktop that names none.
+pub const USUAL_THEME: &str = "keys";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Decor {
     #[default]
@@ -259,7 +262,8 @@ impl Appearance {
     /// Anything missing or malformed keeps its default.
     pub fn parse(text: &str) -> Appearance {
         let mut a = Appearance::default();
-        let Ok(t) = text.parse::<toml::Table>() else { return a };
+        // (a broken file is an empty one: the usual theme still goes on)
+        let t = text.parse::<toml::Table>().unwrap_or_default();
         if let Some(v) = t.get("dark").and_then(|v| v.as_bool()) {
             a.dark = v;
         }
@@ -293,33 +297,14 @@ impl Appearance {
         if let Some(v) = t.get("language").and_then(|v| v.as_str()) {
             a.language = v.to_string();
         }
-        if let Some(v) = t.get("controls").and_then(|v| v.as_str()) {
-            a.controls.kind = crate::style::ControlKind::parse(v);
-        }
         a.controls.depth = num("controls_depth").unwrap_or(a.controls.depth).clamp(0.0, 1.5);
         a.controls.round = num("controls_round").unwrap_or(a.controls.round).clamp(0.0, 1.0);
-        a.controls.thickness = num("controls_thickness").unwrap_or(a.controls.thickness).clamp(0.0, 1.0);
-        if let Some(v) = t.get("controls_flavour").and_then(|v| v.as_str()) {
-            a.controls.flavour = crate::style::Flavour::parse(v);
-        }
-        for (i, p) in crate::style::PARTS.iter().enumerate() {
-            if let Some(v) = t.get(&format!("controls_{}", p.0)).and_then(|v| v.as_str()) {
-                a.controls.parts[i] = crate::style::part_look(i, v);
-            }
-        }
-        if let Some(v) = t.get("controls_switch").and_then(|v| v.as_str()) {
-            a.controls.switch = crate::style::SwitchLook::parse(v);
-        }
-        if let Some(v) = t.get("controls_accent").and_then(|v| v.as_bool()) {
-            a.controls.accent_pick = v;
-        }
         if let Some(v) = t.get("controls_multi").and_then(|v| v.as_bool()) {
             a.controls.multi = v;
         }
-        // the chosen style file, when there is one, stands over the desktop's choice of controls
-        if let Some(sheet) = crate::stylesheet::active() {
-            a.controls = sheet.apply(a.controls);
-        }
+        // the theme: the chosen one, else the one the desktop's `controls = ` names
+        let usual = t.get("controls").and_then(|v| v.as_str()).unwrap_or(USUAL_THEME);
+        a.controls = crate::stylesheet::current(usual).apply(a.controls);
         a.chrome = Chrome::parse(&t);
         if let Some(v) = t.get("menubar").and_then(|v| v.as_bool()) {
             a.menubar = v;
@@ -339,7 +324,7 @@ impl Appearance {
         let thin = if self.opacity >= 0.999 { 0.0 } else if self.dark { 0.06 } else { 0.02 };
         let alpha = if self.opacity >= 0.999 { 1.0 } else { (self.opacity - thin).max(0.30) };
         // a style file may give the window a colour of its own
-        if let Some(c) = self.controls.sheet.and_then(|s| s.rules(self.dark).window_bg.as_ref()) {
+        if let Some(c) = self.controls.sheet.rules(self.dark).window_bg.as_ref() {
             return (c.resolve(self.accent, [0.0; 3]).0, alpha);
         }
         if self.dark {
@@ -385,8 +370,11 @@ mod tests {
 
     #[test]
     fn missing_or_broken_input_keeps_the_defaults() {
-        assert_eq!(Appearance::parse(""), Appearance::default());
-        assert_eq!(Appearance::parse("this is { not toml"), Appearance::default());
+        // (a theme is always put on; which one depends on what is chosen on this machine)
+        let mut usual = Appearance::default();
+        usual.controls = crate::stylesheet::current(USUAL_THEME).apply(usual.controls);
+        assert_eq!(Appearance::parse(""), usual);
+        assert_eq!(Appearance::parse("this is { not toml"), usual);
         let a = Appearance::parse("dark = 3\naccent = [1.0]\nopacity = 7\n");
         assert_eq!(a.accent, Appearance::default().accent);
         assert_eq!(a.opacity, 1.0, "clamped");

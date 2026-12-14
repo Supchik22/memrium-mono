@@ -21,6 +21,7 @@
 //! ```
 
 use super::*;
+use super::pip::{Grab, MARGIN, PIP};
 use crate::draw::Align;
 
 /// A dialog the program wants open.
@@ -87,8 +88,36 @@ pub fn alert(ui: &mut Ui, size: [f32; 2], host: &mut Host, icon: &str, heading: 
     pressed
 }
 
+/// What a further window is made of: a window of the desktop, or an overlay above all of them (picture-in-picture).
+enum Surf {
+    Window(Window),
+    Over(LayerSurface),
+}
+
+impl Surf {
+    fn wl_surface(&self) -> &wl_surface::WlSurface {
+        match self {
+            Surf::Window(w) => w.wl_surface(),
+            Surf::Over(l) => l.wl_surface(),
+        }
+    }
+
+    fn commit(&self) {
+        match self {
+            Surf::Window(w) => w.commit(),
+            Surf::Over(l) => l.commit(),
+        }
+    }
+}
+
 pub(super) struct Dialog {
-    window: Window,
+    window: Surf,
+    /// an overlay: its distances from the right and bottom edges of the screen, and what a press is doing to it
+    at: [i32; 2],
+    grab: Option<Grab>,
+    pressed_at: [f32; 2],
+    /// height to width, kept while a picture-in-picture is sized
+    shape: f32,
     pub(super) spec: DialogSpec,
     width: u32,
     height: u32,
@@ -150,7 +179,8 @@ impl<A: App + 'static> Runtime<A> {
     /// Open, replace and close dialogs as the program now wants them.
     pub(super) fn sync_dialogs(&mut self) {
         let want = self.app.dialogs();
-        let gone: Vec<u32> = self.dialogs.iter().filter(|d| !want.contains(&d.spec)).map(|d| d.spec.id).collect();
+        let pip = self.app.pip();
+        let gone: Vec<u32> = self.dialogs.iter().filter(|d| if d.spec.id == PIP { pip.is_none() } else { !want.contains(&d.spec) }).map(|d| d.spec.id).collect();
         for id in gone {
             self.close_dialog(id);
         }
@@ -159,24 +189,58 @@ impl<A: App + 'static> Runtime<A> {
                 self.open_dialog(spec);
             }
         }
+        if let Some(p) = pip {
+            if self.dialog_mut(PIP).is_none() {
+                self.open_dialog(DialogSpec::new(PIP, p.title, p.size));
+                self.schedule_dialog(PIP);
+            }
+        }
     }
 
     fn open_dialog(&mut self, spec: DialogSpec) {
         let (width, height) = spec.size;
         let Ok(pool) = SlotPool::new((width * height * 4) as usize, &self.shm) else { return };
         let surface = self.compositor_state.create_surface(&self.qh);
-        let window = self.xdg_shell.create_window(surface, WindowDecorations::RequestClient, &self.qh);
-        let viewport = self.viewporter.as_ref().map(|v| v.get_viewport(window.wl_surface(), &self.qh, ()));
-        let fractional = self.fractional_manager.as_ref().map(|m| m.get_fractional_scale(window.wl_surface(), &self.qh, DialogScale(spec.id)));
-        // over the main window, or over the dialog opened last (a question asked from the settings)
-        window.set_parent(Some(self.dialogs.last().map_or(&self.window, |d| &d.window)));
-        window.set_title(spec.title.clone());
-        window.set_app_id(self.app_id.clone());
-        window.set_min_size(Some(spec.size));
-        window.set_max_size(Some(spec.size));
-        window.commit();
+        let pip = spec.id == PIP;
+        let viewport = self.viewporter.as_ref().map(|v| v.get_viewport(&surface, &self.qh, ()));
+        let fractional = self.fractional_manager.as_ref().map(|m| m.get_fractional_scale(&surface, &self.qh, DialogScale(spec.id)));
+        let window = match self.layer_shell.as_ref().filter(|_| pip) {
+            Some(shell) => {
+                let over = shell.create_layer_surface(&self.qh, surface, OverLayer::Overlay, Some("chebrium-pip"), None);
+                over.set_anchor(Anchor::BOTTOM | Anchor::RIGHT);
+                over.set_margin(0, MARGIN, MARGIN, 0);
+                over.set_size(width, height);
+                over.set_keyboard_interactivity(KeyboardInteractivity::None);
+                over.commit();
+                Surf::Over(over)
+            }
+            None => {
+                let window = self.xdg_shell.create_window(surface, WindowDecorations::RequestClient, &self.qh);
+                window.set_title(spec.title.clone());
+                if pip {
+                    window.set_app_id(format!("{}.pip", self.app_id));
+                    window.set_min_size(Some((200, 112)));
+                } else {
+                    // over the main window, or over the dialog opened last (a question asked from the settings)
+                    let parent = self.dialogs.iter().rev().find_map(|d| match &d.window {
+                        Surf::Window(w) if d.spec.id != PIP => Some(w),
+                        _ => None,
+                    });
+                    window.set_parent(Some(parent.unwrap_or(&self.window)));
+                    window.set_app_id(self.app_id.clone());
+                    window.set_min_size(Some(spec.size));
+                    window.set_max_size(Some(spec.size));
+                }
+                window.commit();
+                Surf::Window(window)
+            }
+        };
         self.dialogs.push(Dialog {
             window,
+            at: [MARGIN, MARGIN],
+            grab: None,
+            pressed_at: [0.0; 2],
+            shape: height as f32 / width.max(1) as f32,
             width,
             height,
             scale: self.scale,
@@ -212,7 +276,11 @@ impl<A: App + 'static> Runtime<A> {
     /// The user shut a dialog (its close button, Esc, or the desktop).
     pub(super) fn dismiss_dialog(&mut self, id: u32) {
         self.close_dialog(id);
-        self.app.dialog_closed(id);
+        if id == PIP {
+            self.app.pip_closed();
+        } else {
+            self.app.dialog_closed(id);
+        }
         self.schedule();
         self.sync_dialogs();
     }
@@ -248,6 +316,16 @@ impl<A: App + 'static> Runtime<A> {
         }
     }
 
+    /// The desktop gives a picture-in-picture that is a window a new size: its proportions stay.
+    pub(super) fn pip_sized(&mut self, width: Option<u32>) {
+        if let Some(d) = self.dialog_mut(PIP) {
+            if let Some(w) = width {
+                d.width = w;
+                d.height = (w as f32 * d.shape).round().max(1.0) as u32;
+            }
+        }
+    }
+
     pub(super) fn dialog_configured(&mut self, id: u32) {
         let Some(d) = self.dialog_mut(id) else { return };
         d.configured = true;
@@ -255,20 +333,45 @@ impl<A: App + 'static> Runtime<A> {
     }
 
     pub(super) fn dialog_pointer(&mut self, id: u32, kind: &PointerEventKind, p: [f32; 2]) {
+        let qh = self.qh.clone();
         let Some(d) = self.dialog_mut(id) else { return };
         match *kind {
             PointerEventKind::Enter { .. } => {
                 d.shown_cursor = None;
                 d.state.pointer_move(p);
             }
-            PointerEventKind::Motion { .. } => d.state.pointer_move(p),
+            PointerEventKind::Motion { .. } => {
+                d.state.pointer_move(p);
+                // (one step per frame: until the last one is on the screen the pointer's place says nothing new)
+                if let (Some(grab), false, Surf::Over(over)) = (d.grab, d.frame_pending, &d.window) {
+                    match grab {
+                        Grab::Move(from) => {
+                            d.at = [(d.at[0] - (p[0] - from[0]).round() as i32).max(0), (d.at[1] - (p[1] - from[1]).round() as i32).max(0)];
+                            over.set_margin(0, d.at[0], d.at[1], 0);
+                            let surface = over.wl_surface().clone();
+                            surface.frame(&qh, surface.clone());
+                            over.commit();
+                            d.frame_pending = true;
+                        }
+                        Grab::Size(from) => {
+                            let width = (d.width as f32 - (p[0] - from[0])).round().clamp(200.0, 1600.0);
+                            d.width = width as u32;
+                            d.height = (width * d.shape).round().max(1.0) as u32;
+                            over.set_size(d.width, d.height);
+                            d.dirty = true;
+                        }
+                    }
+                }
+            }
             PointerEventKind::Leave { .. } => d.state.pointer_move([-1000.0; 2]),
             PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                 d.state.pointer_down(p);
+                d.pressed_at = p;
                 d.input = true;
             }
             PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
                 d.state.pointer_up();
+                d.grab = None;
                 d.input = true;
             }
             PointerEventKind::Axis { vertical, .. } => {
@@ -297,6 +400,15 @@ impl<A: App + 'static> Runtime<A> {
     }
 
     fn draw_dialog(&mut self, id: u32) {
+        if id == PIP {
+            // a hidden main window draws nothing, and so reads nothing: what arrived is read here
+            self.app.tick(&mut self.host);
+            if self.app.pip().is_none() {
+                self.close_dialog(PIP);
+                self.schedule();
+                return;
+            }
+        }
         let Some(d) = self.dialogs.iter_mut().find(|d| d.spec.id == id) else { return };
         d.dirty = false;
         d.host.appearance = self.host.appearance.clone();
@@ -322,13 +434,27 @@ impl<A: App + 'static> Runtime<A> {
         let size = [d.width as f32, d.height as f32];
         let mut recorder = Recorder::new(&mut self.gfx, fs);
         let mut ui = Ui::new(&mut recorder, &mut d.state, style, dt);
-        self.app.draw_dialog(id, &mut ui, size, &mut d.host);
+        if id == PIP {
+            self.app.draw_pip(&mut ui, size, &mut d.host);
+        } else {
+            self.app.draw_dialog(id, &mut ui, size, &mut d.host);
+        }
         let seen = ui.edit_seen;
         let cmds = recorder.cmds;
-        if std::mem::take(&mut d.host.drag) {
-            if let Some(seat) = &self.seat {
-                d.window.move_(seat, self.serial);
+        let (drag, resize) = (std::mem::take(&mut d.host.drag), d.host.resize.take());
+        match &d.window {
+            Surf::Window(window) => {
+                if let Some(seat) = &self.seat {
+                    if let Some(edge) = resize {
+                        window.resize(seat, self.serial, edge.raw());
+                    } else if drag {
+                        window.move_(seat, self.serial);
+                    }
+                }
             }
+            Surf::Over(_) if resize.is_some() => d.grab = Some(Grab::Size(d.pressed_at)),
+            Surf::Over(_) if drag => d.grab = Some(Grab::Move(d.pressed_at)),
+            Surf::Over(_) => {}
         }
         // the pointer's shape, while it is here
         let want = d.host.cursor.unwrap_or(d.state.cursor);

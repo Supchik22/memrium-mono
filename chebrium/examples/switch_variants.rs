@@ -3,7 +3,7 @@
 use chebrium::canvas::Canvas;
 use chebrium::draw::Align;
 use chebrium::soft::{Gfx, SoftDraw};
-use chebrium::style::{ControlKind, Controls, Style};
+use chebrium::style::{Controls, Style};
 use chebrium::ui::{State, Ui};
 
 const W: usize = 560;
@@ -101,7 +101,7 @@ fn render(dark: bool, accent: [f32; 3], path: &std::path::Path) {
         let mut canvas = Canvas::new(&mut buf, pw, ph);
         let mut painter = SoftDraw::new(&mut canvas, &mut gfx).scaled(scale);
         let dt = st.begin_frame();
-        let style = Style::new(dark, accent).with_controls(Controls { kind: ControlKind::Jelly, ..Controls::default() });
+        let style = Style::new(dark, accent).with_controls(chebrium::stylesheet::theme("jelly").apply(Controls::default()));
         let mut ui = Ui::new(&mut painter, &mut st, style, dt);
         let (bg, ink) = (if dark { [0.10, 0.105, 0.13] } else { [0.975, 0.977, 0.985] }, ui.ink);
         ui.fill([0.0, 0.0, W as f32, h as f32], 0.0, bg, 1.0);

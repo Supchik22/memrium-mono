@@ -189,7 +189,7 @@ pub fn controls(ui: &mut Ui<'_>, host: &mut Host, x0: f32, x1: f32, cy: f32, alp
         }
     };
     let any_hover = buttons.iter().any(|(_, r)| ui.hit(*r)) && alpha > 0.3;
-    let jelly = ui.is_jelly() || themed.is_some_and(|c| c.jelly);
+    let jelly = themed.is_some_and(|c| c.jelly);
     // (dots grow into buttons while the pointer is over any of them)
     let grow_key = ui.id() * 64 + 63;
     let grow = ui.ease(grow_key, if any_hover { 1.0 } else { 0.0 }, 22.0);

@@ -3,7 +3,7 @@
 //!   cargo run -p chebrium --release --example jelly_compare -- REF.png OUT_DIR
 use chebrium::canvas::Canvas;
 use chebrium::soft::{Gfx, SoftDraw};
-use chebrium::style::{ControlKind, Controls, Style};
+use chebrium::style::{Controls, Style};
 use chebrium::ui::{State, Ui};
 
 fn main() {
@@ -37,7 +37,7 @@ fn main() {
         let mut canvas = Canvas::new(&mut buf, w, h);
         let mut painter = SoftDraw::new(&mut canvas, &mut gfx);
         let dt = st.begin_frame();
-        let style = Style::new(false, colour).with_controls(Controls { kind: ControlKind::Jelly, ..Controls::default() });
+        let style = Style::new(false, colour).with_controls(chebrium::stylesheet::theme("jelly").apply(Controls::default()));
         let mut ui = Ui::new(&mut painter, &mut st, style, dt);
         ui.mouse = [-100.0, -100.0];
         chebrium::widgets::jelly_button(&mut ui, cx, cy, d, "", Some(colour), 1.0);

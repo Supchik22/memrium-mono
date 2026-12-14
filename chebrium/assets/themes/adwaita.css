@@ -1,0 +1,17 @@
+/* Adwaita: rounded squares, tenths of ink, nothing raised. */
+
+* { roundness: 35%; }
+slider { look: adwaita; }
+switch { look: classic; }
+
+button       { background: alpha(text, 10%); }
+button:hover { background: alpha(text, 15%); }
+field        { background: alpha(text, 10%); }
+field:focus  { border: 2px accent; }
+check        { background: alpha(text, 15%); border: none; }
+container    { background: alpha(text, 5%); border: none; radius: 12px; }
+bed          { background: alpha(text, 7%); }
+
+segmented          { background: alpha(text, 10%); }
+segmented:selected { background: alpha(text, 14%); }
+segmented:selected { color: text; }

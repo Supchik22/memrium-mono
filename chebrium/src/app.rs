@@ -30,6 +30,8 @@ use crate::theme::Appearance;
 use crate::dmabuf::{Foreign, ForeignLayer, News, Surfaces};
 use crate::shadow::WindowShadow;
 mod dialog;
+mod pip;
+pub use pip::{controls as pip_controls, PipAction, PipSpec};
 pub use dialog::{alert, DialogSpec};
 use dialog::Dialog;
 use wayland_protocols_plasma::shadow::client::{org_kde_kwin_shadow::OrgKdeKwinShadow, org_kde_kwin_shadow_manager::OrgKdeKwinShadowManager};
@@ -55,6 +57,7 @@ use smithay_client_toolkit::{
         Capability, SeatHandler, SeatState,
     },
     shell::{
+        wlr_layer::{Anchor, KeyboardInteractivity, Layer as OverLayer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
         xdg::{
             window::{Window, WindowConfigure, WindowDecorations, WindowHandler},
             XdgShell,
@@ -367,6 +370,13 @@ pub trait App {
 
     /// The user shut a dialog: stop asking for it.
     fn dialog_closed(&mut self, _id: u32) {}
+    /// The picture-in-picture the program wants open now (see [`PipSpec`]), asked like `dialogs`.
+    fn pip(&mut self) -> Option<PipSpec> {
+        None
+    }
+    fn draw_pip(&mut self, _ui: &mut Ui, _size: [f32; 2], _host: &mut Host) {}
+    /// The user shut it: the program stops wanting it.
+    fn pip_closed(&mut self) {}
 
     /// Called once when the window is set up: keep the waker if other threads will need it.
     fn start(&mut self, _waker: Waker) {}
@@ -543,6 +553,7 @@ struct Runtime<A: App> {
     /// what another window is made of
     compositor_state: CompositorState,
     xdg_shell: XdgShell,
+    layer_shell: Option<LayerShell>,
     fractional_manager: Option<WpFractionalScaleManagerV1>,
     app_id: String,
     dialogs: Vec<Dialog>,
@@ -1341,6 +1352,9 @@ impl<A: App + 'static> WindowHandler for Runtime<A> {
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &Window, configure: WindowConfigure, _: u32) {
         if let Some(id) = self.dialog_of(window.wl_surface()) {
+            if id == u32::MAX {
+                self.pip_sized(configure.new_size.0.map(|v| v.get()));
+            }
             self.dialog_configured(id);
             return;
         }
@@ -1693,6 +1707,21 @@ delegate_keyboard!(@<A: App + 'static> Runtime<A>);
 delegate_pointer!(@<A: App + 'static> Runtime<A>);
 delegate_xdg_shell!(@<A: App + 'static> Runtime<A>);
 delegate_xdg_window!(@<A: App + 'static> Runtime<A>);
+smithay_client_toolkit::delegate_layer!(@<A: App + 'static> Runtime<A>);
+
+impl<A: App + 'static> LayerShellHandler for Runtime<A> {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, over: &LayerSurface) {
+        if let Some(id) = self.dialog_of(over.wl_surface()) {
+            self.dismiss_dialog(id);
+        }
+    }
+
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, over: &LayerSurface, _: LayerSurfaceConfigure, _: u32) {
+        if let Some(id) = self.dialog_of(over.wl_surface()) {
+            self.dialog_configured(id);
+        }
+    }
+}
 delegate_registry!(@<A: App + 'static> Runtime<A>);
 
 /// Open the window and run until it is closed. Panics when there is no Wayland display.
@@ -1801,6 +1830,7 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
         foreign: ForeignLayer::new(DmabufState::new(&globals, &qh)),
         compositor_state: compositor,
         xdg_shell,
+        layer_shell: LayerShell::bind(&globals, &qh).ok(),
         fractional_manager,
         app_id: config.app_id.clone(),
         dialogs: Vec::new(),

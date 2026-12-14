@@ -22,6 +22,8 @@ button               { background: alpha(text, 8%); color: text; }
 button:hover         { background: alpha(text, 14%); }
 button.primary       { background: alpha(primary, 90%); color: white; }
 button.primary:hover { background: primary; }
+/* destroys something: here `accent` is the danger colour */
+button.danger        { background: accent; }
 
 slider      { look: disc; rail: 10px; color: primary; bed: bed; }
 slider knob { size: 16px; gap: 3px; }
@@ -44,6 +46,10 @@ row:hover    { background: alpha(text, 7%); }
 row:selected { background: alpha(primary, 28%); }
 
 scrollbar { color: alpha(text, 28%); width: 4px; }
+
+/* the sunk bed of a tab bar or a rail, and the knob of a slider or switch */
+bed  { background: container; }
+knob { background: white; shadow: 0px 1px 3px alpha(black, 28%); }
 
 segmented          { background: alpha(text, 22%); }
 segmented:selected { background: primary; color: white; }

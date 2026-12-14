@@ -1,83 +1,9 @@
 //! The few colours every widget needs, and how the controls (switches, sliders, segmented pickers) are built.
 
-/// How the controls look: what they are made of. The shapes are the same in every kind (roundness and thickness are separate
-/// settings); only the texture changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ControlKind {
-    /// domed keys with a pale ring, sunk grooves: like the keys of a pocket calculator
-    #[default]
-    Keys,
-    /// flat fills
-    Flat,
-    /// ink and paper: ring knobs, pale beds, outlined fields and cards; the accent for what is on or chosen (with a graphite accent it is
-    /// plain black and white)
-    Mono,
-    /// jelly, like the plates of the Memrium icons: a body light at the top and deep at the bottom, light coming through
-    /// its lower edge, a soft shadow in its own colour; the accent for what is on or chosen, white jelly for the rest
-    Jelly,
-}
-
-impl ControlKind {
-    pub const ALL: [ControlKind; 4] = [ControlKind::Keys, ControlKind::Flat, ControlKind::Mono, ControlKind::Jelly];
-
-    /// The name it has in the look file the shell writes (`controls = "glass"`).
-    pub fn name(self) -> &'static str {
-        match self {
-            ControlKind::Keys => "keys",
-            ControlKind::Flat => "flat",
-            ControlKind::Mono => "mono",
-            ControlKind::Jelly => "jelly",
-        }
-    }
-
-    /// The kind a name stands for; an unknown one is `Keys`.
-    pub fn parse(s: &str) -> ControlKind {
-        // (the removed textures become Jelly, the look they were most often swapped for)
-        let s = if matches!(s, "glass" | "soft" | "pearl" | "frost") { "jelly" } else { s };
-        ControlKind::ALL.into_iter().find(|k| k.name() == s).unwrap_or_default()
-    }
-}
-
-/// A signature on top of the `Mono` texture: the same ring knobs, pale beds and outlines, with one idea added. Other textures ignore it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Flavour {
-    #[default]
-    Plain,
-    /// what is on glows in the accent (a soft light round the filled track, the chosen segment, the primary button)
-    Halo,
-    /// every outline is a hairline lit from above: light on its upper edge, fading below
-    Edge,
-    /// the accent drifts in hue along what it fills (a track, a button), like an aurora
-    Aurora,
-    /// neutral controls are outlines only (a ring button, a ring switch, an outlined card); the accent stays solid
-    Line,
-    /// the greys take a hint of the accent: beds, rings, outlines and neutral buttons
-    Tint,
-}
-
-impl Flavour {
-    pub const ALL: [Flavour; 6] = [Flavour::Plain, Flavour::Halo, Flavour::Edge, Flavour::Aurora, Flavour::Line, Flavour::Tint];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Flavour::Plain => "plain",
-            Flavour::Halo => "halo",
-            Flavour::Edge => "edge",
-            Flavour::Aurora => "aurora",
-            Flavour::Line => "line",
-            Flavour::Tint => "tint",
-        }
-    }
-
-    pub fn parse(s: &str) -> Flavour {
-        Flavour::ALL.into_iter().find(|f| f.name() == s).unwrap_or_default()
-    }
-}
-
 /// How an on / off switch is drawn: as the texture draws it, or in a look of its own over any texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitchLook {
-    /// what the control texture makes of it
+    /// a groove and a knob, as the theme makes them
     #[default]
     Texture,
     /// a pill with a white round knob and a shadow
@@ -122,19 +48,12 @@ impl SwitchLook {
     }
 }
 
-/// The parts of a theme that can be drawn in more than one look, apart from the texture: (key, title, the looks as
-/// (name, label)). Look 0 of each is "as the texture draws it". `Controls::parts` holds the chosen look of each, in this order.
-pub const PARTS: [(&str, &str, &[(&str, &str)]); 5] = [
-    ("slider", "Sliders", &[("texture", "Texture"), ("handle", "Handle"), ("hairline", "Hairline"), ("volume", "Volume"), ("bead", "Bead"), ("glow", "Glow"), ("disc", "Disc"), ("adwaita", "Adwaita"), ("drop", "Drop"), ("wave", "Wave"), ("comb", "Comb"), ("beads", "Beads"), ("arc", "Arc"), ("ink", "Ink")]),
-    ("check", "Check boxes", &[("texture", "Texture"), ("square", "Square"), ("round", "Round"), ("tick", "Tick"), ("soft", "Soft"), ("adwaita", "Adwaita")]),
-    ("radio", "Radio buttons", &[("texture", "Texture"), ("dot", "Dot"), ("ring", "Ring"), ("solid", "Solid")]),
-    ("button", "Buttons", &[("texture", "Texture"), ("flat", "Flat"), ("outline", "Outline"), ("tint", "Tint"), ("lift", "Lift"), ("adwaita", "Adwaita")]),
-    ("field", "Text fields", &[("texture", "Texture"), ("underline", "Underline"), ("outline", "Outline"), ("filled", "Filled"), ("adwaita", "Adwaita")]),
-];
+/// The shapes a slider can have, as (name in a theme, label). `Controls::slider` is an index here.
+pub const SLIDERS: [(&str, &str); 14] = [("texture", "Plain"), ("handle", "Handle"), ("hairline", "Hairline"), ("volume", "Volume"), ("bead", "Bead"), ("glow", "Glow"), ("disc", "Disc"), ("adwaita", "Adwaita"), ("drop", "Drop"), ("wave", "Wave"), ("comb", "Comb"), ("beads", "Beads"), ("arc", "Arc"), ("ink", "Ink")];
 
-/// The index of the look called `name` for part `part` of [`PARTS`] (0, the texture's, when there is none).
-pub fn part_look(part: usize, name: &str) -> u8 {
-    PARTS.get(part).and_then(|p| p.2.iter().position(|l| l.0 == name)).unwrap_or(0) as u8
+/// The index of the slider shape called `name` (0 when there is none).
+pub fn slider_shape(name: &str) -> u8 {
+    SLIDERS.iter().position(|l| l.0 == name).unwrap_or(0) as u8
 }
 
 /// The red of destructive buttons and errors unless the theme says otherwise.
@@ -195,34 +114,27 @@ impl Tone {
     }
 }
 
+/// How the controls look: the theme, and what the user turns on top of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controls {
-    pub kind: ControlKind,
-    /// 0 .. 1: how much the keys stand out (their shadow and the dome of their face)
+    /// 0 .. 1.5: how much the theme's shadows and fades stand out
     pub depth: f32,
-    /// 0 .. 1: how round the corners are (0 nearly square, 1 pills and discs)
+    /// 0 .. 1: how round the corners are, as a share of the theme's own roundness
     pub round: f32,
-    /// the chosen segment is in the accent colour (instead of a light key)
-    pub accent_pick: bool,
     /// several accent colours by context (switches green, a battery green or amber, a warning orange ...), the main one
     /// staying the accent
     pub multi: bool,
-    /// 0 .. 1: how thick switches and sliders are: 0 slim (a low track, a knob squashed into a short pill), 1 the full
-    /// round size
-    pub thickness: f32,
-    /// the idea added to `Mono`
-    pub flavour: Flavour,
-    /// how switches are drawn
+    /// the shape of switches (the theme's)
     pub switch: SwitchLook,
-    /// the look chosen for each of [`PARTS`]
-    pub parts: [u8; 5],
-    /// the style file the controls take their colours and measures from (see `stylesheet`); none: the looks above
-    pub sheet: Option<&'static crate::stylesheet::Sheet>,
+    /// the shape of sliders (the theme's), an index in [`SLIDERS`]
+    pub slider: u8,
+    /// the theme: what every surface is made of (see `stylesheet`)
+    pub sheet: &'static crate::stylesheet::Sheet,
 }
 
 impl Default for Controls {
     fn default() -> Controls {
-        Controls { kind: ControlKind::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: Flavour::Plain, switch: SwitchLook::Drop, parts: [0; 5], sheet: None }
+        crate::stylesheet::Sheet::memrium().apply(Controls { depth: 1.0, round: 1.0, multi: false, switch: SwitchLook::Drop, slider: 0, sheet: crate::stylesheet::Sheet::memrium() })
     }
 }
 
@@ -233,14 +145,9 @@ impl Controls {
         if self.multi || tone == Tone::Danger { tone.colour(accent) } else { accent }
     }
 
-    /// `slim` at thickness 0, `full` at 1.
-    pub fn thick(&self, slim: f32, full: f32) -> f32 {
-        slim + (full - slim) * self.thickness.clamp(0.0, 1.0)
-    }
-
     /// A corner radius that is `full` at roundness 1 and a squarer one below it.
     pub fn radius(&self, full: f32) -> f32 {
-        full * (0.28 + 0.72 * self.round.clamp(0.0, 1.0))
+        full * (0.28 + 0.72 * (self.round * self.sheet.rules(false).roundness).clamp(0.0, 1.0))
     }
 }
 
@@ -255,7 +162,7 @@ pub struct Style {
 
 impl Style {
     pub fn new(dark: bool, accent: [f32; 3]) -> Style {
-        let ink = if dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
+        let ink = crate::design::ink(accent, dark);
         Style { dark, ink, accent, controls: Controls::default() }
     }
 

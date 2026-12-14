@@ -131,6 +131,26 @@ by the Qt style; `cargo run -p chebrium --example style_export` prints them) and
 follow at the desktop's next change of look. The looks drawn by code (drop, wave and the rest) are Chebrium's only: GTK
 has a small dot in a pale track for a switch, Qt Widgets has no switch.
 
+### Themes and surfaces
+
+Every look is a theme file; no theme is drawn by code of its own. The toolkit carries `memrium` (the base every other
+one is laid over), `keys`, `flat`, `mono`, `jelly` and `adwaita` (`assets/themes/`); more are read from the style folders.
+Settings → Controls shows them all as tiles, each drawn with its own widgets.
+
+A surface is a shadow, a line round it and a fill:
+
+```css
+button {
+    background: gradient(white, rgb(237, 240, 245));   /* or one colour */
+    border: 2.5px white;                               /* width and colour or gradient; `none` */
+    shadow: 0px 3px 0px alpha(black, 22%);             /* x (unused), down, blur, colour; `none` */
+}
+```
+
+This holds for `button`, `button.primary`, `field`, `check`, `container`, `bed` (under a tab bar, a rail, a switch),
+`segmented`, `knob` and their states. The Depth setting scales shadows and gradients, Roundness scales the theme's own
+`roundness`.
+
 ## Rules
 
 1. One accent. Everything else is a tone of the surface.

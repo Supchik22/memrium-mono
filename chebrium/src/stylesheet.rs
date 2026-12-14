@@ -41,6 +41,31 @@ impl Colour {
     }
 }
 
+/// A colour, or a fade from `top` to `bottom`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paint {
+    pub top: Colour,
+    pub bottom: Colour,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shadow {
+    pub y: f32,
+    pub blur: f32,
+    pub colour: Colour,
+}
+
+/// How one kind of surface is made: its shadow, the line round it and what fills it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Boxed {
+    pub background: Option<Paint>,
+    pub border: Option<(f32, Paint)>,
+    pub shadow: Option<Shadow>,
+}
+
+/// The selectors that are surfaces.
+const BOXES: [&str; 18] = ["button.danger", "button.danger:hover", "button", "button:hover", "button.primary", "button.primary:hover", "field", "field:hover", "field:focus", "check", "check:checked", "container", "bed", "segmented", "segmented:selected", "knob", "row:hover", "row:selected"];
+
 /// Everything a style says, for one of light and dark.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rules {
@@ -97,6 +122,8 @@ pub struct Rules {
     pub font: String,
     /// looks for particular places (`slider.volume { }`): see [`crate::ui::Ui::place`]
     pub places: Vec<Place>,
+    /// the surfaces, by selector
+    pub boxes: HashMap<String, Boxed>,
 }
 
 /// What a style says about the slider and the switch of one place in a program.
@@ -116,6 +143,22 @@ pub struct Sheet {
 
 const BUILT_IN: &str = include_str!("../assets/memrium.css");
 
+/// The themes the toolkit carries: what each says is laid over the built-in one.
+pub const THEMES: [(&str, &str); 5] = [
+    ("keys", include_str!("../assets/themes/keys.css")),
+    ("flat", include_str!("../assets/themes/flat.css")),
+    ("mono", include_str!("../assets/themes/mono.css")),
+    ("jelly", include_str!("../assets/themes/jelly.css")),
+    ("adwaita", include_str!("../assets/themes/adwaita.css")),
+];
+
+fn built_in(name: &str) -> Option<&'static str> {
+    if name == BASE {
+        return Some(BUILT_IN);
+    }
+    THEMES.iter().find(|t| t.0 == name).map(|t| t.1)
+}
+
 impl Sheet {
     /// The built-in Memrium Design.
     pub fn memrium() -> &'static Sheet {
@@ -127,7 +170,7 @@ impl Sheet {
     pub fn parse(css: &str) -> (Sheet, Vec<String>) {
         let mut warnings = Vec::new();
         let blank = Colour::Text;
-        let empty = Rules { roundness: 1.0, button: blank.clone(), button_text: blank.clone(), button_hover: blank.clone(), primary: Colour::Accent, primary_text: blank.clone(), primary_hover: Colour::Accent, slider: 0, rail: 10.0, slider_colour: Colour::Accent, bed: blank.clone(), knob: 16.0, gap: 3.0, switch: SwitchLook::Drop, container: blank.clone(), border: blank.clone(), radius: 22.0, check_bg: blank.clone(), check_border: blank.clone(), check_on: blank.clone(), check_mark: blank.clone(), check_radius: 8.0, field_bg: blank.clone(), field_hover: blank.clone(), field_focus: blank.clone(), field_radius: 8.0, menu_bg: blank.clone(), menu_border: blank.clone(), menu_selected: blank.clone(), menu_radius: 8.0, row_hover: blank.clone(), row_selected: blank.clone(), scroll_colour: blank.clone(), scroll_width: 8.0, segment_bg: blank.clone(), segment_selected: blank.clone(), segment_text: blank.clone(), window_bg: None, button_border: None, button_border_hover: None, field_border: None, knob_colour: None, knob_border: None, check_on_border: None, motion: 1.0, font: String::new(), places: Vec::new() };
+        let empty = Rules { roundness: 1.0, button: blank.clone(), button_text: blank.clone(), button_hover: blank.clone(), primary: Colour::Accent, primary_text: blank.clone(), primary_hover: Colour::Accent, slider: 0, rail: 10.0, slider_colour: Colour::Accent, bed: blank.clone(), knob: 16.0, gap: 3.0, switch: SwitchLook::Drop, container: blank.clone(), border: blank.clone(), radius: 22.0, check_bg: blank.clone(), check_border: blank.clone(), check_on: blank.clone(), check_mark: blank.clone(), check_radius: 8.0, field_bg: blank.clone(), field_hover: blank.clone(), field_focus: blank.clone(), field_radius: 8.0, menu_bg: blank.clone(), menu_border: blank.clone(), menu_selected: blank.clone(), menu_radius: 8.0, row_hover: blank.clone(), row_selected: blank.clone(), scroll_colour: blank.clone(), scroll_width: 8.0, segment_bg: blank.clone(), segment_selected: blank.clone(), segment_text: blank.clone(), window_bg: None, button_border: None, button_border_hover: None, field_border: None, knob_colour: None, knob_border: None, check_on_border: None, motion: 1.0, font: String::new(), places: Vec::new(), boxes: HashMap::new() };
         let mut sheet = Sheet { light: empty.clone(), dark: empty };
         // the built-in first, so a file only says what it changes
         let own = css != BUILT_IN;
@@ -217,17 +260,11 @@ impl Sheet {
         if dark { &self.dark } else { &self.light }
     }
 
-    /// `base` with this style's looks. A program may still change them afterwards (`Ui::variant`).
+    /// `base` with this theme on. What the user turns (depth, roundness, accents) stays as it is.
     pub fn apply(&'static self, mut base: Controls) -> Controls {
-        let r = &self.light;
-        base.kind = crate::style::ControlKind::Flat;
-        base.depth = 0.0;
-        base.thickness = 1.0;
-        base.round = r.roundness;
-        base.parts[0] = r.slider;
-        base.parts[3] = 1;
-        base.switch = r.switch;
-        base.sheet = Some(self);
+        base.slider = self.light.slider;
+        base.switch = self.light.switch;
+        base.sheet = self;
         base
     }
 }
@@ -312,6 +349,85 @@ fn set(r: &mut Rules, selector: &str, key: &str, value: &str, names: &HashMap<St
     if let Some((widget, place)) = selector.split_once('.').filter(|(w, p)| (*w == "slider" || *w == "switch") && !p.is_empty()) {
         return set_place(r, widget, place, key, value, names);
     }
+    if BOXES.contains(&selector) && matches!(key, "background" | "border" | "shadow") {
+        return set_box(r, selector, key, value, names);
+    }
+    set_plain(r, selector, key, value, names)
+}
+
+/// A paint: a colour, or `gradient(top, bottom)`.
+fn paint(value: &str, names: &HashMap<String, String>) -> Option<Paint> {
+    if let Some(a) = call(value, "gradient") {
+        let [top, bottom] = <[&str; 2]>::try_from(a).ok()?;
+        return Some(Paint { top: colour(top, names, 0)?, bottom: colour(bottom, names, 0)? });
+    }
+    colour(value, names, 0).map(|c| Paint { top: c.clone(), bottom: c })
+}
+
+fn px(text: &str) -> Option<f32> {
+    text.strip_suffix("px")?.parse().ok().filter(|v: &f32| (0.0..=60.0).contains(v))
+}
+
+/// `background: <paint>`, `border: [<width>px] <paint>`, `shadow: <x> <y> <blur> <colour>`; `none` takes one away.
+fn set_box(r: &mut Rules, selector: &str, key: &str, value: &str, names: &HashMap<String, String>) -> bool {
+    let mut b = r.boxes.get(selector).cloned().unwrap_or_default();
+    match key {
+        "background" => {
+            let Some(p) = paint(value, names) else { return false };
+            b.background = Some(p);
+        }
+        "border" if value == "none" => b.border = None,
+        "border" => {
+            let (width, rest) = value.split_once(' ').and_then(|(w, rest)| Some((px(w)?, rest.trim()))).unwrap_or((1.0, value));
+            let Some(p) = paint(rest, names) else { return false };
+            b.border = Some((width, p));
+        }
+        _ if value == "none" => b.shadow = None,
+        _ => {
+            let mut words = value.splitn(4, ' ');
+            let (Some(_), Some(y), Some(blur), Some(rest)) = (words.next(), words.next().and_then(px), words.next().and_then(px), words.next()) else { return false };
+            let Some(c) = colour(rest.trim(), names, 0) else { return false };
+            b.shadow = Some(Shadow { y, blur, colour: c });
+        }
+    }
+    r.boxes.insert(selector.to_string(), b);
+    // (what reads single colours, the Qt style among them, takes the top of a fade)
+    if key != "shadow" {
+        let paint = if key == "border" { r.boxes[selector].border.as_ref().map(|b| b.1.top.clone()) } else { r.boxes[selector].background.as_ref().map(|p| p.top.clone()) };
+        if let Some(c) = paint {
+            set_colour(r, selector, key, c);
+        }
+    }
+    true
+}
+
+fn set_colour(r: &mut Rules, selector: &str, key: &str, c: Colour) {
+    match (selector, key) {
+        ("check", "background") => r.check_bg = c,
+        ("check", "border") => r.check_border = c,
+        ("check:checked", "background") => r.check_on = c,
+        ("check:checked", "border") => r.check_on_border = Some(c),
+        ("field", "background") => r.field_bg = c,
+        ("field", "border") => r.field_border = Some(c),
+        ("field:hover", "background") => r.field_hover = c,
+        ("field:focus", "border") => r.field_focus = c,
+        ("row:hover", "background") => r.row_hover = c,
+        ("row:selected", "background") => r.row_selected = c,
+        ("segmented", "background") => r.segment_bg = c,
+        ("segmented:selected", "background") => r.segment_selected = c,
+        ("button", "background") => r.button = c,
+        ("button", "border") => r.button_border = Some(c),
+        ("button:hover", "background") => r.button_hover = c,
+        ("button:hover", "border") => r.button_border_hover = Some(c),
+        ("button.primary", "background") => r.primary = c,
+        ("button.primary:hover", "background") => r.primary_hover = c,
+        ("container", "background") => r.container = c,
+        ("container", "border") => r.border = c,
+        _ => {}
+    }
+}
+
+fn set_plain(r: &mut Rules, selector: &str, key: &str, value: &str, names: &HashMap<String, String>) -> bool {
     let percent = |slot: &mut f32| value.strip_suffix('%').and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.0..=1000.0).contains(v)).map(|v| *slot = v / 100.0).is_some();
     let optional = |slot: &mut Option<Colour>| colour(value, names, 0).map(|c| *slot = Some(c)).is_some();
     let colour = |slot: &mut Colour| colour(value, names, 0).map(|c| *slot = c).is_some();
@@ -365,7 +481,7 @@ fn set(r: &mut Rules, selector: &str, key: &str, value: &str, names: &HashMap<St
         ("button.primary", "background") => colour(&mut r.primary),
         ("button.primary", "color") => colour(&mut r.primary_text),
         ("button.primary:hover", "background") => colour(&mut r.primary_hover),
-        ("slider", "look") => crate::style::PARTS[0].2.iter().position(|l| l.0 == value).map(|i| r.slider = i as u8).is_some(),
+        ("slider", "look") => crate::style::SLIDERS.iter().position(|l| l.0 == value).map(|i| r.slider = i as u8).is_some(),
         ("slider", "rail") => number(&mut r.rail, "px"),
         ("slider", "color") => colour(&mut r.slider_colour),
         ("slider", "bed") => colour(&mut r.bed),
@@ -382,7 +498,7 @@ fn set(r: &mut Rules, selector: &str, key: &str, value: &str, names: &HashMap<St
 fn set_place(r: &mut Rules, widget: &str, name: &str, key: &str, value: &str, names: &HashMap<String, String>) -> bool {
     let mut place = r.places.iter().find(|p| p.name == name).cloned().unwrap_or_else(|| Place { name: name.into(), ..Place::default() });
     let understood = match (widget, key) {
-        ("slider", "look") => crate::style::PARTS[0].2.iter().position(|l| l.0 == value).map(|i| place.slider = Some(i as u8)).is_some(),
+        ("slider", "look") => crate::style::SLIDERS.iter().position(|l| l.0 == value).map(|i| place.slider = Some(i as u8)).is_some(),
         ("slider", "color") => colour(value, names, 0).map(|c| place.colour = Some(c)).is_some(),
         ("switch", "look") => SwitchLook::ALL.into_iter().find(|l| l.name() == value).map(|l| place.switch = Some(l)).is_some(),
         _ => false,
@@ -456,11 +572,9 @@ fn colour(text: &str, names: &HashMap<String, String>, depth: u8) -> Option<Colo
     names.get(text).and_then(|v| colour(v, names, depth + 1))
 }
 
-/// The style other toolkits should wear: the chosen one, else Memrium Design when the desktop's controls are its own
-/// (flat, with the disc slider, as the preset sets them).
-pub fn for_desktop(c: &Controls) -> Option<&'static Sheet> {
-    let preset = c.kind == crate::style::ControlKind::Flat && c.parts[0] == crate::style::part_look(0, "disc");
-    active().or_else(|| preset.then(Sheet::memrium))
+/// The theme other toolkits should wear: the chosen one, when one is.
+pub fn for_desktop() -> Option<&'static Sheet> {
+    active()
 }
 
 /// Memrium Design's own name: the one style the toolkit carries inside, so there is always something to stand on.
@@ -531,12 +645,12 @@ pub fn names() -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|e| e.path().file_name()?.to_str()?.strip_suffix(".css").map(str::to_string))
-        .filter(|n| n != OFF && n != BASE)
+        .filter(|n| n != OFF && built_in(n).is_none())
         .collect();
     found.sort();
     found.dedup();
-    found.insert(0, BASE.to_string());
-    found
+    let own = std::iter::once(BASE).chain(THEMES.iter().map(|t| t.0)).map(str::to_string);
+    own.chain(found).collect()
 }
 
 /// The text of a style by name ("" is `style.css`).
@@ -546,7 +660,7 @@ pub fn text_of(name: &str) -> Option<String> {
     }
     match find(name) {
         Some(path) => std::fs::read_to_string(path).ok(),
-        None => (name == BASE).then(|| BUILT_IN.to_string()),
+        None => built_in(name).map(str::to_string),
     }
 }
 
@@ -558,23 +672,44 @@ pub fn active_path() -> std::path::PathBuf {
     }
 }
 
-/// The chosen style over the built-in one, if one is chosen. It is parsed again only when its text changed.
-pub fn active() -> Option<&'static Sheet> {
+/// The name of the theme in use: the chosen one, "" for a `style.css` of one's own, else `usual`.
+pub fn current_name(usual: &str) -> String {
+    match chosen() {
+        n if n == OFF => usual.to_string(),
+        n if n.is_empty() && !user_path().is_file() => usual.to_string(),
+        n if !n.is_empty() && text_of(&n).is_none() => usual.to_string(),
+        n => n,
+    }
+}
+
+/// The theme called `name`, parsed again only when its text changed.
+pub fn theme(name: &str) -> &'static Sheet {
     use std::sync::Mutex;
     static SEEN: Mutex<Vec<(String, &'static Sheet)>> = Mutex::new(Vec::new());
-    let css = text_of(&chosen())?;
-    let mut seen = SEEN.lock().ok()?;
+    let Some(css) = text_of(name) else { return Sheet::memrium() };
+    let Ok(mut seen) = SEEN.lock() else { return Sheet::memrium() };
     if let Some((_, sheet)) = seen.iter().find(|(c, _)| *c == css) {
-        return Some(sheet);
+        return sheet;
     }
     let (sheet, warnings) = Sheet::parse(&css);
     for w in warnings {
-        eprintln!("style: not understood: {w}");
+        eprintln!("theme {name}: not understood: {w}");
     }
     // kept for as long as the program runs: `Controls` is copied everywhere and only borrows it
     let sheet: &'static Sheet = Box::leak(Box::new(sheet));
     seen.push((css, sheet));
-    Some(sheet)
+    sheet
+}
+
+/// The theme in use (see [`current_name`]).
+pub fn current(usual: &str) -> &'static Sheet {
+    theme(&current_name(usual))
+}
+
+/// The theme somebody chose, when one was: none where the desktop's usual one stands.
+pub fn active() -> Option<&'static Sheet> {
+    let name = chosen();
+    text_of(&name).filter(|_| name != OFF).map(|_| theme(&name))
 }
 
 /// Where an edit made in Settings begins in a style file.
@@ -587,7 +722,7 @@ pub fn edited(css: &str, rules: &Rules) -> String {
         "{own}\n\n{EDITED}\n* {{ roundness: {:.0}%; motion: {:.0}%; }}\nslider {{ look: {}; rail: {:.0}px; }}\nslider knob {{ size: {:.0}px; gap: {:.0}px; }}\nswitch {{ look: {}; }}\ncontainer {{ radius: {:.0}px; }}\n",
         rules.roundness * 100.0,
         rules.motion * 100.0,
-        crate::style::PARTS[0].2[rules.slider as usize].0,
+        crate::style::SLIDERS[rules.slider as usize].0,
         rules.rail,
         rules.knob,
         rules.gap,

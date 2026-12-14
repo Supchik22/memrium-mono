@@ -1,0 +1,29 @@
+/* Mono: ink and paper. Outlined buttons, fields and cards; the accent only for what is on or chosen. */
+
+@define-color paper tone(accent, 99%, 0.004);
+@dark { @define-color paper tone(accent, 16%, 0.012); }
+
+* { roundness: 100%; }
+slider { look: hairline; }
+switch { look: ring; }
+
+button               { background: paper; border: 1.5px alpha(text, 55%); }
+button:hover         { background: mix(paper, text, 8%); }
+button.primary       { background: accent; border: none; }
+button.primary:hover { background: mix(accent, text, 12%); }
+
+field       { background: paper; border: 1.5px alpha(text, 45%); }
+field:hover { border: 1.5px alpha(text, 70%); }
+field:focus { border: 1.5px accent; }
+
+container { background: paper; border: 1px alpha(text, 24%); }
+bed       { background: alpha(text, 6%); }
+
+check         { background: paper; border: 1.5px alpha(text, 55%); }
+check:checked { background: accent; }
+
+knob { background: paper; border: 2px alpha(text, 70%); shadow: none; }
+
+segmented          { background: paper; border: 1.5px alpha(text, 30%); }
+segmented:selected { background: text; }
+segmented:selected { color: paper; }
