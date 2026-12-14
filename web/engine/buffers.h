@@ -9,6 +9,10 @@
  * `share 1 FORMAT:MODIFIER …` names what the browser's compositor takes (DRM fourcc and modifier, decimal): the pages are
  * drawn in one of those from then on.
  *
+ * A page has at most `HELD_MOST` buffers out. A browser that answers nothing (its window is covered, so it draws
+ * nothing and reads nothing) stops the page's drawing instead of making it take a new buffer for every frame, which
+ * fills all of memory within seconds.
+ *
  * The headless display lets go of a buffer as soon as the next one is made, so its views get a `render_buffer` of our own.
  */
 #include <poll.h>
@@ -20,6 +24,8 @@ static gboolean sharing;
 static int next_buffer = 1;
 /* the buffers the browser has: number → WPEBuffer (a reference) */
 static GHashTable *held;
+
+#define HELD_MOST 4
 
 typedef struct {
     WPEView *view;
@@ -139,13 +145,29 @@ static gboolean hand_over(int tab, WPEView *view, WPEBuffer *buffer)
     return TRUE;
 }
 
+static int held_of(WPEView *view)
+{
+    GHashTableIter each;
+    gpointer buffer;
+    int count = 0;
+    g_hash_table_iter_init(&each, held);
+    while (g_hash_table_iter_next(&each, NULL, &buffer))
+        count += view_of(buffer) == view;
+    return count;
+}
+
 static void give_back(int number)
 {
     WPEBuffer *buffer = g_hash_table_lookup(held, GINT_TO_POINTER(number));
     if (!buffer)
         return;
-    wpe_view_buffer_released(view_of(buffer), buffer);
+    WPEView *view = view_of(buffer);
+    wpe_view_buffer_released(view, buffer);
     g_hash_table_remove(held, GINT_TO_POINTER(number));
+    /* a picture that waited for room goes now */
+    Pace *pace = g_object_get_data(G_OBJECT(view), "memrium-pace");
+    if (pace && pace->pending)
+        g_source_set_ready_time(pace->timer, 0);
 }
 
 static gboolean of_view(gpointer number, gpointer buffer, gpointer view)
@@ -157,6 +179,9 @@ static gboolean pace_due(gpointer data)
 {
     Pace *pace = data;
     WPEBuffer *buffer = pace->pending;
+    /* (WebKit draws the next only when told this one was shown) */
+    if (sharing && held_of(pace->view) >= HELD_MOST)
+        return G_SOURCE_CONTINUE;
     pace->pending = NULL;
     if (!buffer)
         return G_SOURCE_CONTINUE;
