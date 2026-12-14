@@ -27,6 +27,11 @@ impl Noted {
         self.rect.is_some_and(|r| p[0] >= r[0] && p[1] >= r[1] && p[0] < r[0] + r[2] && p[1] < r[1] + r[3])
     }
 
+    /// Its card is on screen.
+    pub fn over_any(&self) -> bool {
+        self.rect.is_some()
+    }
+
     pub fn look_again(&mut self) {
         self.seen = None;
     }

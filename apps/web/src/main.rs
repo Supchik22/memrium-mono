@@ -2,6 +2,7 @@
 
 mod capture;
 mod desks;
+mod phonecode;
 mod dialogs;
 mod downloads;
 mod engine;
@@ -217,6 +218,7 @@ struct Web {
     pip_asked: Option<u32>,
     watches: watch::Watches,
     capture: capture::Capture,
+    phone_code: phonecode::PhoneCode,
     /// the desktop shown, and the tab that was in front on each
     desk: u8,
     front_of: std::collections::HashMap<u8, u32>,
@@ -270,7 +272,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { desk: 0, front_of: Default::default(), capture: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -494,6 +496,7 @@ impl Web {
                         self.shown_changed();
                     }
                 }
+                None if line == "code" => self.hear_code(),
                 Some(("desk", n)) => {
                     if let Ok(n) = n.parse() {
                         self.go_desk(n);
@@ -1319,7 +1322,7 @@ impl App for Web {
             _ => 0,
         };
         // an open menu keeps the pointer from the page (a release still ends what was held there)
-        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos) || self.noted.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
+        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos) || self.noted.over(ev.pos) || self.phone_code.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
             return false;
         }
         if let Some(r) = self.find.as_ref().map(|f| f.rect) {
@@ -1547,6 +1550,7 @@ impl App for Web {
         }
         self.find_bar(ui, w, top);
         self.noted_card(ui, size, host);
+        self.code_card(ui, size, host);
         self.draw_aim(ui);
         self.draw_notice(ui, size, host);
         if let Some((at, said)) = self.hint.take() {
