@@ -855,156 +855,46 @@ pub enum ControlLook {
     Jelly,
 }
 
-/// The idea added to the Mono controls (see `chebrium::style::Flavour`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ControlFlavour {
-    #[default]
-    Plain,
-    Halo,
-    Edge,
-    Aurora,
-    Line,
-    Tint,
-}
-
-/// The `controls_<part> = "look"` lines of the appearance file, one for each of `chebrium::style::PARTS`.
-pub fn parts_text(c: &ControlStyle) -> String {
-    chebrium::style::PARTS.iter().enumerate().map(|(i, p)| format!("controls_{} = \"{}\"\n", p.0, p.2.get(c.parts[i] as usize).map_or("texture", |l| l.0))).collect()
-}
-
-/// How switches are drawn (see `chebrium::style::SwitchLook`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ControlSwitch {
-    #[default]
-    Texture,
-    Classic,
-    Handle,
-    Ring,
-    Tick,
-    Drop,
-    Wave,
-    Comb,
-    Beads,
-    Orbit,
-    Ink,
-}
-
-impl ControlSwitch {
-    pub fn look(self) -> chebrium::style::SwitchLook {
-        use chebrium::style::SwitchLook as S;
-        match self {
-            ControlSwitch::Texture => S::Texture,
-            ControlSwitch::Classic => S::Classic,
-            ControlSwitch::Handle => S::Handle,
-            ControlSwitch::Ring => S::Ring,
-            ControlSwitch::Tick => S::Tick,
-            ControlSwitch::Drop => S::Drop,
-            ControlSwitch::Wave => S::Wave,
-            ControlSwitch::Comb => S::Comb,
-            ControlSwitch::Beads => S::Beads,
-            ControlSwitch::Orbit => S::Orbit,
-            ControlSwitch::Ink => S::Ink,
-        }
-    }
-}
-
-impl ControlFlavour {
-    pub fn flavour(self) -> chebrium::style::Flavour {
-        use chebrium::style::Flavour as F;
-        match self {
-            ControlFlavour::Plain => F::Plain,
-            ControlFlavour::Halo => F::Halo,
-            ControlFlavour::Edge => F::Edge,
-            ControlFlavour::Aurora => F::Aurora,
-            ControlFlavour::Line => F::Line,
-            ControlFlavour::Tint => F::Tint,
-        }
-    }
-}
-
 impl ControlLook {
-    pub fn kind(self) -> chebrium::style::ControlKind {
-        use chebrium::style::ControlKind as K;
+    /// The name of its theme.
+    pub fn name(self) -> &'static str {
         match self {
-            ControlLook::Keys => K::Keys,
-            ControlLook::Flat => K::Flat,
-            ControlLook::Mono => K::Mono,
-            ControlLook::Jelly => K::Jelly,
+            ControlLook::Keys => "keys",
+            ControlLook::Flat => "flat",
+            ControlLook::Mono => "mono",
+            ControlLook::Jelly => "jelly",
         }
     }
 }
 
-/// The look of switches, sliders and segmented pickers, for the shell and for every Chebrium program.
+/// The controls of the shell and of every Chebrium program: which theme, and what the user turns on top of it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlStyle {
+    /// the theme when none is chosen by name
     pub look: ControlLook,
-    /// 0 .. 1.5: how much the keys stand out
+    /// 0 .. 1.5: how much the theme's shadows and fades stand out
     pub depth: f32,
     /// 0 .. 1: how round the corners are
     pub round: f32,
-    /// the chosen segment in the accent colour
-    pub accent_pick: bool,
     /// several accent colours by context, the main one staying the accent
     pub multi: bool,
-    /// 0 .. 1: slim (flattened) switches and sliders .. the full round size
-    pub thickness: f32,
-    /// the idea added to the Mono controls
-    pub flavour: ControlFlavour,
-    /// how switches are drawn
-    pub switch: ControlSwitch,
-    /// the look of each part that has several (`chebrium::style::PARTS`)
-    pub parts: [u8; 5],
 }
 
 impl Default for ControlStyle {
     fn default() -> Self {
-        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, accent_pick: false, multi: false, thickness: 0.0, flavour: ControlFlavour::Plain, switch: ControlSwitch::Drop, parts: [0; 5] }
+        ControlStyle { look: ControlLook::Keys, depth: 1.0, round: 1.0, multi: false }
     }
 }
 
 impl ControlStyle {
-    /// The controls of libadwaita (`chebrium::design::adwaita_controls`).
-    pub fn adwaita() -> ControlStyle {
-        Self::from_design(chebrium::design::adwaita_controls())
-    }
-
-    /// The controls of Memrium Design (`chebrium::design`).
-    pub fn memrium_design() -> ControlStyle {
-        Self::from_design(chebrium::design::controls())
-    }
-
-    fn from_design(d: chebrium::style::Controls) -> ControlStyle {
-        let switch = match d.switch {
-            chebrium::style::SwitchLook::Classic => ControlSwitch::Classic,
-            chebrium::style::SwitchLook::Handle => ControlSwitch::Handle,
-            chebrium::style::SwitchLook::Ring => ControlSwitch::Ring,
-            chebrium::style::SwitchLook::Tick => ControlSwitch::Tick,
-            chebrium::style::SwitchLook::Texture => ControlSwitch::Texture,
-            chebrium::style::SwitchLook::Drop => ControlSwitch::Drop,
-            chebrium::style::SwitchLook::Wave => ControlSwitch::Wave,
-            chebrium::style::SwitchLook::Comb => ControlSwitch::Comb,
-            chebrium::style::SwitchLook::Beads => ControlSwitch::Beads,
-            chebrium::style::SwitchLook::Orbit => ControlSwitch::Orbit,
-            chebrium::style::SwitchLook::Ink => ControlSwitch::Ink,
-        };
-        ControlStyle { look: ControlLook::Flat, depth: d.depth, round: d.round, accent_pick: d.accent_pick, multi: d.multi, thickness: d.thickness, flavour: ControlFlavour::Plain, switch, parts: d.parts }
-    }
-
     pub fn to_chebrium(&self) -> chebrium::style::Controls {
-        let own = self.own_controls();
-        // a chosen style file stands over these settings, in the shell as in the programs
-        match chebrium::stylesheet::active() {
-            Some(sheet) => sheet.apply(own),
-            None => own,
-        }
+        chebrium::stylesheet::current(self.look.name()).apply(self.own_controls())
     }
 
-    /// The controls as the settings here say, with no style file.
+    /// The controls as the settings here say, before a theme is put on them.
     pub fn own_controls(&self) -> chebrium::style::Controls {
-        chebrium::style::Controls { kind: self.look.kind(), depth: self.depth, round: self.round, accent_pick: self.accent_pick, multi: self.multi, thickness: self.thickness, flavour: self.flavour.flavour(), switch: self.switch.look(), parts: self.parts, sheet: None }
+        chebrium::style::Controls { depth: self.depth, round: self.round, multi: self.multi, ..Default::default() }
     }
 }
 
@@ -1649,11 +1539,11 @@ pub fn appearance_text(theme: &Theme, language: &str) -> String {
         String::new()
     };
     let mut text = format!(
-        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\ndanger = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_accent = {}\ncontrols_multi = {}\ncontrols_thickness = {:.3}\ncontrols_flavour = \"{}\"\ncontrols_switch = \"{}\"\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
-        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.ui.danger[0], theme.ui.danger[1], theme.ui.danger[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.kind().name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.accent_pick, theme.ui.controls.multi, theme.ui.controls.thickness, theme.ui.controls.flavour.flavour().name(), theme.ui.controls.switch.look().name(), theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, format!("{}{}", parts_text(&theme.ui.controls), crate::decor::chrome_text(theme))
+        "# written by the shell: the look the programs follow\ndark = {}\naccent = [{:.4}, {:.4}, {:.4}]\ndanger = [{:.4}, {:.4}, {:.4}]\nradius = {:.1}\ntitlebar = {:.1}\ndecoration = \"{deco}\"\nopacity = {:.3}\nlanguage = \"{}\"\nglass_tint = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_border = [{:.4}, {:.4}, {:.4}, {:.4}]\nglass_look = [{:.3}, {:.3}, {:.3}, {:.4}, {:.3}, {:.3}, {:.3}]\ncontrols = \"{}\"\ncontrols_depth = {:.3}\ncontrols_round = {:.3}\ncontrols_multi = {}\nmenubar = {}\npopup_opacity = {:.3}\nslide = {}\ncorners = {:.3}\n{}",
+        theme.dark, theme.accent[0], theme.accent[1], theme.accent[2], theme.ui.danger[0], theme.ui.danger[1], theme.ui.danger[2], theme.window.radius, theme.window.titlebar, theme.window.client_opacity, language, g.tint[0], g.tint[1], g.tint[2], g.tint[3], g.border[0], g.border[1], g.border[2], g.border[3], g.blur, g.refraction, g.bezel, g.dispersion, g.rim, g.rim_sharp, g.saturation, theme.ui.controls.look.name(), theme.ui.controls.depth, theme.ui.controls.round, theme.ui.controls.multi, theme.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu")), theme.ui.popup_opacity, theme.ui.slide, theme.ui.corners, crate::decor::chrome_text(theme)
     );
     text.push_str(&drop);
-    if let Some(sheet) = chebrium::stylesheet::for_desktop(&theme.ui.controls.own_controls()) {
+    if let Some(sheet) = chebrium::stylesheet::for_desktop() {
         text.push_str(&sheet.export(theme.accent));
     }
     text
@@ -2188,21 +2078,16 @@ mod appearance_contract {
     fn appearance_file_reads_back_as_written() {
         use chebrium::theme::{Appearance, Decor};
         // the keys someone reads: Chebrium's `Appearance::parse` and `Chrome::parse`, and two only the Qt style reads
-        const READ_BY_CHEBRIUM: [&str; 37] = [
-            "dark", "accent", "radius", "titlebar", "decoration", "opacity", "language", "glass_tint", "glass_border", "glass_look",
-            "glass_drop", "controls", "controls_depth", "controls_round", "controls_accent", "controls_multi", "controls_thickness",
-            "controls_flavour", "controls_switch", "menubar", "corners", "chrome", "chrome_side", "chrome_order", "chrome_shape", "chrome_colors",
-            "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap", "chrome_jelly", "controls_slider", "controls_check", "controls_radio", "controls_button", "controls_field",
+        const READ_BY_CHEBRIUM: &[&str] = &[
+            "dark", "accent", "danger", "radius", "titlebar", "decoration", "opacity", "language", "glass_tint", "glass_border", "glass_look",
+            "glass_drop", "controls", "controls_depth", "controls_round", "controls_multi", "menubar", "corners", "chrome", "chrome_side", "chrome_order", "chrome_shape", "chrome_colors",
+            "chrome_glyphs", "chrome_hit", "chrome_dot", "chrome_margin", "chrome_gap", "chrome_jelly",
         ];
         const READ_BY_QT_STYLE_ONLY: [&str; 2] = ["popup_opacity", "slide"];
         let looks = [ControlLook::Keys, ControlLook::Flat, ControlLook::Mono, ControlLook::Jelly];
-        let flavours = [ControlFlavour::Plain, ControlFlavour::Halo, ControlFlavour::Edge, ControlFlavour::Aurora, ControlFlavour::Line, ControlFlavour::Tint];
-        // every control texture Chebrium has can be chosen in the shell
-        for k in chebrium::style::ControlKind::ALL {
-            assert!(looks.iter().any(|l| l.kind() == k), "{k:?} has no ControlLook");
-        }
-        for f in chebrium::style::Flavour::ALL {
-            assert!(flavours.iter().any(|c| c.flavour() == f), "{f:?} has no ControlFlavour");
+        // every theme a template may name is one Chebrium has
+        for l in looks {
+            assert!(chebrium::stylesheet::THEMES.iter().any(|t| t.0 == l.name()), "{l:?} has no theme");
         }
         let decos = [DecoKind::Mac, DecoKind::Win11, DecoKind::Aero, DecoKind::Gnome, DecoKind::Minimal, DecoKind::Custom, DecoKind::Strip];
         let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
@@ -2217,8 +2102,6 @@ mod appearance_contract {
                         t.dark = dark;
                         t.window.decoration = deco;
                         t.ui.controls.look = look;
-                        t.ui.controls.flavour = flavours[(i + j) % flavours.len()];
-                        t.ui.controls.accent_pick = j % 2 == 0;
                         t.ui.controls.multi = (i + j) % 3 == 0;
                         let text = appearance_text(&t, "uk");
                         let what = format!("{id}, dark {dark}, {deco:?}, {look:?}");
@@ -2255,10 +2138,8 @@ mod appearance_contract {
                         }
                         // (as the shell itself draws them: a style file chosen on this machine stands over the template)
                         let c = &t.ui.controls.to_chebrium();
-                        assert_eq!((a.controls.kind, a.controls.flavour), (c.kind, c.flavour), "{what}");
-                        assert_eq!((a.controls.accent_pick, a.controls.multi), (c.accent_pick, c.multi), "{what}");
+                        assert_eq!((a.controls.sheet, a.controls.multi), (c.sheet, c.multi), "{what}: theme");
                         assert!(close(a.controls.depth, c.depth.clamp(0.0, 1.5)) && close(a.controls.round, c.round.clamp(0.0, 1.0)), "{what}: controls");
-                        assert!(close(a.controls.thickness, c.thickness.clamp(0.0, 1.0)), "{what}: thickness");
                         let menu_bar = t.bars.iter().any(|b| b.left.iter().chain(&b.center).chain(&b.right).any(|w| w.kind == "app-menu"));
                         assert_eq!(a.menubar, menu_bar, "{what}");
                         // the window buttons: written means read whole (one key the reader cannot take drops all of them)

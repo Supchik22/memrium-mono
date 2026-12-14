@@ -697,7 +697,7 @@ impl ControlCenter {
     /// Built with its bottom edge at y = 607 like the Mac dropdown, so the same moving code places it.
     fn build_windows(&mut self) {
         let w = self.size[0];
-        let ink = if self.dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.accent, self.dark);
         let (pw, pad, gap, th) = (376.0f32, 16.0f32, 8.0f32, 52.0f32);
         let px = w - 12.0 - pw;
         let panel_h = pad + 2.0 * th + gap + 14.0 + 2.0 * 44.0 + 10.0 + 44.0 + 6.0;

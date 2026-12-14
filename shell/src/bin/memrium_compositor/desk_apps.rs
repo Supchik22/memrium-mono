@@ -25,7 +25,7 @@ impl State {
     /// Where a window that takes the focus goes in `wins`: in front of the managed ones, but behind the desk widgets' windows
     /// that are the first.
     pub fn managed_insert_at(&self) -> usize {
-        self.wins.iter().rposition(|o| !o.or).map(|p| p + 1).unwrap_or_else(|| self.wins.iter().take_while(|w| w.desk).count())
+        self.wins.iter().rposition(|o| !o.or && !o.pip()).map(|p| p + 1).unwrap_or_else(|| self.wins.iter().take_while(|w| w.desk).count())
     }
 
     /// The window of the entry `uid`.

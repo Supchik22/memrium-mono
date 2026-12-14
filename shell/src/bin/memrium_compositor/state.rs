@@ -257,6 +257,11 @@ pub struct Win {
 }
 
 impl Win {
+    /// A picture-in-picture (chebrium's, on a desktop without layer-shell): over every window, never the focused one.
+    pub fn pip(&self) -> bool {
+        self.app_id.ends_with(".pip")
+    }
+
     /// The theme to draw this window's frame with: the desktop's, with light/dark turned to match the program's content.
     pub fn chrome_theme<'a>(&self, theme: &'a Theme) -> std::borrow::Cow<'a, Theme> {
         let dark = self.content_dark.filter(|d| theme.window.adapt && *d != theme.dark);
@@ -1140,6 +1145,16 @@ impl State {
                     w.x.snap();
                     w.y.snap();
                 }
+                // a picture-in-picture comes up in the corner, not at the cascade
+                if self.wins[i].pip() {
+                    let [ax, ay, aw, ah] = self.work_area();
+                    let [_, _, gw, gh] = self.wins[i].geo;
+                    let w = &mut self.wins[i];
+                    w.x.target = ax + aw - gw - 24.0;
+                    w.y.target = ay + ah - gh - 24.0;
+                    w.x.snap();
+                    w.y.snap();
+                }
                 // a program that is a desktop widget goes under the windows and onto its place
                 self.adopt_desk_window(i);
                 // an X11 window is asked to be focused before Xwayland has given it a surface: now it has one
@@ -1427,12 +1442,12 @@ impl State {
 
     /// The stamp of the frontmost client window that is shown.
     fn top_client_stamp(&self) -> u64 {
-        self.wins.iter().filter(|w| w.mapped && !w.minimized && !w.or).map(|w| w.stamp).max().unwrap_or(0)
+        self.wins.iter().filter(|w| w.mapped && !w.minimized && !w.or && !w.pip()).map(|w| w.stamp).max().unwrap_or(0)
     }
 
     /// The stamp of the client window (or popup: always in front) that has a point of its own at `p`, if any does.
     fn client_stamp_at(&self, p: [f32; 2]) -> Option<u64> {
-        let stamp_of = |w: &Win| if w.desk { 0 } else if w.or { u64::MAX } else { w.stamp };
+        let stamp_of = |w: &Win| if w.desk { 0 } else if w.or || w.pip() { u64::MAX } else { w.stamp };
         let from_chrome = self.chrome_at(p).map(|(i, _)| stamp_of(&self.wins[i]));
         let from_surface = self.surface_under(p).map(|(s, _)| self.win_index(&root_of(&s)).map_or(u64::MAX, |i| stamp_of(&self.wins[i])));
         from_chrome.max(from_surface)
@@ -1440,13 +1455,13 @@ impl State {
 
     /// Index of the frontmost window that can take the focus.
     fn top_managed(&self) -> Option<usize> {
-        self.wins.iter().rposition(|w| !w.or)
+        self.wins.iter().rposition(|w| !w.or && !w.pip())
     }
 
     pub fn apply_focus(&mut self) {
         // override-redirect windows (X11 menus) never take the focus
         let asleep = self.sleeping_windows();
-        let last = self.wins.iter().rposition(|w| !w.minimized && !w.or && !asleep.contains(&w.id));
+        let last = self.wins.iter().rposition(|w| !w.minimized && !w.or && !w.pip() && !asleep.contains(&w.id));
         // a shell window in front holds the focus: no client window is active, nor gets the keys
         let shell = self.focused_shell();
         self.shell_focus_seen = shell;
@@ -3077,7 +3092,7 @@ impl State {
             "gestures" => self.toggle_gestures(),
             "live-text" => self.begin_live_text(),
             "dictate" => self.toggle_dictation(),
-            "quick-note" => fsops::spawn_own("memrium_notes", &["--quick".to_string()], &self.socket),
+            "quick-note" => fsops::spawn_own("memrium_myelin", &["--quick".to_string()], &self.socket),
             "settings" => self.toggle_settings(),
             "wallpaper" => self.bar_action("wallpaper"),
             "files" => self.open_files(None),
@@ -4792,7 +4807,7 @@ impl State {
                     fsops::open_external(&path, &self.socket);
                 }
             }
-            Target::Note(path) => fsops::spawn_own("memrium_notes", &["--open".to_string(), path.to_string_lossy().into_owned()], &self.socket),
+            Target::Note(path) => fsops::spawn_own("memrium_myelin", &["--open".to_string(), path.to_string_lossy().into_owned()], &self.socket),
             Target::Action(a) => self.bar_action(a),
             Target::Web(q) => fsops::open_external(std::path::Path::new(&figlet::search_url(&q)), &self.socket),
             Target::Run(cmd) => {
@@ -6611,7 +6626,7 @@ fn build_items<'a>(
             continue;
         }
         // an X11 menu or tooltip is above every window
-        let stamp = if w.desk { 0 } else if w.or { u64::MAX } else { w.stamp };
+        let stamp = if w.desk { 0 } else if w.or || w.pip() { u64::MAX } else { w.stamp };
         // (the desktop widgets' windows are the first in the list: what is over them goes in before the first of the others)
         if !w.desk {
             out.extend(desk_over.take());

@@ -130,7 +130,7 @@ own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memr
 | `memrium_term` | terminal (alacritty_terminal) | — |
 | `memrium_view` | image viewer, object cut-out, Live Text | `cutout`, `ocr`, `fsops` |
 | `memrium_endorphin` | media player (libmpv) and music library | — |
-| `memrium_notes` | Markdown notes, phone sync | — |
+| `memrium_myelin` | Markdown notes, phone sync | — |
 | `memrium_web` | browser (WPE WebKit, `memrium_web_engine`) | — |
 | `memrium_icons` | icon composer, builds the icon theme | `iconrender`, `icondoc`, `solid`, `svgedit`, `colour`, `appleicon`, `apps`, `wallpapers` |
 | `memrium_packages` | nixpkgs / Flathub / flakes browser | `apps`, `mimeapps` |

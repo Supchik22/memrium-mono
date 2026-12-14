@@ -364,7 +364,7 @@ impl State {
     /// The popup as window-layer items (cards and thumbnails) and shell labels. Thumbnails are the windows' own
     /// textures, so they stay live.
     pub fn preview_shell(&mut self, l: &PreviewLayout) -> Vec<Label> {
-        let ink = if self.theme.dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, self.theme.dark);
         let mut labels = Vec::new();
         for c in &l.cards {
             let max = CARD_W - 12.0 - 28.0 - 24.0;

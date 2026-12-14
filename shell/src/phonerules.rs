@@ -90,6 +90,11 @@ pub struct Page {
     /// the package whose pair is being chosen, and what the list is filtered by
     pub picking: Option<String>,
     pub query: String,
+    /// the program whose settings are open, and what the tiles are filtered by
+    pub open: Option<String>,
+    pub filter: String,
+    /// a click changed what the page holds: it wants drawing again
+    pub redraw: bool,
 }
 
 impl Page {
@@ -106,7 +111,7 @@ impl Page {
             crate::apps::scan().into_iter().filter(|a| !a.id.starts_with("memrium_phone.")).map(|a| (a.id, a.name)).collect()
         };
         programs.sort_by_key(|(_, n)| n.to_lowercase());
-        Page { choices, seen, programs, picking: None, query: String::new() }
+        Page { choices, seen, programs, picking: None, query: String::new(), open: None, filter: String::new(), redraw: false }
     }
 
     pub fn save(&self) {

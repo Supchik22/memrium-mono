@@ -7,6 +7,7 @@ use crate::files::Key;
 use crate::renderer::{Align, Label, Panel, PanelDraw};
 use chebrium::form::Form;
 use chebrium::style::Style;
+use chebrium::layout::{self, Node};
 use chebrium::ui::{State, Ui};
 use crate::widget::{self, BarConfig, BarShape, BarSurface, OptKind, WidgetSpec};
 use crate::theme::{self, GlassMode, MenubarKind, DecoKind, Edge, IconShape, Layout, Plate, Theme, TileMode, WallKind, WallpaperSpec};
@@ -375,7 +376,7 @@ pub struct Settings {
     accent_hsv: Option<[f32; 3]>,
     /// Programs page: the rules per program (`app-rules.toml`) and the name being typed for a new one
     rules: crate::apprules::Rules,
-    rule_name: String,
+    programs: more::ProgramsState,
     /// Phone page: the choices about the phone's programs
     phone: crate::phonerules::Page,
     /// glass samples of the Glass page: they must be drawn in the shell layer, above the window, to refract the
@@ -384,6 +385,8 @@ pub struct Settings {
     /// The window has no title bar of its own: the room the window buttons take at the left and at the right of its
     /// top row (set by the shell before `draw`). None = a separate title bar.
     pub chrome: Option<[f32; 2]>,
+    /// the page tabs are in the title row, beside the window buttons
+    title_tabs: bool,
     /// the window's corner radius in that look (its content follows the rounded shape)
     pub corner: f32,
     /// the bare strips along the top that move the window in that look (see `drag_at`)
@@ -408,7 +411,7 @@ struct PanelsState {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail: Default::default(), rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), rule_name: String::new(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, corner: 0.0, drag: Vec::new() }
+        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail: Default::default(), rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), programs: Default::default(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, title_tabs: false, corner: 0.0, drag: Vec::new() }
     }
 }
 
@@ -464,7 +467,13 @@ impl Settings {
     /// A press at `p` lands on a bare strip along the top of a window without a title bar: it moves the window, as the
     /// title bar would.
     pub fn drag_at(&self, p: [f32; 2]) -> bool {
-        self.open && self.chrome.is_some() && self.drag.iter().any(|r| p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3])
+        self.open && self.chrome.is_some() && !self.on_title_tabs(p) && self.drag.iter().any(|r| p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3])
+    }
+
+    /// Whether `p` is on the page tabs standing in the title row.
+    pub fn on_title_tabs(&self, p: [f32; 2]) -> bool {
+        let r = self.tabs.rect;
+        self.title_tabs && p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
     }
 
     /// A press inside the content area (the compositor has already handled the window chrome).
@@ -519,7 +528,7 @@ impl Settings {
         let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
 
         let dark = ctx.theme.dark;
-        let ink = if dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(ctx.theme.accent, dark);
         let accent = ctx.theme.accent;
         // client background: frosted glass, calmer and more opaque than panels so text stays readable
         // (without a title bar the content is the whole window, so it follows the window's rounded corners)
@@ -544,7 +553,7 @@ impl Settings {
 
     /// Is something of the window still gliding? (A program drawing only when asked wants one more frame while it is.)
     pub fn animating(&mut self) -> bool {
-        self.ui.animating() | self.rail_moving | self.tabs.moving()
+        self.ui.animating() | self.rail_moving | self.tabs.moving() | std::mem::take(&mut self.programs.redraw) | std::mem::take(&mut self.phone.redraw)
     }
 
     /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
@@ -567,7 +576,7 @@ impl Settings {
         let (x, y) = (origin[0], origin[1]);
         let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
         let dark = ctx.theme.dark;
-        let ink = if dark { [0.95, 0.96, 0.99] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(ctx.theme.accent, dark);
         let accent = ctx.theme.accent;
         chebrium::style::set_danger(ctx.theme.ui.danger);
         let corner = if self.chrome.is_some() { self.corner } else { 0.0 };
@@ -612,7 +621,7 @@ impl Settings {
         let (rx, rw) = (x + 14.0, SIDEBAR - 28.0);
         let top = list_top - self.side_scroll.x;
         // (the same bed as the tabs' pill: the accent's tonal container)
-        ui.fill([rx, top, rw, rail_h], rw / 2.0, chebrium::design::Tonal::new(accent, dark).container_high, 1.0);
+        ui.bed([rx, top, rw, rail_h], rw / 2.0);
         // (the search first, then each group, set apart by a little room)
         let mut items: Vec<(Option<&'static Entry>, f32)> = vec![(None, 0.0)];
         for (_, entries) in SIDE {
@@ -641,7 +650,14 @@ impl Settings {
         }
         // (its own state: opening a page wipes the ui's glides)
         self.rail_moving = self.rail.follow(want_y.map(|wy| [rx + rw / 2.0 - 19.0, wy - 19.0, 38.0, 38.0]), dt, f32::MAX);
-        self.rail.paint(&mut ui, 19.0, accent, 1.0);
+        if let Some((r, a)) = self.rail.rect() {
+            if a > 0.9 {
+                ui.plate(r, 19.0, true, false);
+            } else {
+                let round = ui.corner(19.0);
+                ui.fill(r, round, accent, a);
+            }
+        }
         for (entry, gap) in items {
             cy += gap;
             let c = [rx + rw / 2.0, cy + ITEM / 2.0];
@@ -654,10 +670,10 @@ impl Settings {
                 Some(e) => !self.searching && e.tabs.iter().any(|t| t.0 == self.page),
             };
             if !selected && hover {
-                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], 19.0, ink, 0.08);
+                ui.fill([c[0] - 19.0, c[1] - 19.0, 38.0, 38.0], ui.corner(19.0), ink, 0.08);
             }
             match entry {
-                None => ui.glyph(c[0], c[1], 18.0, "search", if selected { [1.0; 3] } else { ink }, if selected { 1.0 } else { 0.7 }),
+                None => ui.glyph(c[0], c[1], 18.0, "search", if selected { ui.on_plate() } else { ink }, if selected { 1.0 } else { 0.7 }),
                 Some(e) => {
                     let id = format!("page:{pack}:{}", page_icon(e.face));
                     match (ctx.app_icon)(&id) {
@@ -666,7 +682,7 @@ impl Settings {
                         None => {
                             ctx.want_icons.push(id);
                             let icon = PAGES.iter().find(|p| p.0 == e.face).map_or("settings", |p| p.2);
-                            ui.glyph(c[0], c[1], 17.0, icon, if selected { [1.0; 3] } else { ink }, if selected { 1.0 } else { 0.7 });
+                            ui.glyph(c[0], c[1], 17.0, icon, if selected { ui.on_plate() } else { ink }, if selected { 1.0 } else { 0.7 });
                         }
                     }
                 }
@@ -742,12 +758,15 @@ impl Settings {
         // a row with several pages has their tabs pinned at the top, and the page starts under them
         let tabs = entry_of(self.page).map(|e| e.tabs).filter(|t| t.len() > 1 && !self.searching);
         let tabs_h = if tabs.is_some() { TabPill::HEIGHT + 10.0 } else { 0.0 };
-        let tabs_y = y + PAGE_TOP + if unified { 8.0 } else { 0.0 };
-        let py = y - sy + PAGE_TOP + tabs_h + if unified { 8.0 } else { 0.0 };
+        // (with no title bar of its own the window takes the tabs into its title row, level with its buttons)
+        let in_title = unified && tabs.is_some();
+        self.title_tabs = in_title;
+        let tabs_y = if in_title { y + (TOOLBAR_H - TabPill::HEIGHT) / 2.0 } else { y + PAGE_TOP + if unified { 8.0 } else { 0.0 } };
+        let py = y - sy + if in_title { TOOLBAR_H - 10.0 } else { PAGE_TOP + tabs_h + if unified { 8.0 } else { 0.0 } };
         // the Glass page keeps its title and its sample at the top; only the controls under them scroll
-        let rest = tabs_y + tabs_h;
+        let rest = if in_title { y + TOOLBAR_H - 10.0 } else { tabs_y + tabs_h };
         let sample = [cx0, rest + 40.0, cw, ((view_bot - view_top) * 0.32).clamp(160.0, 240.0)];
-        let page_top = if self.page == Page::Glass { sample[1] + sample[3] + 10.0 } else if tabs.is_some() { tabs_y + TabPill::HEIGHT + 4.0 } else { view_top };
+        let page_top = if self.page == Page::Glass { sample[1] + sample[3] + 10.0 } else if in_title { y + TOOLBAR_H } else if tabs.is_some() { tabs_y + TabPill::HEIGHT + 4.0 } else { view_top };
         // what is scrolled under the tabs takes no clicks
         let click = ui.click;
         ui.click = click && (tabs.is_none() || ui.mouse[1] >= page_top);
@@ -781,7 +800,7 @@ impl Settings {
                     let r = [cx0, yy, cw, 46.0];
                     let hov = ui.hit(r) && r[1] >= view_top - 4.0;
                     if hov {
-                        ui.fill(r, 12.0, ink, 0.07);
+                        ui.fill(r, ui.corner(12.0), ink, 0.07);
                         ui.want_cursor(chebrium::ui::Cursor::Pointer);
                     }
                     let id = format!("page:{pack}:{}", page_icon(e.face));
@@ -814,8 +833,8 @@ impl Settings {
             Page::Network => more::page_network(&mut ui, ctx, cx0, py - 26.0, cw, &mut actions),
             Page::Power => more::page_power(&mut ui, ctx, cx0, py - 26.0, cw, &mut actions),
             Page::Privacy => more::page_privacy(&mut ui, ctx, cx0, py - 26.0, cw, &mut actions),
-            Page::Programs => more::page_programs(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.rules, &mut self.rule_name),
-            Page::Phone => phone::page_phone(&mut ui, cx0, py - 26.0, cw, &mut self.phone),
+            Page::Programs => more::page_programs(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.rules, &mut self.programs),
+            Page::Phone => phone::page_phone(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.phone),
             Page::Mouse => general::page_mouse(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Touchpad => general::page_touchpad(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Cursor => general::page_cursor(&mut ui, ctx, cx0, py - 26.0, cw),
@@ -853,13 +872,6 @@ impl Settings {
             icon_preview(&mut ui, ctx, r, &mut shell_p, &mut shell_l);
             sample_bottom = sample_bottom.max(r[1] + r[3]);
             cut_shell(&mut shell_p, &mut shell_l, from, [x + SIDEBAR, view_top, win_w - SIDEBAR, view_bot - view_top]);
-        }
-        if let Some(tabs) = tabs {
-            let signs: Vec<(&str, &str)> = tabs.iter().map(|t| (tab_icon(t.0), t.1)).collect();
-            let open = tabs.iter().position(|t| t.0 == self.page).unwrap_or(0);
-            if let Some(i) = self.tabs.draw(&mut ui, [cx0, tabs_y, cw, TabPill::HEIGHT], &signs, open) {
-                go = Some(tabs[i].0);
-            }
         }
         if scrolls {
             let mut bottom = ui.d.cull(mark, page_top, view_bot).max(sample_bottom);
@@ -924,6 +936,14 @@ impl Settings {
             }
         } else {
             self.max_scroll = 0.0;
+        }
+        // (after the page is cut to what is under them: drawn before, the cut would take them away)
+        if let Some(tabs) = tabs {
+            let signs: Vec<(&str, &str)> = tabs.iter().map(|t| (tab_icon(t.0), t.1)).collect();
+            let open = tabs.iter().position(|t| t.0 == self.page).unwrap_or(0);
+            if let Some(i) = self.tabs.draw(&mut ui, [cx0, tabs_y, cw, TabPill::HEIGHT], &signs, open) {
+                go = Some(tabs[i].0);
+            }
         }
         if let Some((hy, name)) = self.side_hint.clone() {
             chebrium::design::tooltip(&mut ui, [x + SIDEBAR - 12.0, hy], chebrium::design::Side::Right, &name);
@@ -1595,10 +1615,10 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
     for (i, b) in bars.iter().enumerate() {
         let r = [x, top + i as f32 * 62.0, LW, 54.0];
         let on = i == st.panel;
+        let hov = ui.hit(r);
+        ui.plate(r, 12.0, false, hov);
         if on {
-            ui.fill(r, 12.0, accent, 0.20);
-        } else {
-            ui.fill(r, 12.0, ui.ink, if ui.hit(r) { 0.12 } else { 0.06 });
+            ui.fill(r, ui.corner(12.0), accent, 0.20);
         }
         // a little screen with the panel on its edge
         let s = [r[0] + 8.0, r[1] + 9.0, 44.0, 36.0];
@@ -1737,10 +1757,10 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
         for (i, (lab, w)) in labels.iter().zip(&est).enumerate() {
             let r = [cx, yy, w * k, 28.0];
             let selected = st.sel == Some((z, i));
+            let hov = ui.hit(r);
+            ui.plate(r, 14.0, false, hov);
             if selected {
-                ui.fill(r, 14.0, accent, 0.30);
-            } else {
-                ui.fill(r, 14.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
+                ui.fill(r, ui.corner(14.0), accent, 0.30);
             }
             ui.text(r[0] + r[2] / 2.0, r[1] + 18.5, lab, 12.0 * k.max(0.85), selected, ui.ink, 0.95, Align::Center);
             if ui.click && ui.hit(r) {
@@ -1749,7 +1769,8 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
             cx += r[2] + 6.0;
         }
         let r = [cx, yy, 28.0, 28.0];
-        ui.fill(r, 14.0, ui.ink, if ui.hit(r) { 0.16 } else { 0.08 });
+        let hov = ui.hit(r);
+        ui.plate(r, 14.0, false, hov);
         ui.glyph(r[0] + 14.0, r[1] + 14.0, 14.0, "plus", ui.ink, 0.9);
         if ui.click && ui.hit(r) {
             st.add_zone = Some(z);
@@ -1890,7 +1911,7 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
         for (n, name) in names.iter().skip(st.pick_page * per).take(per).enumerate() {
             let c = [gx + (n % cols) as f32 * cell, r[1] + 84.0 + (n / cols) as f32 * (cell + 18.0), cell - 6.0, cell - 6.0];
             let hov = ui.hit(c);
-            ui.fill(c, 9.0, ui.ink, if hov { 0.16 } else { 0.06 });
+            ui.plate(c, 9.0, false, hov);
             let id = crate::widget::pack_icon_key(name);
             match (ctx.app_icon)(&id) {
                 Some(cellid) => ui.d.image([c[0] + 6.0, c[1] + 6.0, c[2] - 12.0, c[3] - 12.0], 7.0, cellid),
@@ -1942,7 +1963,8 @@ fn page_panels(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, st: 
         let mut chosen = None;
         for (n, (kind, label)) in widget::CATALOG.iter().enumerate() {
             let cell = [r[0] + 16.0 + (n % cols) as f32 * cell_w, r[1] + 44.0 + (n / cols) as f32 * (cell_h + 4.0), cell_w - 6.0, cell_h];
-            ui.fill(cell, 8.0, ui.ink, if ui.hit(cell) { 0.16 } else { 0.07 });
+            let hov = ui.hit(cell);
+            ui.plate(cell, 8.0, false, hov);
             ui.text(cell[0] + cell[2] / 2.0, cell[1] + 21.0, label, 12.0, false, ui.ink, 0.95, Align::Center);
             if ui.click && ui.hit(cell) {
                 chosen = Some(*kind);
@@ -2035,145 +2057,192 @@ fn page_title(ui: &mut Ui, x: f32, y: f32, title: &str) {
     ui.text(x, y + 52.0, title, 22.0, true, ui.ink, 0.97, Align::Left);
 }
 
+/// A page: its title and the groups under it.
+fn show_page<S>(ui: &mut Ui, x: f32, y: f32, cw: f32, title: &str, groups: Vec<Node<'_, S>>, state: &mut S) {
+    page_title(ui, x, y, title);
+    layout::column(groups).gap(24.0).show(ui, x, y + 70.0, cw, state);
+}
+
+/// A settings line with a slider and its unit.
+fn slide<'a, S: 'a>(title: &str, range: std::ops::RangeInclusive<f32>, unit: &'a str, at: impl Fn(&mut S) -> &mut f32 + 'a) -> Node<'a, S> {
+    layout::form_row(title, layout::slider_unit(range, unit, at))
+}
+
 /// The Dock, and first of all the kind of shell it belongs to.
 fn page_dock(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    page_title(ui, x, y, "Dock");
-    let mut f = Form::new(x, y + 92.0, cw, 46.0);
-    let mut layout = ctx.theme.layout;
-    if f.pick(ui, "Shell layout", &mut layout, &[(Layout::Macos, "Menu bar + Dock"), (Layout::Taskbar, "Taskbar")]) {
+    struct S<'s> {
+        layout: Layout,
+        dock: &'s mut theme::DockStyle,
+    }
+    let before = ctx.theme.layout;
+    let mut st = S { layout: before, dock: &mut ctx.theme.dock };
+    let mut groups = vec![layout::card(layout::form_row("Shell layout", layout::pick(&[(Layout::Macos, "Menu bar + Dock"), (Layout::Taskbar, "Taskbar")], |s: &mut S| &mut s.layout)))];
+    if before == Layout::Taskbar {
+        groups.push(layout::card(layout::column(vec![layout::label("The taskbar is built from panels and widgets."), layout::note("Position, start button, search box, tray, clock and icon sizes are on the Panels tab.")])));
+    } else {
+        groups.push(layout::group(
+            "DOCK",
+            vec![
+                slide("Dock icon size", 40.0..=88.0, " px", |s: &mut S| &mut s.dock.icon_size),
+                layout::switch_row("Magnify on hover", |s: &mut S| &mut s.dock.magnify),
+                // a soft, blurred copy of each icon inside the Dock's glass
+                slide("Bloom", 0.0..=1.0, "", |s: &mut S| &mut s.dock.bloom),
+            ],
+        ));
+    }
+    show_page(ui, x, y, cw, "Dock", groups, &mut st);
+    let layout = st.layout;
+    if layout != before {
         ctx.theme.layout = layout;
         // each layout brings its own panels
         ctx.theme.bars = if layout == Layout::Macos { widget::default_bars() } else { theme::preset("windows11").map(|t| t.bars).unwrap_or_default() };
     }
-    if layout == Layout::Taskbar {
-        f.note(ui, "The taskbar is built from panels and widgets.", false);
-        f.note(ui, "Position, start button, search box, tray, clock and icon sizes are on the Panels tab.", true);
-        return;
-    }
-    let dock = &mut ctx.theme.dock;
-    f.slider(ui, "Dock icon size", &mut dock.icon_size, 40.0, 88.0, " px");
-    f.toggle(ui, "Magnify on hover", &mut dock.magnify);
-    // a soft, blurred copy of each icon inside the Dock's glass
-    f.slider(ui, "Bloom", &mut dock.bloom, 0.0, 1.0, "");
 }
 
 fn page_menubar(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    page_title(ui, x, y, "Menu Bar");
-    let mut f = Form::new(x, y + 92.0, cw, 46.0);
-    if ctx.theme.layout == Layout::Taskbar {
-        f.note(ui, "The taskbar layout has no menu bar; the layout is chosen on the Dock tab.", true);
-        return;
-    }
-    let mb = &mut ctx.theme.menubar;
-    f.toggle(ui, "Menu bar", &mut mb.bar);
-    f.pick(ui, "Bar style", &mut mb.kind, &[(MenubarKind::Glass, "Glass"), (MenubarKind::Solid, "Solid"), (MenubarKind::Fade, "Fade"), (MenubarKind::Clear, "None")]);
-    f.slider(ui, "Opacity", &mut mb.opacity, 0.0, 1.0, "");
-    f.slider(ui, "Blur", &mut mb.blur, 0.0, 30.0, "");
-    f.slider(ui, "Height", &mut mb.height, 34.0, 44.0, " px");
-    f.toggle(ui, "Bottom border line", &mut mb.border);
-    f.toggle(ui, "Logo and app name", &mut mb.show_title);
+    let taskbar = ctx.theme.layout == Layout::Taskbar;
+    let groups = if taskbar {
+        vec![layout::card(layout::note("The taskbar layout has no menu bar; the layout is chosen on the Dock tab."))]
+    } else {
+        vec![layout::group(
+            "MENU BAR",
+            vec![
+                layout::switch_row("Menu bar", |m: &mut theme::MenubarStyle| &mut m.bar),
+                layout::form_row("Bar style", layout::pick(&[(MenubarKind::Glass, "Glass"), (MenubarKind::Solid, "Solid"), (MenubarKind::Fade, "Fade"), (MenubarKind::Clear, "None")], |m: &mut theme::MenubarStyle| &mut m.kind)),
+                slide("Opacity", 0.0..=1.0, "", |m: &mut theme::MenubarStyle| &mut m.opacity),
+                slide("Blur", 0.0..=30.0, "", |m: &mut theme::MenubarStyle| &mut m.blur),
+                slide("Height", 34.0..=44.0, " px", |m: &mut theme::MenubarStyle| &mut m.height),
+                layout::switch_row("Bottom border line", |m: &mut theme::MenubarStyle| &mut m.border),
+                layout::switch_row("Logo and app name", |m: &mut theme::MenubarStyle| &mut m.show_title),
+            ],
+        )]
+    };
+    show_page(ui, x, y, cw, "Menu Bar", groups, &mut ctx.theme.menubar);
 }
 
 /// What is on the desktop itself, and how programs are started from it.
 fn page_desktop(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    page_title(ui, x, y, "Desktop");
-    let mut f = Form::new(x, y + 92.0, cw, 46.0);
-    f.pick(
-        ui,
-        "Apps menu",
-        &mut ctx.theme.launcher.style,
-        &[(theme::LauncherKind::Launchpad, "Launchpad"), (theme::LauncherKind::StartMenuWin11, "Start (Fluent)"), (theme::LauncherKind::StartMenuWin7, "Start (Aero)"), (theme::LauncherKind::Plasma, "Plasma"), (theme::LauncherKind::Figlet, "Search only")],
-    );
-    f.note(ui, "Alt+Space opens the apps menu. The search (Figlet) is always on Super+S.", true);
-    f.toggle(ui, "Icons on the desktop", &mut ctx.cfg.desktop.show);
-    f.slider(ui, "Desktop icon size", &mut ctx.cfg.desktop.icon_size, 32.0, 128.0, " px");
-    ctx.cfg.desktop.icon_size = ctx.cfg.desktop.icon_size.round();
+    use theme::LauncherKind as Kind;
+    struct S<'s> {
+        kind: &'s mut Kind,
+        desk: &'s mut crate::desktop::DesktopPrefs,
+    }
+    let mut st = S { kind: &mut ctx.theme.launcher.style, desk: &mut ctx.cfg.desktop };
+    let kinds = [(Kind::Launchpad, "Launchpad"), (Kind::StartMenuWin11, "Start (Fluent)"), (Kind::StartMenuWin7, "Start (Aero)"), (Kind::Plasma, "Plasma"), (Kind::Figlet, "Search only")];
+    let groups = vec![
+        layout::group("STARTING PROGRAMS", vec![layout::form_row("Apps menu", layout::pick(&kinds, |s: &mut S| &mut *s.kind)), layout::note("Alt+Space opens the apps menu. The search (Figlet) is always on Super+S.")]),
+        layout::group("ICONS", vec![layout::switch_row("Icons on the desktop", |s: &mut S| &mut s.desk.show), slide("Desktop icon size", 32.0..=128.0, " px", |s: &mut S| &mut s.desk.icon_size)]),
+    ];
+    show_page(ui, x, y, cw, "Desktop", groups, &mut st);
+    st.desk.icon_size = st.desk.icon_size.round();
 }
 
 fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    use theme::{BarMaterial, BodyTone, ButtonColors, ButtonOrder, ButtonShape, ButtonSide, FrameStyle, GlyphShow};
-    ui.text(x, y + 52.0, "Windows", 22.0, true, ui.ink, 0.97, Align::Left);
-    let custom = ctx.theme.window.decoration == DecoKind::Custom;
-    let mut f = Form::new(x, y + 90.0, cw, if custom { 30.0 } else { 46.0 });
-    let w = &mut ctx.theme.window;
-    let before = w.decoration;
-    f.pick(ui, "Title bar style", &mut w.decoration, &[(DecoKind::Mac, "Mac"), (DecoKind::Win11, "Win 11"), (DecoKind::Aero, "Aero"), (DecoKind::Minimal, "None"), (DecoKind::Custom, "Custom")]);
+    use theme::{BarMaterial, BodyTone, ButtonColors, ButtonOrder, ButtonShape, ButtonSide, FrameStyle, GlyphShow, MarkSet, MaxControls, TitleIcon};
+    struct S<'s> {
+        w: &'s mut theme::WindowStyle,
+        corners: &'s mut f32,
+        shadow: f32,
+        start: Option<DecoKind>,
+    }
+    let before = ctx.theme.window.decoration;
+    let custom = before == DecoKind::Custom;
+    let (hides, max_controls, title_icon) = (ctx.theme.window.hide_title_max, ctx.theme.window.max_controls, ctx.theme.window.title_icon);
+    let shadow = ctx.theme.window.shadow[0];
+    let mut st = S { w: &mut ctx.theme.window, corners: &mut ctx.theme.ui.corners, shadow, start: None };
+    let decos = [(DecoKind::Mac, "Mac"), (DecoKind::Win11, "Win 11"), (DecoKind::Aero, "Aero"), (DecoKind::Minimal, "None"), (DecoKind::Custom, "Custom")];
+    let sides = [(ButtonSide::Left, "Left"), (ButtonSide::Right, "Right")];
+    let shapes = [(ButtonShape::Circle, "Circle"), (ButtonShape::Rounded, "Rounded"), (ButtonShape::Square, "Square"), (ButtonShape::Pill, "Pill"), (ButtonShape::Dot, "Dot"), (ButtonShape::Flat, "Flat"), (ButtonShape::Bar, "Bar")];
+    let colours = [(ButtonColors::Traffic, "Traffic"), (ButtonColors::Accent, "Accent"), (ButtonColors::Mono, "Mono"), (ButtonColors::CloseRed, "Red close")];
+    let shown = [(GlyphShow::Hover, "On hover"), (GlyphShow::Always, "Always"), (GlyphShow::Never, "Never")];
+    let mut groups = vec![layout::group(
+        "TITLE BAR",
+        vec![
+            layout::form_row("Title bar style", layout::pick(&decos, |s: &mut S| &mut s.w.decoration)),
+            layout::switch_row("Jelly buttons", |s: &mut S| &mut s.w.jelly_buttons),
+            // a few things a title bar does not usually do
+            layout::switch_row("Glowing lights", |s: &mut S| &mut s.w.glow),
+            layout::switch_row("Calm windows in the back", |s: &mut S| &mut s.w.calm),
+            slide("Colour of each program", 0.0..=1.0, "", |s: &mut S| &mut s.w.app_tint),
+        ],
+    )];
+    if custom {
+        // ---- the constructor
+        let mut starts: Vec<Node<S>> = [(DecoKind::Mac, "Mac"), (DecoKind::Win11, "Windows"), (DecoKind::Gnome, "GNOME"), (DecoKind::Aero, "Aero")].into_iter().map(|(kind, name)| layout::button(name, move |s: &mut S| s.start = Some(kind))).collect();
+        starts.push(layout::spacer());
+        groups.push(layout::group(
+            "BUTTONS",
+            vec![
+                layout::form_row("Start from", layout::row(starts).gap(8.0)),
+                layout::form_row("Side", layout::pick(&sides, |s: &mut S| &mut s.w.frame.side)),
+                layout::form_row("Order from the edge", layout::pick(&[(ButtonOrder::CloseMinMax, "x – +"), (ButtonOrder::CloseMaxMin, "x + –"), (ButtonOrder::MinMaxClose, "– + x"), (ButtonOrder::MinCloseMax, "– x +")], |s: &mut S| &mut s.w.frame.order)),
+                layout::form_row("Shape", layout::pick(&shapes, |s: &mut S| &mut s.w.frame.shape)),
+                layout::form_row("Colours", layout::pick(&colours, |s: &mut S| &mut s.w.frame.colors)),
+                layout::form_row("Icons", layout::pick(&shown, |s: &mut S| &mut s.w.frame.glyphs)),
+                slide("Size", 10.0..=52.0, " px", |s: &mut S| &mut s.w.frame.button),
+                slide("Gap", 0.0..=24.0, " px", |s: &mut S| &mut s.w.frame.gap),
+            ],
+        ));
+        groups.push(layout::group(
+            "BAR AND FRAME",
+            vec![
+                layout::form_row("Bar", layout::pick(&[(BarMaterial::Body, "As window"), (BarMaterial::Tone, "Tinted"), (BarMaterial::Accent, "Accent"), (BarMaterial::Glass, "Glass")], |s: &mut S| &mut s.w.frame.bar)),
+                layout::form_row("Window colour", layout::pick(&[(BodyTone::Auto, "Follow theme"), (BodyTone::Light, "Light"), (BodyTone::Dark, "Dark")], |s: &mut S| &mut s.w.frame.body)),
+                slide("Frame thickness", 0.0..=14.0, " px", |s: &mut S| &mut s.w.frame.border),
+                slide("Title size", 10.0..=18.0, " px", |s: &mut S| &mut s.w.frame.title_size),
+                layout::switch_row("Bold title", |s: &mut S| &mut s.w.frame.title_bold),
+                layout::switch_row("Hairline outline", |s: &mut S| &mut s.w.frame.outline),
+                layout::form_row("Title position", layout::pick(&[(theme::TitleAlign::Left, "Left"), (theme::TitleAlign::Center, "Centre")], |s: &mut S| &mut s.w.title_align)),
+            ],
+        ));
+    }
+    // (everything rounded follows the corners: windows, panels, buttons, the programs' own controls)
+    let shape = vec![
+        slide("Corner radius", 0.0..=32.0, " px", |s: &mut S| &mut s.w.radius),
+        slide("Corner smoothing", 0.0..=1.0, "", |s: &mut S| &mut *s.corners),
+        slide("Title bar height", 24.0..=52.0, " px", |s: &mut S| &mut s.w.titlebar),
+        slide("Content opacity", 0.3..=1.0, "", |s: &mut S| &mut s.w.client_opacity),
+        slide("Shadow strength", 0.0..=0.8, "", |s: &mut S| &mut s.shadow),
+        slide("Outline", 0.0..=0.4, "", |s: &mut S| &mut s.w.outline),
+    ];
+    groups.push(layout::group("SHAPE", shape));
+    let mut maxed = vec![slide("Gap around maximized", 0.0..=60.0, " px", |s: &mut S| &mut s.w.max_gap), layout::switch_row("Hide the title bar when maximized", |s: &mut S| &mut s.w.hide_title_max)];
+    if hides {
+        maxed.push(layout::form_row("Buttons of a maximized window", layout::pick(&[(MaxControls::MenuBar, "In the menu bar"), (MaxControls::Corner, "Magic corner"), (MaxControls::Strip, "Thin strip")], |s: &mut S| &mut s.w.max_controls)));
+        if max_controls != MaxControls::MenuBar {
+            maxed.push(layout::form_row("Corner", layout::pick(&sides, |s: &mut S| &mut s.w.max_marks.side)));
+            maxed.push(layout::form_row("Buttons", layout::pick(&[(MarkSet::Close, "Close"), (MarkSet::CloseMin, "Close, minimize"), (MarkSet::All, "All three")], |s: &mut S| &mut s.w.max_marks.set)));
+            maxed.push(layout::form_row("Mark shape", layout::pick(&[(ButtonShape::Circle, "Circle"), (ButtonShape::Rounded, "Rounded"), (ButtonShape::Square, "Square"), (ButtonShape::Pill, "Pill"), (ButtonShape::Dot, "Dot"), (ButtonShape::Bar, "Line")], |s: &mut S| &mut s.w.max_marks.shape)));
+            maxed.push(layout::form_row("Mark colours", layout::pick(&[(ButtonColors::Traffic, "Traffic"), (ButtonColors::CloseRed, "Red close"), (ButtonColors::Accent, "Accent"), (ButtonColors::Mono, "Mono")], |s: &mut S| &mut s.w.max_marks.colors)));
+            maxed.push(layout::form_row("Mark icons", layout::pick(&shown, |s: &mut S| &mut s.w.max_marks.glyphs)));
+            maxed.push(slide("Mark size", 5.0..=22.0, " px", |s: &mut S| &mut s.w.max_marks.size));
+            if max_controls == MaxControls::Strip {
+                maxed.push(slide("Strip height", 1.0..=14.0, " px", |s: &mut S| &mut s.w.max_marks.strip));
+            } else {
+                maxed.push(slide("Hot corner size", 2.0..=64.0, " px", |s: &mut S| &mut s.w.max_marks.corner));
+                maxed.push(layout::switch_row("Glass plate under the buttons", |s: &mut S| &mut s.w.max_marks.plate));
+            }
+            maxed.push(layout::switch_row("Grow under the pointer", |s: &mut S| &mut s.w.max_marks.grow));
+        }
+    }
+    groups.push(layout::group("MAXIMIZED", maxed));
+    let mut icon = vec![layout::form_row("App icon in the title bar", layout::pick(&[(TitleIcon::None, "Off"), (TitleIcon::Left, "Left"), (TitleIcon::Title, "By the title"), (TitleIcon::Right, "Right")], |s: &mut S| &mut s.w.title_icon))];
+    if title_icon != TitleIcon::None {
+        icon.push(slide("App icon size", 12.0..=26.0, " px", |s: &mut S| &mut s.w.title_icon_size));
+    }
+    groups.push(layout::group("APP ICON", icon));
+    groups.push(layout::note("Windows already open keep their frame until the next theme change."));
+    show_page(ui, x, y, cw, "Windows", groups, &mut st);
+
+    let S { w, shadow: sh, start, .. } = st;
+    if let Some(kind) = start {
+        w.frame = FrameStyle::from_kind(kind);
+        ui.changed = true;
+    }
     // choosing Custom starts from the frame that was in use, so nothing jumps
-    if before != w.decoration && w.decoration == DecoKind::Custom && before != DecoKind::Custom {
+    if before != w.decoration && w.decoration == DecoKind::Custom {
         w.frame = FrameStyle::from_kind(before);
     }
-    f.toggle(ui, "Jelly buttons", &mut w.jelly_buttons);
-    // a few things a title bar does not usually do
-    f.toggle(ui, "Glowing lights", &mut w.glow);
-    f.toggle(ui, "Calm windows in the back", &mut w.calm);
-    f.slider(ui, "Colour of each program", &mut w.app_tint, 0.0, 1.0, "");
-    if w.decoration == DecoKind::Custom {
-        // ---- the constructor
-        ui.row(f.x, f.y, "Start from");
-        for (i, (kind, name)) in [(DecoKind::Mac, "Mac"), (DecoKind::Win11, "Windows"), (DecoKind::Gnome, "GNOME"), (DecoKind::Aero, "Aero")].iter().enumerate() {
-            if ui.button([f.x + 150.0 + i as f32 * 96.0, f.y - 12.0, 88.0, 24.0], name, false) {
-                w.frame = FrameStyle::from_kind(*kind);
-            }
-        }
-        f.y += f.pitch + 6.0;
-        ui.section(x, f.y - 6.0, "BUTTONS");
-        f.y += 14.0;
-        let fs = &mut w.frame;
-        f.pick(ui, "Side", &mut fs.side, &[(ButtonSide::Left, "Left"), (ButtonSide::Right, "Right")]);
-        f.pick(ui, "Order from the edge", &mut fs.order, &[(ButtonOrder::CloseMinMax, "x – +"), (ButtonOrder::CloseMaxMin, "x + –"), (ButtonOrder::MinMaxClose, "– + x"), (ButtonOrder::MinCloseMax, "– x +")]);
-        f.pick(ui, "Shape", &mut fs.shape, &[(ButtonShape::Circle, "Circle"), (ButtonShape::Rounded, "Rounded"), (ButtonShape::Square, "Square"), (ButtonShape::Pill, "Pill"), (ButtonShape::Dot, "Dot"), (ButtonShape::Flat, "Flat"), (ButtonShape::Bar, "Bar")]);
-        f.pick(ui, "Colours", &mut fs.colors, &[(ButtonColors::Traffic, "Traffic"), (ButtonColors::Accent, "Accent"), (ButtonColors::Mono, "Mono"), (ButtonColors::CloseRed, "Red close")]);
-        f.pick(ui, "Icons", &mut fs.glyphs, &[(GlyphShow::Hover, "On hover"), (GlyphShow::Always, "Always"), (GlyphShow::Never, "Never")]);
-        f.slider(ui, "Size", &mut fs.button, 10.0, 52.0, " px");
-        f.slider(ui, "Gap", &mut fs.gap, 0.0, 24.0, " px");
-        ui.section(x, f.y - 6.0, "BAR AND FRAME");
-        f.y += 14.0;
-        f.pick(ui, "Bar", &mut fs.bar, &[(BarMaterial::Body, "As window"), (BarMaterial::Tone, "Tinted"), (BarMaterial::Accent, "Accent"), (BarMaterial::Glass, "Glass")]);
-        f.pick(ui, "Window colour", &mut fs.body, &[(BodyTone::Auto, "Follow theme"), (BodyTone::Light, "Light"), (BodyTone::Dark, "Dark")]);
-        f.slider(ui, "Frame thickness", &mut fs.border, 0.0, 14.0, " px");
-        f.slider(ui, "Title size", &mut fs.title_size, 10.0, 18.0, " px");
-        f.toggle(ui, "Bold title", &mut fs.title_bold);
-        f.toggle(ui, "Hairline outline", &mut fs.outline);
-        f.pick(ui, "Title position", &mut w.title_align, &[(theme::TitleAlign::Left, "Left"), (theme::TitleAlign::Center, "Centre")]);
-        ui.section(x, f.y - 6.0, "SHAPE");
-        f.y += 14.0;
-    }
-    f.slider(ui, "Corner radius", &mut w.radius, 0.0, 32.0, " px");
-    // (everything rounded follows it: windows, panels, buttons, the programs' own controls)
-    f.slider(ui, "Corner smoothing", &mut ctx.theme.ui.corners, 0.0, 1.0, "");
-    f.slider(ui, "Title bar height", &mut w.titlebar, 24.0, 52.0, " px");
-    f.slider(ui, "Gap around maximized", &mut w.max_gap, 0.0, 60.0, " px");
-    f.toggle(ui, "Hide the title bar when maximized", &mut w.hide_title_max);
-    if w.hide_title_max {
-        use theme::{MarkSet, MaxControls};
-        f.pick(ui, "Buttons of a maximized window", &mut w.max_controls, &[(MaxControls::MenuBar, "In the menu bar"), (MaxControls::Corner, "Magic corner"), (MaxControls::Strip, "Thin strip")]);
-        if w.max_controls != MaxControls::MenuBar {
-            let mm = &mut w.max_marks;
-            f.pick(ui, "Corner", &mut mm.side, &[(ButtonSide::Left, "Left"), (ButtonSide::Right, "Right")]);
-            f.pick(ui, "Buttons", &mut mm.set, &[(MarkSet::Close, "Close"), (MarkSet::CloseMin, "Close, minimize"), (MarkSet::All, "All three")]);
-            f.pick(ui, "Mark shape", &mut mm.shape, &[(ButtonShape::Circle, "Circle"), (ButtonShape::Rounded, "Rounded"), (ButtonShape::Square, "Square"), (ButtonShape::Pill, "Pill"), (ButtonShape::Dot, "Dot"), (ButtonShape::Bar, "Line")]);
-            f.pick(ui, "Mark colours", &mut mm.colors, &[(ButtonColors::Traffic, "Traffic"), (ButtonColors::CloseRed, "Red close"), (ButtonColors::Accent, "Accent"), (ButtonColors::Mono, "Mono")]);
-            f.pick(ui, "Mark icons", &mut mm.glyphs, &[(GlyphShow::Hover, "On hover"), (GlyphShow::Always, "Always"), (GlyphShow::Never, "Never")]);
-            f.slider(ui, "Mark size", &mut mm.size, 5.0, 22.0, " px");
-            if w.max_controls == MaxControls::Strip {
-                f.slider(ui, "Strip height", &mut mm.strip, 1.0, 14.0, " px");
-            } else {
-                f.slider(ui, "Hot corner size", &mut mm.corner, 2.0, 64.0, " px");
-                f.toggle(ui, "Glass plate under the buttons", &mut mm.plate);
-            }
-            f.toggle(ui, "Grow under the pointer", &mut mm.grow);
-        }
-    }
-    {
-        use theme::TitleIcon;
-        f.pick(ui, "App icon in the title bar", &mut w.title_icon, &[(TitleIcon::None, "Off"), (TitleIcon::Left, "Left"), (TitleIcon::Title, "By the title"), (TitleIcon::Right, "Right")]);
-        if w.title_icon != TitleIcon::None {
-            f.slider(ui, "App icon size", &mut w.title_icon_size, 12.0, 26.0, " px");
-        }
-    }
-    f.slider(ui, "Content opacity", &mut w.client_opacity, 0.3, 1.0, "");
-    let mut sh = w.shadow[0];
-    f.slider(ui, "Shadow strength", &mut sh, 0.0, 0.8, "");
     // (only when moved: the theme's own unfocused and tight shadows stay as they are until then)
     if sh != w.shadow[0] {
         w.shadow[0] = sh;
@@ -2181,61 +2250,31 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
         w.shadow_near[0] = sh * 0.53;
         w.shadow_near_idle[0] = sh * 0.33;
     }
-    f.slider(ui, "Outline", &mut w.outline, 0.0, 0.4, "");
-    f.skip(if custom { 4.0 } else { 24.0 });
-    f.note(ui, "Windows already open keep their frame until the next theme change.", true);
 }
 
 fn page_tiling(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    ui.text(x, y + 52.0, "Tiling", 22.0, true, ui.ink, 0.97, Align::Left);
-    let mut f = Form::new(x, y + 90.0, cw, 46.0);
-    let t = &mut ctx.cfg.tiling;
-    let mut all = !t.desks.is_empty();
-    f.toggle(ui, "Windows arrange themselves", &mut all);
-    // (here for every desktop at once; Super+T turns one desktop)
-    if all == t.desks.is_empty() {
-        t.desks = if all { (0..crate::tiling::WORKSPACES).collect() } else { Vec::new() };
-        ui.changed = true;
+    struct S<'s> {
+        all: bool,
+        t: &'s mut crate::tiling::TilingPrefs,
     }
+    let all = !ctx.cfg.tiling.desks.is_empty();
+    let mut st = S { all, t: &mut ctx.cfg.tiling };
+    let mut lines = vec![layout::switch_row("Windows arrange themselves", |s: &mut S| &mut s.all)];
     if all {
-        f.slider(ui, "Space between", &mut t.gap, 0.0, 32.0, "px");
-        f.toggle(ui, "Title bars", &mut t.titles);
-        f.toggle(ui, "One status bar, no Dock", &mut t.bar);
+        lines.push(slide("Space between", 0.0..=32.0, "px", |s: &mut S| &mut s.t.gap));
+        lines.push(layout::switch_row("Title bars", |s: &mut S| &mut s.t.titles));
+        lines.push(layout::switch_row("One status bar, no Dock", |s: &mut S| &mut s.t.bar));
     }
-    f.note(ui, "Super+T turns tiling for one desktop. Arrows move the focus, with Shift the window, with Ctrl a border.", true);
+    lines.push(layout::note("Super+T turns tiling for one desktop. Arrows move the focus, with Shift the window, with Ctrl a border."));
+    show_page(ui, x, y, cw, "Tiling", vec![layout::group("TILING", lines)], &mut st);
+    // (here for every desktop at once; Super+T turns one desktop)
+    if st.all != all {
+        st.t.desks = if st.all { (0..crate::tiling::WORKSPACES).collect() } else { Vec::new() };
+    }
 }
 
-/// What an effect's row keeps free after its label: the switch, the slider and its number.
+/// The room an effect's row keeps for its switch, its slider and the number.
 const EFFECT_CONTROLS: f32 = 44.0 + 8.0 + 50.0 + 58.0;
-
-/// An effect's label, wrapped into what the controls leave of a row of `w`, and the row's height.
-fn effect_label(ui: &mut Ui, label: &str, w: f32) -> (Vec<String>, f32) {
-    let lines = general::wrapped(ui, label, 12.5, (w - EFFECT_CONTROLS - 6.0).max(30.0));
-    let h = general::row_height(lines.len(), 12.5, 32.0);
-    (lines, h)
-}
-
-/// One effect's row, `w` wide, its middle at `y`.
-fn effect_row(ui: &mut Ui, an: &mut theme::AnimStyle, x: f32, y: f32, w: f32, id: &str, lines: &[String]) {
-    let mut e = an.effects.get(id).copied().unwrap_or_else(|| theme::default_effect(id));
-    let before = e;
-    general::lines_at(ui, x, y, lines, 12.5, if an.enabled { 0.92 } else { 0.45 });
-    let left = x + w - EFFECT_CONTROLS;
-    ui.toggle(left, y - 12.0, &mut e.on);
-    let sx = left + 44.0 + 8.0;
-    if e.on {
-        ui.slider([sx, y - 10.0, 50.0, 20.0], &mut e.speed, 0.25, 3.0, "x");
-    } else {
-        ui.text(sx, y + 4.5, "off", 12.0, false, ui.ink, 0.4, Align::Left);
-    }
-    if e != before {
-        if e == theme::default_effect(id) {
-            an.effects.remove(id);
-        } else {
-            an.effects.insert(id.to_string(), e);
-        }
-    }
-}
 
 /// Words (lower case) that find a page in the sidebar search besides its name.
 fn page_keywords(page: Page) -> &'static str {
@@ -2273,80 +2312,56 @@ fn page_keywords(page: Page) -> &'static str {
 }
 
 fn page_animations(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
-    ui.text(x, y + 52.0, "Animations", 22.0, true, ui.ink, 0.97, Align::Left);
-    let a = &mut ctx.theme.animations;
-    // ---- all of them: in one row, or in two when the window is narrow
-    let gy = y + 76.0;
-    let (all_w, speed_w) = (ui.measure("Animations", 13.0, false), ui.measure("Speed of all", 13.0, false));
-    let toggle_x = x + (16.0 + all_w + 14.0).max(120.0);
-    let one_row = toggle_x + 56.0 + speed_w + 14.0 + 120.0 + 70.0 <= x + cw;
-    let (head_h, speed_x, speed_cy) = if one_row { (54.0, (toggle_x + 56.0).max(x + 220.0), gy + 27.0) } else { (94.0, x + 16.0, gy + 67.0) };
-    ui.fill([x, gy, cw, head_h], 12.0, ui.ink, 0.05);
-    ui.row(x + 16.0, gy + 27.0, "Animations");
-    ui.toggle(toggle_x, gy + 15.0, &mut a.enabled);
-    ui.row(speed_x, speed_cy, "Speed of all");
-    let slider_x = speed_x + speed_w + 14.0;
-    ui.slider([slider_x, speed_cy - 10.0, (x + cw - 70.0 - slider_x).clamp(40.0, 200.0), 20.0], &mut a.speed, 0.25, 3.0, "x");
-    // ---- each one: groups in two columns, in one when two would leave the labels no room
-    let half = (cw - 28.0) / 2.0;
-    let two = half >= 280.0;
-    let colw = if two { half } else { cw };
-    let top = gy + head_h + 26.0;
-    let mut col_y = [top, top];
-    let mut group = "";
-    let mut col = 0;
-    let col_x = |col: usize| x + col as f32 * (colw + 28.0);
-    for (g, id, label) in theme::EFFECTS {
-        if *g != group {
-            group = g;
-            // Windows and Menus on the left, the Shell on the right
-            col = if two && *g == "Shell" { 1 } else { 0 };
-            if col_y[col] > top {
-                col_y[col] += 20.0;
+    use theme::{AnimStyle as A, SwitchAnim};
+    let enabled = ctx.theme.animations.enabled;
+    // one effect: its name, whether it plays, and how fast
+    fn effect<'a>(id: &'static str, label: &'static str, enabled: bool) -> Node<'a, A> {
+        layout::custom(0.0, 30.0, move |ui, r, an: &mut A| {
+            let mut e = an.effects.get(id).copied().unwrap_or_else(|| theme::default_effect(id));
+            let before = e;
+            let (ink, mid) = (ui.ink, r[1] + r[3] / 2.0);
+            let left = r[0] + r[2] - EFFECT_CONTROLS;
+            // (a long name takes two lines)
+            let lines = general::wrapped(ui, label, 12.0, left - r[0] - 8.0);
+            general::lines_at(ui, r[0], mid, &lines, 12.0, if enabled { 0.92 } else { 0.45 });
+            ui.toggle(left, mid - 12.0, &mut e.on);
+            if e.on {
+                ui.slider([left + 52.0, mid - 10.0, 50.0, 20.0], &mut e.speed, 0.25, 3.0, "x");
+            } else {
+                ui.text(left + 52.0, mid + 4.5, "off", 12.0, false, ink, 0.4, Align::Left);
             }
-            ui.section(col_x(col), col_y[col], &g.to_uppercase());
-            col_y[col] += 22.0;
+            if e != before {
+                if e == theme::default_effect(id) {
+                    an.effects.remove(id);
+                } else {
+                    an.effects.insert(id.to_string(), e);
+                }
+            }
+        })
+    }
+    let mut kinds: Vec<(&str, Vec<Node<A>>)> = Vec::new();
+    for (g, id, label) in theme::EFFECTS {
+        if kinds.last().is_none_or(|k| k.0 != *g) {
+            kinds.push((g, Vec::new()));
         }
-        let (lines, h) = effect_label(ui, label, colw - 4.0);
-        effect_row(ui, a, col_x(col) + 4.0, col_y[col] + h / 2.0 - 6.0, colw - 4.0, id, &lines);
-        col_y[col] += h;
+        kinds.last_mut().expect("just pushed").1.push(effect(id, label, enabled));
     }
-    // ---- the light / dark switch and the sounds, under the Shell column
-    let side = two as usize;
-    let rx = col_x(side);
-    let mut ry = col_y[side] + 10.0;
-    ui.section(rx, ry, "LIGHT / DARK SWITCH");
-    ry += 26.0;
-    let mut sel = match a.switch {
-        theme::SwitchAnim::Circle => 0,
-        theme::SwitchAnim::Fade => 1,
-        theme::SwitchAnim::None => 2,
-    };
-    if ui.segmented([rx + 4.0, ry - 10.0, colw - 8.0, 28.0], &["Circle", "Fade", "None"], &mut sel) {
-        a.switch = [theme::SwitchAnim::Circle, theme::SwitchAnim::Fade, theme::SwitchAnim::None][sel];
-    }
-    ry += 46.0;
-    // the controls start after the longest of these labels
-    let names = ["Duration", "Glowing edge", "Interface sounds", "Volume"];
-    let name_w = names.iter().map(|n| ui.measure(n, 13.0, false)).fold(0.0f32, f32::max);
-    let sx = rx + (4.0 + name_w + 14.0).max(110.0);
-    let sw = (rx + colw - 78.0 - sx).max(40.0);
-    ui.row(rx + 4.0, ry - 4.0, "Duration");
-    ui.slider([sx, ry - 14.0, sw, 20.0], &mut a.switch_ms, 150.0, 2500.0, " ms");
-    ry += 34.0;
-    ui.row(rx + 4.0, ry - 4.0, "Glowing edge");
-    ui.toggle(sx, ry - 16.0, &mut a.rim);
-    ry += 40.0;
-    ui.section(rx, ry, "SOUNDS");
-    ry += 26.0;
-    ui.row(rx + 4.0, ry - 4.0, "Interface sounds");
-    ui.toggle(sx, ry - 16.0, &mut a.sounds);
-    ry += 34.0;
-    ui.row(rx + 4.0, ry - 4.0, "Volume");
-    ui.slider([sx, ry - 14.0, sw, 20.0], &mut a.sound_volume, 0.0, 1.5, "");
-    let ny = col_y[0].max(ry) + 34.0;
-    let note = general::wrapped(ui, "A switched-off animation does not play at all: what it moves jumps to where it ends.", 12.0, cw);
-    general::lines_at(ui, x, ny - 4.5 + (note.len() - 1) as f32 * general::line_pitch(12.0) / 2.0, &note, 12.0, 0.55);
+    let cards: Vec<Node<A>> = kinds.into_iter().map(|(g, lines)| layout::group(g.to_uppercase(), lines)).collect();
+    let groups = vec![
+        layout::card(layout::column(vec![layout::switch_row("Animations", |a: &mut A| &mut a.enabled), slide("Speed of all", 0.25..=3.0, "x", |a: &mut A| &mut a.speed)])),
+        layout::grid(330.0, cards).gap(24.0),
+        layout::group(
+            "LIGHT / DARK SWITCH",
+            vec![
+                layout::form_row("How", layout::pick(&[(SwitchAnim::Circle, "Circle"), (SwitchAnim::Fade, "Fade"), (SwitchAnim::None, "None")], |a: &mut A| &mut a.switch)),
+                slide("Duration", 150.0..=2500.0, " ms", |a: &mut A| &mut a.switch_ms),
+                layout::switch_row("Glowing edge", |a: &mut A| &mut a.rim),
+            ],
+        ),
+        layout::group("SOUNDS", vec![layout::switch_row("Interface sounds", |a: &mut A| &mut a.sounds), slide("Volume", 0.0..=1.5, "", |a: &mut A| &mut a.sound_volume)]),
+        layout::note("A switched-off animation does not play at all: what it moves jumps to where it ends."),
+    ];
+    show_page(ui, x, y, cw, "Animations", groups, &mut ctx.theme.animations);
 }
 
 /// Whether the "Ours" icon kind is offered on the icons page.
@@ -2389,7 +2404,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) -> [f
         if hov {
             ui.want_cursor(chebrium::ui::Cursor::Pointer);
         }
-        ui.fill(r, 12.0, ui.ink, if hov { 0.10 } else { 0.05 });
+        ui.plate(r, 12.0, false, hov);
         if selected {
             ui.fill([r[0] - 1.5, r[1] - 1.5, r[2] + 3.0, r[3] + 3.0], 13.0, accent, 0.9);
             ui.fill(r, 12.0, if ui.dark { [0.181, 0.181, 0.181] } else { [0.93, 0.95, 1.0] }, 1.0);
@@ -2419,7 +2434,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) -> [f
             if hov {
                 ui.want_cursor(chebrium::ui::Cursor::Pointer);
             }
-            ui.fill(r, 12.0, ui.ink, if hov { 0.10 } else { 0.05 });
+            ui.plate(r, 12.0, false, hov);
             if selected {
                 ui.fill([r[0] - 1.5, r[1] - 1.5, r[2] + 3.0, r[3] + 3.0], 13.0, accent, 0.9);
                 ui.fill(r, 12.0, if ui.dark { [0.181, 0.181, 0.181] } else { [0.93, 0.95, 1.0] }, 1.0);
@@ -2505,7 +2520,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) -> [f
             if hov {
                 ui.want_cursor(chebrium::ui::Cursor::Pointer);
             }
-            ui.fill(r, 12.0, ui.ink, if hov { 0.10 } else { 0.05 });
+            ui.plate(r, 12.0, false, hov);
             if selected {
                 ui.fill([r[0] - 1.5, r[1] - 1.5, r[2] + 3.0, r[3] + 3.0], 13.0, accent, 0.9);
                 ui.fill(r, 12.0, if ui.dark { [0.181, 0.181, 0.181] } else { [0.93, 0.95, 1.0] }, 1.0);

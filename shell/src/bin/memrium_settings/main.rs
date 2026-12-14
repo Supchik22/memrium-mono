@@ -146,7 +146,8 @@ impl App for SettingsApp {
             search_status: "",
         };
         self.settings.draw_in(&mut *ui.d, &mut ctx, [0.0, 0.0], &mut actions);
-        chrome::integrated(ui, host, size, TOOLBAR_H, false);
+        let on_tabs = self.settings.on_title_tabs(ui.mouse);
+        chrome::integrated(ui, host, size, TOOLBAR_H, on_tabs);
         if self.settings.animating() {
             host.redraw = true;
         }

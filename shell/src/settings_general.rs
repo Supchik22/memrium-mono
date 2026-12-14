@@ -1,7 +1,7 @@
 //! The General, Appearance and Keyboard pages of Settings.
 
 use super::*;
-use crate::theme::{ControlFlavour, ControlLook, ControlSwitch, ScrollClick, ScrollShow, SidebarSize};
+use crate::theme::{ControlLook, ScrollClick, ScrollShow, SidebarSize};
 use chebrium::ui::Cursor;
 
 #[path = "settings_cursor.rs"]
@@ -293,47 +293,18 @@ pub(super) fn page_appearance(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32
 pub(super) fn page_controls(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, gtk_note: &mut String) {
     ui.text(x, y + 52.0, "Controls", 22.0, true, ui.ink, 0.97, Align::Left);
     let (px, pw) = (x + 16.0, cw - 32.0);
-    // ---- the style file: one chosen look for every program, and its measures to turn
-    let top = y + 76.0;
-    let cy = top + style_file(ui, ctx, x, top, cw) + 16.0;
-    // with a style file the choices below would change nothing, so they are not offered
-    let gy = if chebrium::stylesheet::active().is_some() {
-        ui.text(px, cy + 6.0, "The style file sets the controls. Choose Off above to pick each part by hand.", 12.0, false, ui.ink, 0.55, Align::Left);
-        cy + 26.0
-    } else {
-        let tall = 60.0 + (10 + chebrium::style::PARTS.len()) as f32 * 46.0 + 2.0 * 34.0 - 14.0;
-        group(ui, [x, cy, cw, tall]);
-        ui.section(px, cy + 26.0, "CONTROLS");
-        let c = &mut ctx.theme.ui.controls;
-        let mut f = Form::new(px, cy + 60.0, pw, 46.0);
-        // a whole look in one go: the controls of Memrium Design (flat tonal fills, a handle slider, pill buttons, filled fields)
-        let mut preset = 0u8;
-        if f.pick(ui, "Preset", &mut preset, &[(0, "Custom"), (1, "Memrium Design"), (2, "Adwaita")]) && preset != 0 {
-            *c = if preset == 2 { crate::theme::ControlStyle::adwaita() } else { crate::theme::ControlStyle::memrium_design() };
-        }
-        f.pick(ui, "Style", &mut c.look, &[(ControlLook::Keys, "Keys"), (ControlLook::Flat, "Flat"), (ControlLook::Mono, "Mono"), (ControlLook::Jelly, "Jelly")]);
-        // the shape is a preset of the two sliders below and of the corner smoothing of the whole desktop: a squircle is a rounded square whose
-        // corners bend in gradually (not a circle's arc)
-        let corners = &mut ctx.theme.ui.corners;
-        let mut shape = control_shape(c.round, *corners);
-        if f.pick(ui, "Shape", &mut shape, &[(0, "Pill"), (1, "Squircle"), (2, "Rounded"), (3, "Square")]) {
-            let (round, smooth) = shape_values(shape, *corners);
-            c.round = round;
-            *corners = smooth;
-        }
-        f.pick(ui, "Mono flavour", &mut c.flavour, &[(ControlFlavour::Plain, "Plain"), (ControlFlavour::Halo, "Halo"), (ControlFlavour::Edge, "Edge"), (ControlFlavour::Aurora, "Aurora"), (ControlFlavour::Line, "Line"), (ControlFlavour::Tint, "Tint")]);
-        for (i, p) in chebrium::style::PARTS.iter().enumerate() {
-            let looks: Vec<(u8, &str)> = p.2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
-            f.pick(ui, p.1, &mut c.parts[i], &looks);
-        }
-        f.pick(ui, "Switches", &mut c.switch, &[(ControlSwitch::Texture, "Texture"), (ControlSwitch::Classic, "Classic"), (ControlSwitch::Handle, "Handle"), (ControlSwitch::Ring, "Ring"), (ControlSwitch::Tick, "Tick"), (ControlSwitch::Drop, "Drop"), (ControlSwitch::Wave, "Wave"), (ControlSwitch::Comb, "Comb"), (ControlSwitch::Beads, "Beads"), (ControlSwitch::Orbit, "Arc"), (ControlSwitch::Ink, "Ink")]);
-        f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
-        f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");
-        f.slider(ui, "Thickness", &mut c.thickness, 0.0, 1.0, "");
-        f.pick(ui, "Chosen segment", &mut c.accent_pick, &[(false, "Light"), (true, "Accent")]);
-        f.toggle(ui, "Several accent colours", &mut c.multi);
-        cy + tall + 16.0
-    };
+    // ---- the themes there are, each shown on its own widgets
+    let mut cy = y + 76.0;
+    cy += theme_gallery(ui, ctx, x, cy, cw) + 16.0;
+    let tall = 60.0 + 3.0 * 46.0 - 14.0;
+    group(ui, [x, cy, cw, tall]);
+    ui.section(px, cy + 26.0, "ADJUST");
+    let c = &mut ctx.theme.ui.controls;
+    let mut f = Form::new(px, cy + 60.0, pw, 46.0);
+    f.slider(ui, "Roundness", &mut c.round, 0.0, 1.0, "");
+    f.slider(ui, "Depth", &mut c.depth, 0.0, 1.5, "");
+    f.toggle(ui, "Several accent colours", &mut c.multi);
+    let gy = cy + tall + 16.0;
     group(ui, [x, gy, cw, 320.0]);
     ui.section(px, gy + 26.0, "GTK THEME");
     let mut f = Form::new(px, gy + 60.0, pw, 46.0);
@@ -516,7 +487,7 @@ fn layouts_block(ui: &mut Ui, input: &mut crate::input::InputPrefs, x: f32, y: f
         }
         let r = [cx, cy, w, 26.0];
         let hov = ui.hit(r);
-        ui.fill(r, 13.0, ui.ink, if hov { 0.13 } else { 0.07 });
+        ui.plate(r, 13.0, false, hov);
         ui.text_raw(cx + w / 2.0, cy + 17.5, name, 12.0, false, ui.ink, 0.9, Align::Center);
         if hov && ui.click {
             list.push((code.to_string(), String::new()));
@@ -834,7 +805,7 @@ pub(super) fn page_cursor(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw
     for (k, (title, hint, cur)) in tries.iter().enumerate() {
         let r = [tx0 + k as f32 * (tw + 10.0), hero[1], tw, hero[3]];
         let hov = ui.hit(r);
-        ui.fill(r, 12.0, ui.ink, if hov { 0.10 } else { 0.06 });
+        ui.plate(r, 12.0, false, hov);
         ui.text(r[0] + 12.0, r[1] + 22.0, title, 12.5, true, ui.ink, 0.9, Align::Left);
         ui.text(r[0] + 12.0, r[1] + r[3] - 12.0, hint, 10.5, false, ui.ink, 0.5, Align::Left);
         match k {
@@ -965,7 +936,7 @@ pub(super) fn page_themes(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw
         let r = [x + col as f32 * (cardw + gap), y + 98.0 + row as f32 * 128.0, cardw, 116.0];
         let selected = id == ctx.preset_id;
         let hov = ui.hit(r);
-        ui.fill(r, 12.0, ui.ink, if hov { 0.10 } else { 0.06 });
+        ui.plate(r, 12.0, false, hov);
         if selected {
             ui.fill([r[0] - 2.0, r[1] - 2.0, r[2] + 4.0, r[3] + 4.0], 14.0, ui.accent, 0.9);
             ui.fill(r, 12.0, if ui.dark { [0.149, 0.149, 0.149] } else { [0.96, 0.97, 1.0] }, 1.0);
@@ -1136,71 +1107,65 @@ mod sheet_tests {
     }
 }
 
-/// The style file's group: which style, and (with one chosen) sliders for what it says, written back as the user's own
-/// "mine". Returns the group's height.
-fn style_file(ui: &mut Ui<'_>, ctx: &mut SettingsCtx<'_>, x: f32, y: f32, cw: f32) -> f32 {
+/// Every theme as a tile: its own widgets drawn in it and its name. A click puts it on. Returns the height it took.
+fn theme_gallery(ui: &mut Ui<'_>, ctx: &mut SettingsCtx<'_>, x: f32, y: f32, cw: f32) -> f32 {
     use chebrium::stylesheet as sheets;
-    let (px, pw) = (x + 16.0, cw - 32.0);
-    let current = sheets::active();
     let names = sheets::names();
-    // (more than eight choices take two rows)
-    let many = if names.len() + 1 + sheets::user_path().exists() as usize > 8 { 34.0 } else { 0.0 };
-    let height = many + if current.is_some() { 60.0 + 9.0 * 46.0 + 2.0 * 34.0 + 24.0 } else { 60.0 + 46.0 + 34.0 };
-    group(ui, [x, y, cw, height]);
-    ui.section(px, y + 26.0, "STYLE FILE");
-    let mut f = Form::new(px, y + 60.0, pw, 46.0);
-    // the choices: none, then every style; `style.css` alone counts as "own file"
-    let chosen = sheets::chosen();
-    let mut options: Vec<String> = vec![sheets::OFF.into()];
-    options.extend(names.iter().take(12).cloned());
-    if sheets::user_path().exists() {
-        options.push(String::new());
-    }
-    let label = |n: &str| match n {
-        "" => "style.css".to_string(),
-        n => n.chars().next().map(|c| c.to_uppercase().collect::<String>() + &n[c.len_utf8()..]).unwrap_or_default(),
-    };
-    let labels: Vec<String> = options.iter().map(|n| label(n)).collect();
-    let shown: Vec<(usize, &str)> = labels.iter().enumerate().map(|(i, l)| (i, l.as_str())).collect();
-    let mut at = options.iter().position(|n| *n == chosen).unwrap_or(0);
-    // (with nothing said and no style.css, nothing is chosen: the first, "Off")
-    let mut wrote = false;
-    if f.pick(ui, "Style", &mut at, &shown) {
-        wrote = sheets::choose(&options[at]).is_ok();
-    }
-    if let Some(sheet) = current {
-        let before = sheet.rules(ctx.theme.dark).clone();
-        let mut r = before.clone();
-        let mut pc = r.roundness * 100.0;
-        f.slider(ui, "Corners", &mut pc, 0.0, 100.0, "%");
-        r.roundness = (pc / 100.0).clamp(0.0, 1.0);
-        let mut motion = r.motion * 100.0;
-        f.slider(ui, "Motion", &mut motion, 40.0, 250.0, "%");
-        r.motion = motion / 100.0;
-        f.slider(ui, "Rail", &mut r.rail, 2.0, 18.0, "px");
-        f.slider(ui, "Knob", &mut r.knob, 8.0, 28.0, "px");
-        f.slider(ui, "Knob gap", &mut r.gap, 0.0, 8.0, "px");
-        f.slider(ui, "Container corners", &mut r.radius, 0.0, 34.0, "px");
-        let looks: Vec<(u8, &str)> = chebrium::style::PARTS[0].2.iter().enumerate().map(|(k, l)| (k as u8, l.1)).collect();
-        f.pick(ui, "Slider", &mut r.slider, &looks);
-        let switches: Vec<(chebrium::style::SwitchLook, &str)> = chebrium::style::SwitchLook::ALL.into_iter().zip(["Texture", "Classic", "Handle", "Ring", "Tick", "Drop", "Wave", "Comb", "Beads", "Arc", "Ink"]).collect();
-        f.pick(ui, "Switch", &mut r.switch, &switches);
-        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-        let changed = !near(r.roundness * 100.0, before.roundness * 100.0) || !near(r.motion * 100.0, before.motion * 100.0) || !near(r.rail, before.rail) || !near(r.knob, before.knob) || !near(r.gap, before.gap) || !near(r.radius, before.radius) || r.slider != before.slider || r.switch != before.switch;
-        // an edit of another style starts "mine" from it; the built-in ones and style.css stay as they are
-        if changed && !wrote {
-            let base = sheets::text_of(&chosen).unwrap_or_default();
-            let _ = std::fs::create_dir_all(sheets::styles_dir());
-            wrote = std::fs::write(sheets::styles_dir().join("mine.css"), sheets::edited(&base, &r)).is_ok() && sheets::choose("mine").is_ok();
+    let now = sheets::current_name(ctx.theme.ui.controls.look.name());
+    let own = ctx.theme.ui.controls.own_controls();
+    let (gap, tile_h) = (10.0, 150.0);
+    let cols = (((cw + gap) / (210.0 + gap)).floor() as usize).max(1);
+    let tw = (cw - gap * (cols - 1) as f32) / cols as f32;
+    let mut picked = None;
+    for (i, name) in names.iter().enumerate() {
+        let r = [x + (i % cols) as f32 * (tw + gap), y + (i / cols) as f32 * (tile_h + gap), tw, tile_h];
+        let chosen = *name == now;
+        let hov = ui.hit(r);
+        let (ink, accent) = (ui.ink, ui.accent);
+        if chosen {
+            ui.fill([r[0] - 2.0, r[1] - 2.0, r[2] + 4.0, r[3] + 4.0], ui.corner(16.0), accent, 1.0);
         }
-        ui.text(px, f.y - 10.0, "Your changes are kept as the style \"mine\"", 11.5, false, ui.ink, 0.55, Align::Left);
-    } else {
-        ui.text(px, f.y - 10.0, "One look for every program, Qt and GTK too", 11.5, false, ui.ink, 0.55, Align::Left);
+        ui.fill(r, ui.corner(14.0), if ui.dark { [0.13, 0.13, 0.15] } else { [0.985, 0.985, 0.99] }, 1.0);
+        ui.fill(r, ui.corner(14.0), ink, if hov { 0.07 } else { 0.03 });
+        // the widgets feel nothing: the tile is what is clicked
+        let held = ui.hold_input();
+        let usual = ui.controls;
+        ui.controls = sheets::theme(name).apply(own);
+        let inner = [r[0] + 10.0, r[1] + 10.0, r[2] - 20.0, 108.0];
+        ui.card(inner, 12.0);
+        let (lx, top, room) = (inner[0] + 10.0, inner[1] + 10.0, inner[2] - 20.0);
+        let half = (room - 8.0) / 2.0;
+        ui.button([lx, top, half, 28.0], "Button", false);
+        ui.button([lx + half + 8.0, top, half, 28.0], "OK", true);
+        let (mut on, mut tick, mut v) = (true, true, 0.6);
+        ui.toggle(lx, top + 36.0, &mut on);
+        ui.checkbox(lx + 56.0, top + 38.0, "", &mut tick);
+        ui.boxed("field", "", [lx + 86.0, top + 36.0, (room - 86.0).max(20.0), 24.0], ui.corner(10.0), 1.0);
+        ui.slider_bare([lx, top + 68.0, room, 20.0], &mut v, 0.0, 1.0);
+        ui.controls = usual;
+        ui.release_input(held);
+        let title = if name == sheets::BASE { "Memrium Design".to_string() } else { name.chars().next().map(|c| c.to_uppercase().collect::<String>() + &name[c.len_utf8()..]).unwrap_or_default() };
+        ui.text(r[0] + r[2] / 2.0, r[1] + r[3] - 11.0, &title, 12.5, chosen, ink, 0.95, Align::Center);
+        if hov {
+            ui.want_cursor(chebrium::ui::Cursor::Pointer);
+            if ui.click && !chosen {
+                picked = Some(name.clone());
+            }
+        }
     }
-    if wrote {
-        // Qt and GTK programs take the new values too
-        crate::theme::export_appearance(ctx.theme, ctx.language);
-        ui.changed = true;
+    if let Some(name) = picked {
+        if sheets::choose(&name).is_ok() {
+            // (window buttons and other programs go by the desktop's own word for it)
+            ctx.theme.ui.controls.look = match name.as_str() {
+                "keys" => ControlLook::Keys,
+                "mono" => ControlLook::Mono,
+                "jelly" => ControlLook::Jelly,
+                _ => ControlLook::Flat,
+            };
+            crate::theme::export_appearance(ctx.theme, ctx.language);
+            ui.changed = true;
+        }
     }
-    height
+    let rows = names.len().div_ceil(cols);
+    rows as f32 * (tile_h + gap) - gap
 }

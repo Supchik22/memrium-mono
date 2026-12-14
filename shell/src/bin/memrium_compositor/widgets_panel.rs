@@ -137,7 +137,7 @@ impl State {
             return;
         }
         let dark = self.theme.dark;
-        let ink = if dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, dark);
         let r = self.widgets_rect();
         let slide = (1.0 - self.widgets_panel.k.x.min(1.0)) * -60.0;
         let (x, y) = (r[0] + slide, r[1]);

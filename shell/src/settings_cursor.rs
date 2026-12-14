@@ -77,7 +77,7 @@ fn tile(ui: &mut Ui, pv: &mut Previews, r: [f32; 4], slot: &str, shape: Shape, p
         ui.fill([r[0] - 2.0, r[1] - 2.0, r[2] + 4.0, r[3] + 4.0], 13.0, ui.accent, 0.9);
         ui.fill(r, 11.0, if ui.dark { [0.149, 0.149, 0.149] } else { [0.96, 0.97, 1.0] }, 1.0);
     }
-    ui.fill(r, 11.0, ui.ink, if hov { 0.10 } else { 0.05 });
+    ui.plate(r, 11.0, false, hov);
     cursor_preview(ui, [r[0] + r[2] / 2.0 - 19.0, r[1] + 4.0, 38.0, 38.0], slot, shape, prefs, pv.cell, pv.want);
     fitted(ui, r[0] + r[2] / 2.0, r[1] + r[3] - 8.0, name, 11.5, sel, if sel { 0.95 } else { 0.7 }, r[2] - 6.0, Align::Center);
     if hov {
@@ -314,8 +314,8 @@ fn editor<G: Gen>(ui: &mut Ui, pv: &mut Previews, c: &mut CursorPrefs, id: &str,
             set(&mut s);
             made.shape == G::from_preset(&s) && (s == base || G::SWITCH.is_some())
         });
-        ui.fill(r, CHIP_H / 2.0, if lit { ui.accent } else { ui.ink }, if lit { 0.85 } else if hov { 0.14 } else { 0.07 });
-        ui.text(r[0] + r[2] / 2.0, r[1] + 17.5, name, 12.0, false, if lit { [1.0; 3] } else { ui.ink }, 0.95, Align::Center);
+        ui.plate(r, CHIP_H / 2.0, lit, hov);
+        ui.text(r[0] + r[2] / 2.0, r[1] + 17.5, name, 12.0, false, if lit { ui.on_plate() } else { ui.ink }, 0.95, Align::Center);
         if hov {
             ui.want_cursor(Cursor::Pointer);
             if ui.click {

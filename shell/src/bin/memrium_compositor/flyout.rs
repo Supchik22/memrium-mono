@@ -297,7 +297,7 @@ impl State {
         let k = f.k.x.clamp(0.0, 1.0);
         let dark = self.theme.dark;
         let windows = self.theme.layout == memrium_de::theme::Layout::Taskbar;
-        let ink = if dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, dark);
         let tint = if dark { [0.09, 0.09, 0.09, 0.80] } else { [0.97, 0.98, 1.0, 0.78] };
         let fw = if f.kind == FlyKind::Media { 380.0 } else { W };
         let (cx, cy) = (f.pos[0] + fw / 2.0, f.pos[1] + H / 2.0 + (1.0 - k) * 8.0);
@@ -351,7 +351,7 @@ impl State {
         // it rises a little into place
         let (x, y) = (f.pos[0], f.pos[1] + (1.0 - k) * 10.0 * s);
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        let ink = if dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, dark);
         // liquid glass: the tint setting goes from clear glass to nearly solid
         let base = if dark { [0.08, 0.08, 0.09] } else { [0.97, 0.98, 1.0] };
         let radius = match o.style {

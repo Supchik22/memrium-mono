@@ -576,7 +576,7 @@ impl State {
             return;
         }
         let dark = self.theme.dark;
-        let ink = if dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, dark);
         let windows = self.theme.layout == memrium_de::theme::Layout::Taskbar;
         let tint = if dark { [0.09, 0.09, 0.09, 0.74] } else { [0.97, 0.98, 1.0, 0.72] };
         let tint = if windows { [tint[0], tint[1], tint[2], 0.88] } else { tint };

@@ -530,7 +530,7 @@ impl State {
             return (panels, labels);
         }
         let dark = self.theme.dark;
-        let ink = if dark { [0.96, 0.97, 1.0] } else { [0.10, 0.12, 0.18] };
+        let ink = chebrium::design::ink(self.theme.accent, dark);
         let windows = self.theme.layout == memrium_de::theme::Layout::Taskbar;
         let tint = if dark { [0.09, 0.09, 0.09, 0.66] } else { [0.97, 0.98, 1.0, 0.62] };
         let accent = self.theme.accent;
