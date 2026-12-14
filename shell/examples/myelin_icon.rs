@@ -1,4 +1,4 @@
-//! The Memrium Notes icon (document `memrium-notes`) and the variants it was chosen from.
+//! The Memrium Myelin icon (document `memrium-myelin`) and the variants it was chosen from.
 //! `notes_icon <out.png> looks N | save N`, N as numbered in the collage (`<folder> all` draws each to a file).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
 use memrium_de::iconrender::{GlassTune, Renderer};
@@ -13,7 +13,7 @@ fn rgb(h: &str) -> [f32; 3] {
 }
 
 fn doc(top: &str, bottom: &str, layers: Vec<(&str, String, Props)>, dark: &[(&str, &str, f32)]) -> IconDoc {
-    let mut doc = IconDoc::new("memrium-notes");
+    let mut doc = IconDoc::new("memrium-myelin");
     doc.margin = 0.0;
     doc.background = Variants::new(Background { shape: Shape::Squircle, fill: FillKind::Gradient, top: rgb(top), bottom: rgb(bottom), glass: Glass { enabled: true, specular: 0.7, shadow_amount: 0.4, ..Glass::default() } });
     for (name, body, props) in layers {

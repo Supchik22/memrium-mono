@@ -1,4 +1,4 @@
-//! `memrium_notes --quick`: a small window to jot something down (Super+Shift+N). What is typed is a note like any
+//! `memrium_myelin --quick`: a small window to jot something down (Super+Shift+N). What is typed is a note like any
 //! other, saved as it is written; Esc or Ctrl+Enter closes the window. A window left empty makes no note.
 //! With `--into <note>` (after something was saved from the browser) what is typed goes onto the end of that note.
 
@@ -102,8 +102,9 @@ impl App for Quick {
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
         chrome::resize_borders(ui, host, size);
         let [w, h] = size;
-        let (ink, dark) = (ui.ink, ui.dark);
-        ui.fill([0.0, 0.0, w, h], 0.0, if dark { [0.13, 0.13, 0.14] } else { [0.915, 0.918, 0.928] }, 1.0);
+        let ink = ui.ink;
+        let (sheet, solid) = crate::paper(ui);
+        ui.fill([0.0, 0.0, w, h], 0.0, sheet, solid);
         let mut top = chrome::titlebar(ui, host, w, "Quick Note");
         let _ = self.pics.poll();
         let mut hint = "Write something. Esc closes.";

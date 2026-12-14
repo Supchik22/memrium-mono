@@ -65,7 +65,7 @@ memrium-tictactoe   apps/tictactoe/src/    src/
 memrium-endorphin   apps/endorphin/src/    src/
 memrium-legramium   apps/legramium/src/    src/
 memrium-maps        apps/maps/src/         src/
-memrium-notes       apps/notes/src/        src/
+memrium-myelin       apps/myelin/src/        src/
 memrium-packages    apps/packages/src/     src/
 memrium-phone       apps/phone/src/        src/
 
@@ -103,7 +103,7 @@ manifest  memrium-legramium   apps/legramium/Cargo.toml
 manifest  memrium-lightsout   apps/lightsout/Cargo.toml
 manifest  memrium-maps        apps/maps/Cargo.toml
 manifest  memrium-monitor     apps/monitor/Cargo.toml
-manifest  memrium-notes       apps/notes/Cargo.toml
+manifest  memrium-myelin       apps/myelin/Cargo.toml
 manifest  memrium-packages    apps/packages/Cargo.toml
 manifest  memrium-paint       apps/paint/Cargo.toml
 manifest  memrium-phone       apps/phone/Cargo.toml

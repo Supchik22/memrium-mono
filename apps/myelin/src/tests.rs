@@ -13,7 +13,7 @@ const H: usize = 700;
 /// A notes folder with a few notes of every kind, of different ages.
 fn sample(tag: &str) -> PathBuf {
     std::env::remove_var("WAYLAND_DISPLAY");
-    let root = std::env::temp_dir().join(format!("memrium-notes-app-{tag}-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("memrium-myelin-app-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("Home")).unwrap();
     std::fs::create_dir_all(root.join("Travel/.attachments")).unwrap();
@@ -59,6 +59,8 @@ struct Rig {
     gfx: Gfx,
     host: Host,
     dark: bool,
+    /// the theme it wears
+    sheet: &'static chebrium::stylesheet::Sheet,
     buf: Vec<u8>,
 }
 
@@ -68,7 +70,7 @@ impl Rig {
         app.pics.at_once = true;
         let mut host = Host::default();
         host.activated = true;
-        Rig { app, state: State::default(), gfx: Gfx::new(), host, dark, buf: Vec::new() }
+        Rig { app, state: State::default(), gfx: Gfx::new(), host, dark, sheet: chebrium::stylesheet::Sheet::memrium(), buf: Vec::new() }
     }
 
     fn frame(&mut self) {
@@ -81,7 +83,7 @@ impl Rig {
         let mut canvas = Canvas::new(&mut buf, W, H);
         let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
         let dt = self.state.begin_frame();
-        let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.95, 0.68, 0.10]), dt);
+        let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.95, 0.68, 0.10]).with_controls(self.sheet.apply(Default::default())), dt);
         let held = chrome::strip_begin(&mut ui, &mut self.host);
         self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
         if let Some(id) = chrome::strip_end(&mut ui, &mut self.host, held, [W as f32, H as f32]) {
@@ -473,5 +475,53 @@ fn lorem_and_tab_write_placeholder_text() {
     let ed = r.app.ed.as_ref().unwrap();
     assert!(ed.lines[0].starts_with("Lorem ipsum dolor sit amet"), "{}", ed.lines[0]);
     assert_eq!(ed.lines.len(), 3);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn what_cannot_be_taken_back_is_asked_about_first() {
+    let root = sample("ask");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    let home = root.join("Home/Shopping list.md");
+    r.app.delete_note(&home);
+    r.app.go(Place::Trash);
+    r.settle(2);
+    let gone = r.app.open.clone().unwrap();
+    // the toolbar's click opens the question and is not taken for an answer to it
+    r.app.command(cmd::DELETE, &mut r.host);
+    r.settle(2);
+    assert!(r.app.ask.is_some() && gone.exists());
+    r.shot("notes-ask.png");
+    r.key(Keysym::Escape, None, false, 0);
+    assert!(r.app.ask.is_none() && gone.exists());
+    r.app.command(cmd::EMPTY_TRASH, &mut r.host);
+    r.settle(2);
+    // "Empty", the right one of the two buttons of the card in the middle
+    r.click([W as f32 / 2.0 + 75.0, H as f32 / 2.0 + 33.0]);
+    r.settle(2);
+    assert!(r.app.ask.is_none() && !gone.exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every theme, light and dark, for looking at (NOTES_SHOTS).
+#[test]
+fn every_theme_draws_the_window() {
+    let root = sample("themes");
+    let mut sheets = vec![("memrium", chebrium::stylesheet::Sheet::memrium())];
+    for (name, css) in chebrium::stylesheet::THEMES {
+        sheets.push((name, &*Box::leak(Box::new(chebrium::stylesheet::Sheet::parse(css).0))));
+    }
+    for (name, sheet) in sheets {
+        for dark in [false, true] {
+            let mut r = Rig::new(root.clone(), dark);
+            r.sheet = sheet;
+            r.settle(3);
+            r.app.ed.as_mut().unwrap().scroll = 330.0;
+            r.settle(20);
+            r.shot(&format!("theme-{name}-{}.png", if dark { "dark" } else { "light" }));
+            assert!(r.buf.iter().any(|&b| b != 0));
+        }
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

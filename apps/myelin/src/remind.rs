@@ -1,4 +1,4 @@
-//! `memrium_notes --remind`: the process that waits for the reminders written in notes and tells of each with a
+//! `memrium_myelin --remind`: the process that waits for the reminders written in notes and tells of each with a
 //! notification, which can open the note or tick the item. One runs for a session; it works under any desktop that has
 //! `org.freedesktop.Notifications`.
 
@@ -78,12 +78,12 @@ pub fn run() {
         let all = reader.all(&root);
         let mut changed = false;
         for r in due(&all, &told, now) {
-            let hints: HashMap<&str, Value<'_>> = HashMap::from([("desktop-entry", Value::from("memrium-notes"))]);
+            let hints: HashMap<&str, Value<'_>> = HashMap::from([("desktop-entry", Value::from("memrium-myelin"))]);
             let title = if r.text.is_empty() { "Reminder" } else { r.text.as_str() };
             let note = r.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let actions = ["default", "Open", "done", "Done"];
             // (stays until answered)
-            let sent: zbus::Result<u32> = server.call("Notify", &("Notes", 0u32, "memrium-notes", title, note.as_str(), &actions[..], hints, 0i32));
+            let sent: zbus::Result<u32> = server.call("Notify", &("Myelin", 0u32, "memrium-myelin", title, note.as_str(), &actions[..], hints, 0i32));
             if let Ok(id) = sent {
                 if let Ok(mut s) = shown.lock() {
                     s.insert(id, r.clone());

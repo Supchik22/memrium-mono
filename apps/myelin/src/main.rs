@@ -1,4 +1,4 @@
-//! Memrium Notes: notes kept as Markdown files, in the look of Apple Notes. Three columns: the folders and tags in a
+//! Memrium Myelin: notes kept as Markdown files, in the look of Apple Notes. Three columns: the folders and tags in a
 //! floating glass sidebar, the notes of the chosen place (newest first, by day), and the note itself, written as it
 //! reads (see `editor.rs`). Pictures and files go in by pasting, dropping or the paperclip; notes are kept the same on
 //! a phone connected with Memrium Link (`sync.rs`).
@@ -23,7 +23,7 @@ use chebrium::input::{Key, KeyMods};
 use chebrium::popmenu::{self, Outcome, PopMenu};
 use chebrium::ui::{inside, Cursor, Ui, Field};
 use chebrium::widgets::{self, Round};
-use chebrium::{chrome, i18n::tr};
+use chebrium::{chrome, design, glide, i18n::tr, layout};
 use editor::{Editor, KeyDone};
 use md::Block;
 use pics::Pics;
@@ -35,6 +35,9 @@ const TOP_H: f32 = 52.0;
 const SIDE_W: f32 = 214.0;
 const HEAD_H: f32 = 30.0;
 const NOTE_H: f32 = 66.0;
+/// a row of the sidebar, and the room between two
+const PLACE_H: f32 = 30.0;
+const PLACE_GAP: f32 = 2.0;
 /// how long after the last key a note is written
 const SAVE_AFTER: Duration = Duration::from_millis(700);
 
@@ -94,6 +97,26 @@ pub enum Focus {
     Editor,
 }
 
+/// What cannot be taken back, asked about first.
+#[derive(Clone, Debug, PartialEq)]
+enum Ask {
+    /// a note in Recently Deleted
+    Note(PathBuf),
+    Trash,
+    Folder(String),
+    Recording,
+}
+
+/// The sheet under the list and the note: the theme's own window colour, else a soft grey of the accent by day and a
+/// shade over the glass by night.
+pub fn paper(ui: &Ui<'_>) -> ([f32; 3], f32) {
+    match &ui.style_rules().window_bg {
+        Some(c) => (ui.style_colour(c).0, if ui.dark { 0.6 } else { 0.86 }),
+        None if ui.dark => ([0.0; 3], 0.32),
+        None => (design::Tonal::new(ui.accent, false).container, 0.86),
+    }
+}
+
 /// A row of the list of notes: a day's header or a note (an index into the store).
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
@@ -114,6 +137,9 @@ pub struct Notes {
     pics: Pics,
     list_scroll: f32,
     side_scroll: f32,
+    /// the plate under the chosen place, gliding
+    side_hl: glide::Highlight,
+    ask: Option<Ask>,
     menu: Option<PopMenu>,
     /// what a context menu was opened on
     menu_note: Option<PathBuf>,
@@ -222,6 +248,52 @@ fn is_picture(p: &Path) -> bool {
     p.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff"))
 }
 
+// ------------------------------------------------------------------------------------------------------ the sidebar
+
+/// What a frame of the sidebar was asked to do.
+struct SideEdit {
+    go: Option<Place>,
+    new_folder: bool,
+    sync: bool,
+    /// the folder's name being typed, and whether it was finished
+    name: String,
+    renamed: bool,
+    rects: Vec<(Place, [f32; 4])>,
+}
+
+/// The connected phone: its name, how the last sync went, a press syncs now.
+fn phone_row<'a>(st: sync::Status) -> layout::Node<'a, SideEdit> {
+    layout::custom(0.0, 42.0, move |ui, r, e: &mut SideEdit| {
+        let (ink, accent) = (ui.ink, ui.accent);
+        let ok = !st.devices.is_empty() && !st.busy;
+        let hov = ui.hit(r);
+        ui.plate(r, 10.0, false, hov && ok);
+        ui.glyph(r[0] + 18.0, r[1] + 21.0, 17.0, "smartphone", accent, 0.95);
+        let name = st.devices.first().cloned().or_else(|| st.last.as_ref().map(|l| l.device.clone())).unwrap_or_default();
+        let name = widgets::fit(ui, &name, 12.5, true, r[2] - 64.0);
+        ui.text_raw(r[0] + 36.0, r[1] + 18.0, &name, 12.5, true, ink, 0.92, Align::Left);
+        let (line, bad) = if st.busy {
+            (tr("Syncing…").into_owned(), false)
+        } else if st.devices.is_empty() {
+            (tr("Not connected").into_owned(), false)
+        } else {
+            match &st.last {
+                Some(r) if r.error.is_some() => (tr(r.error.as_deref().unwrap_or("")).into_owned(), true),
+                Some(r) => (format!("{} {}", tr("Synced"), short_time(r.when, now_secs())), false),
+                None => (tr("Waiting to sync").into_owned(), false),
+            }
+        };
+        let line = widgets::fit(ui, &line, 11.0, false, r[2] - 64.0);
+        let (colour, alpha) = if bad { (chebrium::style::danger(), 1.0) } else { (ink, 0.5) };
+        ui.text_raw(r[0] + 36.0, r[1] + 33.0, &line, 11.0, false, colour, alpha, Align::Left);
+        ui.glyph(r[0] + r[2] - 16.0, r[1] + 21.0, 14.0, "refresh-cw", ink, if !ok { 0.15 } else if hov { 0.75 } else { 0.35 });
+        if hov && ok {
+            ui.want_cursor(Cursor::Pointer);
+            e.sync |= ui.click;
+        }
+    })
+}
+
 // ---------------------------------------------------------------------------------------------------------- the app
 
 impl Notes {
@@ -240,6 +312,8 @@ impl Notes {
             pics: Pics::new(),
             list_scroll: 0.0,
             side_scroll: 0.0,
+            side_hl: glide::Highlight::new(),
+            ask: None,
             menu: None,
             menu_note: None,
             menu_folder: None,
@@ -435,6 +509,59 @@ impl Notes {
         }
     }
 
+    /// Delete a note: into Recently Deleted at once, out of it only after asking.
+    fn ask_delete(&mut self, path: &Path) {
+        if path.starts_with(self.store.root.join(TRASH)) {
+            self.ask = Some(Ask::Note(path.to_path_buf()));
+        } else {
+            self.delete_note(path);
+        }
+    }
+
+    /// The question was answered with yes.
+    fn agreed(&mut self, ask: Ask) {
+        match ask {
+            Ask::Note(p) => self.delete_note(&p),
+            Ask::Recording => self.recording = None,
+            Ask::Folder(f) => {
+                if self.open.as_ref().is_some_and(|p| p.parent() == Some(&self.store.root.join(&f))) {
+                    self.close_note();
+                }
+                match self.store.delete_folder(&f) {
+                    Ok(()) => self.go(Place::All),
+                    Err(e) => self.say(format!("{}: {e}", tr("Could not delete the folder"))),
+                }
+            }
+            Ask::Trash => {
+                if self.open.as_ref().is_some_and(|p| p.starts_with(self.store.root.join(TRASH))) {
+                    self.ed = None;
+                    self.open = None;
+                }
+                match self.store.empty_trash() {
+                    Ok(()) => self.go(Place::All),
+                    Err(e) => self.say(format!("{e}")),
+                }
+            }
+        }
+    }
+
+    fn draw_ask(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        let Some(ask) = self.ask.clone() else { return };
+        let (title, message, action) = match &ask {
+            Ask::Note(_) => ("Delete this note?", "It and its attachments are removed for good.", "Delete"),
+            Ask::Trash => ("Empty Recently Deleted?", "All the notes in it are removed for good.", "Empty"),
+            Ask::Folder(_) => ("Delete this folder?", "Its notes move to Recently Deleted.", "Delete"),
+            Ask::Recording => ("Discard the recording?", "What has been recorded is lost.", "Discard"),
+        };
+        if let Some(yes) = design::confirm(ui, [0.0, 0.0, size[0], size[1]], title, message, action) {
+            self.ask = None;
+            if yes {
+                self.agreed(ask);
+            }
+            host.redraw = true;
+        }
+    }
+
     pub fn move_note(&mut self, path: &Path, folder: &str) {
         if self.open.as_deref() == Some(path) {
             self.save_now();
@@ -605,11 +732,9 @@ impl Notes {
         let ink = ui.ink;
         let loud = ui.ease(0x5e1c_0001, level, 18.0);
         let bar = [area[0] + area[2] / 2.0 - 120.0, area[1] + area[3] - 66.0, 240.0, 46.0];
-        let paper = if ink[0] > 0.5 { [0.22, 0.22, 0.24] } else { [1.0; 3] };
-        ui.fill([bar[0] - 1.0, bar[1] - 1.0, bar[2] + 2.0, bar[3] + 2.0], 24.0, ink, 0.12);
-        ui.fill(bar, 23.0, paper, 1.0);
+        ui.sheet(bar, 23.0);
         let cy = bar[1] + bar[3] / 2.0;
-        let red = [0.93, 0.22, 0.32];
+        let red = chebrium::style::danger();
         let ring = 7.0 + 9.0 * loud;
         ui.fill([bar[0] + 24.0 - ring, cy - ring, 2.0 * ring, 2.0 * ring], ring, red, 0.22);
         ui.fill([bar[0] + 18.0, cy - 6.0, 12.0, 12.0], 6.0, red, 1.0);
@@ -617,7 +742,7 @@ impl Notes {
         let cancel = widgets::round_button(ui, bar[0] + bar[2] - 62.0, cy, "x", Round::ink(32.0).glyph(15.0));
         let keep = widgets::round_button(ui, bar[0] + bar[2] - 25.0, cy, "square", Round::ink(32.0).glyph(14.0).on(true));
         if cancel {
-            self.recording = None;
+            self.ask = Some(Ask::Recording);
         } else if keep {
             self.toggle_record();
         }
@@ -743,7 +868,7 @@ impl Notes {
             cmd::ATTACH => self.choose_files(),
             cmd::DELETE => {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
-                    self.delete_note(&p);
+                    self.ask_delete(&p);
                 }
             }
             cmd::PIN => {
@@ -822,25 +947,10 @@ impl Notes {
             }
             cmd::DELETE_FOLDER => {
                 if let Some(f) = self.menu_folder.take() {
-                    if self.open.as_ref().is_some_and(|p| p.parent() == Some(&self.store.root.join(&f))) {
-                        self.close_note();
-                    }
-                    match self.store.delete_folder(&f) {
-                        Ok(()) => self.go(Place::All),
-                        Err(e) => self.say(format!("{}: {e}", tr("Could not delete the folder"))),
-                    }
+                    self.ask = Some(Ask::Folder(f));
                 }
             }
-            cmd::EMPTY_TRASH => {
-                if self.open.as_ref().is_some_and(|p| p.starts_with(self.store.root.join(TRASH))) {
-                    self.ed = None;
-                    self.open = None;
-                }
-                match self.store.empty_trash() {
-                    Ok(()) => self.go(Place::All),
-                    Err(e) => self.say(format!("{e}")),
-                }
-            }
+            cmd::EMPTY_TRASH => self.ask = Some(Ask::Trash),
             id if id >= cmd::MOVE_TO => {
                 let k = (id - cmd::MOVE_TO) as usize;
                 let folder = if k == 0 { String::new() } else { self.store.folders.get(k - 1).cloned().unwrap_or_default() };
@@ -907,13 +1017,33 @@ impl Notes {
     // ------------------------------------------------------------------------------------------------ drawing
 
     fn draw_sidebar(&mut self, ui: &mut Ui<'_>, dx: f32, h: f32, host: &mut Host) -> bool {
-        let (ink, accent, dark) = (ui.ink, ui.accent, ui.dark);
-        let paper = if ink[0] > 0.5 { [0.0; 3] } else { [1.0; 3] };
         let panel = [8.0 + dx, 8.0, SIDE_W - 16.0, h - 16.0];
-        ui.fill(panel, 18.0, paper, if dark { 0.06 } else { 0.42 });
-        ui.fill([panel[0] + 14.0, panel[1], panel[2] - 28.0, 1.0], 0.0, [1.0; 3], if dark { 0.05 } else { 0.5 });
+        ui.card(panel, 18.0);
         let mut used = ui.hit(panel) && ui.mouse[1] < TOP_H;
-        // the places: (place, icon, name, count)
+        let (x, w) = (panel[0] + 8.0, panel[2] - 16.0);
+        // ---- what lies at the bottom: the phone, then New Folder
+        let phone = self.syncer.as_ref().map(|s| s.status()).filter(|st| !st.devices.is_empty() || st.last.is_some());
+        let mut foot: Vec<layout::Node<SideEdit>> = Vec::new();
+        if let Some(st) = phone {
+            host.redraw |= st.busy;
+            foot.push(phone_row(st));
+        }
+        foot.push(layout::custom(0.0, 32.0, |ui, r, e: &mut SideEdit| {
+            let ink = ui.ink;
+            let hov = ui.hit(r);
+            widgets::list_row(ui, r, ui.corner(10.0), 0x5ade_0800, hov, false);
+            ui.glyph(r[0] + 16.0, r[1] + 16.0, 16.0, "folder-plus", ink, 0.75);
+            ui.text(r[0] + 32.0, r[1] + 20.5, "New Folder", 13.0, false, ink, 0.75, Align::Left);
+            if hov {
+                ui.want_cursor(Cursor::Pointer);
+                e.new_folder |= ui.click;
+            }
+        }));
+        let mut foot = layout::column(foot).gap(6.0);
+        let foot_y = panel[1] + panel[3] - 6.0 - foot.measure(w, ui);
+        let list = [panel[0], 48.0, panel[2], (foot_y - 6.0 - 48.0).max(0.0)];
+
+        // ---- the places: (place, icon, name, count), then the tags
         let live = self.store.notes.iter().filter(|n| n.folder != TRASH).count();
         let mut places: Vec<(Place, &str, String, usize)> = vec![(Place::All, "sticky-note", tr("All Notes").into_owned(), live)];
         for f in &self.store.folders {
@@ -925,185 +1055,132 @@ impl Notes {
             places.push((Place::Trash, "trash-2", tr("Recently Deleted").into_owned(), trash));
         }
         let tags = self.store.tags();
-        // what lies at the bottom: the phone, then New Folder
-        let phone = self.syncer.as_ref().map(|s| s.status()).filter(|st| !st.devices.is_empty() || st.last.is_some());
-        let bottom = h - 16.0 - 40.0 - if phone.is_some() { 48.0 } else { 0.0 };
-        let list = [panel[0], 48.0, panel[2], bottom - 48.0];
-        // the rows' heights, for the scrolling
-        let row_h = 32.0;
-        let tag_rows = {
-            let mut x = 0.0;
-            let mut rows = if tags.is_empty() { 0 } else { 1 };
-            for (t, _) in &tags {
-                let w = ui.measure_raw(&format!("#{t}"), 12.0, false) + 18.0;
-                if x + w > panel[2] - 24.0 && x > 0.0 {
-                    rows += 1;
-                    x = 0.0;
-                }
-                x += w + 6.0;
-            }
-            rows
-        };
-        let content = 10.0 + places.len() as f32 * row_h + if tags.is_empty() { 0.0 } else { 34.0 + tag_rows as f32 * 30.0 } + 10.0;
-        let s = widgets::scroll_area(ui, list, content, &mut self.side_scroll).fence(ui);
-        self.place_rects.clear();
-        let mut y = 8.0;
-        let mut go = None;
-        // one highlight glides to the place shown
-        let sel_i = places.iter().position(|(p, ..)| *p == self.place && self.query.is_empty());
-        if let Some(i) = sel_i {
-            let ty = s.y(y + i as f32 * row_h);
-            let gy = ui.ease(0x5ade_0001, ty, 26.0);
-            ui.fill([panel[0] + 8.0, gy, panel[2] - 16.0, row_h - 2.0], 10.0, ink, 0.09);
+        let chosen = places.iter().position(|(p, ..)| *p == self.place && self.query.is_empty());
+
+        if std::mem::take(&mut self.start_rename) {
+            ui.begin_edit("folder-name", &self.rename_buf);
         }
-        for (i, (place, icon, name, count)) in places.iter().enumerate() {
-            let r = [panel[0] + 8.0, s.y(y), panel[2] - 16.0, row_h - 2.0];
-            self.place_rects.push((place.clone(), r));
-            let hov = s.hit(ui, r);
-            let wash = ui.ease(0x5ade_0100 + i as u64, if hov { 1.0 } else { 0.0 }, 22.0);
-            if Some(i) != sel_i {
-                ui.fill(r, 10.0, ink, 0.06 * wash);
-            }
-            let cy = r[1] + r[3] / 2.0;
-            ui.glyph(r[0] + 16.0, cy, 16.0, icon, accent, 0.95);
-            let renaming = matches!(place, Place::Folder(f) if self.renaming.as_ref() == Some(f));
-            if renaming {
-                let fr = [r[0] + 28.0, r[1] + 3.0, r[2] - 32.0, r[3] - 6.0];
-                if std::mem::take(&mut self.start_rename) {
-                    ui.begin_edit("folder-name", &self.rename_buf);
+        let mut edit = SideEdit { go: None, new_folder: false, sync: false, name: self.rename_buf.clone(), renamed: false, rects: Vec::new() };
+        let mut rows: Vec<layout::Node<SideEdit>> = Vec::new();
+        for (i, (place, icon, name, count)) in places.into_iter().enumerate() {
+            let renaming = matches!(&place, Place::Folder(f) if self.renaming.as_ref() == Some(f));
+            rows.push(layout::custom(0.0, PLACE_H, move |ui, r, e: &mut SideEdit| {
+                let (ink, accent) = (ui.ink, ui.accent);
+                e.rects.push((place.clone(), r));
+                let hov = ui.hit(r);
+                if chosen != Some(i) {
+                    widgets::list_row(ui, r, ui.corner(10.0), 0x5ade_0100 + i as u64, hov, false);
                 }
-                let mut buf = self.rename_buf.clone();
-                let done = ui.text_field(fr, "folder-name", &mut buf);
-                if done {
-                    let old = self.renaming.take().unwrap_or_default();
-                    match self.store.rename_folder(&old, &buf) {
-                        Ok(new) => {
-                            if self.place == Place::Folder(old.clone()) {
-                                self.place = Place::Folder(new);
-                            }
-                            if let Some(p) = &self.open {
-                                if p.parent() == Some(&self.store.root.join(&old)) {
-                                    let name = p.file_name().unwrap().to_owned();
-                                    let np = self.store.dir_of(match &self.place {
-                                        Place::Folder(f) => f,
-                                        _ => "",
-                                    }).join(name);
-                                    if np.exists() {
-                                        self.open = Some(np.clone());
-                                        if let Some(e) = &mut self.ed {
-                                            e.dir = np.parent().unwrap().to_path_buf();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => self.say(format!("{e}")),
-                    }
-                    self.refilter();
-                } else if !ui.edit_text("folder-name").is_some() && !self.start_rename {
-                    // Esc or a click elsewhere with no change
-                    self.renaming = None;
+                let cy = r[1] + r[3] / 2.0;
+                ui.glyph(r[0] + 16.0, cy, 16.0, icon, accent, 0.95);
+                if renaming {
+                    let fr = [r[0] + 28.0, r[1] + 3.0, r[2] - 32.0, r[3] - 6.0];
+                    e.renamed |= ui.text_field(fr, "folder-name", &mut e.name);
+                    return;
                 }
-                if let Some(t) = ui.edit_text("folder-name") {
-                    self.rename_buf = t.to_string();
-                }
-            } else {
-                let label = widgets::fit(ui, name, 13.5, false, r[2] - 70.0);
+                let label = widgets::fit(ui, &name, 13.5, false, r[2] - 70.0);
                 ui.text_raw(r[0] + 32.0, cy + 4.7, &label, 13.5, false, ink, 0.92, Align::Left);
                 ui.text_raw(r[0] + r[2] - 10.0, cy + 4.3, &count.to_string(), 12.0, false, ink, 0.42, Align::Right);
-                if hov && ui.click {
-                    go = Some(place.clone());
-                }
                 if hov {
                     ui.want_cursor(Cursor::Pointer);
+                    if ui.click {
+                        e.go = Some(place.clone());
+                    }
                 }
-            }
-            y += row_h;
+            }));
         }
+        let mut body = vec![layout::column(rows).gap(PLACE_GAP)];
         if !tags.is_empty() {
-            y += 14.0;
-            ui.text(panel[0] + 18.0, s.y(y + 6.0), "TAGS", 10.0, true, ink, 0.42, Align::Left);
-            y += 20.0;
-            let mut x = 0.0;
-            for (i, (t, _)) in tags.iter().enumerate() {
-                let label = format!("#{t}");
-                let w = ui.measure_raw(&label, 12.0, false) + 18.0;
-                if x + w > panel[2] - 24.0 && x > 0.0 {
-                    x = 0.0;
-                    y += 30.0;
-                }
-                let r = [panel[0] + 12.0 + x, s.y(y), w, 24.0];
-                let on = self.place == Place::Tag(t.clone()) && self.query.is_empty();
-                let hov = s.hit(ui, r);
-                let wash = ui.ease(0x5ade_0400 + i as u64, if hov { 1.0 } else { 0.0 }, 22.0);
-                ui.fill(r, 12.0, if on { accent } else { ink }, if on { 0.85 } else { 0.07 + 0.05 * wash });
-                ui.text_raw(r[0] + w / 2.0, r[1] + 16.5, &label, 12.0, false, if on { [1.0; 3] } else { ink }, if on { 1.0 } else { 0.8 }, Align::Center);
-                self.place_rects.push((Place::Tag(t.clone()), r));
-                if hov && ui.click {
-                    go = Some(Place::Tag(t.clone()));
-                }
-                if hov {
-                    ui.want_cursor(Cursor::Pointer);
-                }
-                x += w + 6.0;
-            }
+            let chips = tags
+                .iter()
+                .enumerate()
+                .map(|(i, (t, _))| {
+                    let label = format!("#{t}");
+                    let width = ui.measure_raw(&label, 12.0, false) + 18.0;
+                    let tag = Place::Tag(t.clone());
+                    let on = self.place == tag && self.query.is_empty();
+                    layout::custom(width, 24.0, move |ui, r, e: &mut SideEdit| {
+                        let hov = ui.hit(r);
+                        let wash = ui.ease(0x5ade_0400 + i as u64, if hov { 1.0 } else { 0.0 }, 22.0);
+                        ui.plate(r, 12.0, on, wash > 0.5);
+                        let colour = if on { ui.on_plate() } else { ui.ink };
+                        ui.text_raw(r[0] + r[2] / 2.0, r[1] + 16.5, &label, 12.0, false, colour, 0.92, Align::Center);
+                        e.rects.push((tag.clone(), r));
+                        if hov {
+                            ui.want_cursor(Cursor::Pointer);
+                            if ui.click {
+                                e.go = Some(tag.clone());
+                            }
+                        }
+                    })
+                })
+                .collect();
+            body.push(layout::column(vec![layout::section("TAGS"), layout::flow(chips).gap(6.0)]).gap(design::space::S));
         }
+        let mut body = layout::column(body).gap(design::space::L);
+        let content = body.measure(w, ui) + 16.0;
+        let s = widgets::scroll_area(ui, list, content, &mut self.side_scroll).fence(ui);
+        // one highlight glides to the place shown (kept in the list's own coordinates, so scrolling does not drag it)
+        let target = chosen.map(|i| [x, 8.0 + i as f32 * (PLACE_H + PLACE_GAP), w, PLACE_H]);
+        host.redraw |= self.side_hl.follow(target, ui.dt(), f32::MAX);
+        let (colour, alpha) = ui.style_colour(&ui.style_rules().row_selected);
+        self.side_hl.paint_with(ui, ui.corner(10.0), colour, alpha, |y| s.y(y));
+        body.show(ui, x, s.y(8.0), w, &mut edit);
         s.end(ui);
-        // ---- the phone
-        if let Some(st) = phone {
-            let r = [panel[0] + 8.0, bottom, panel[2] - 16.0, 42.0];
-            let hov = ui.hit(r);
-            let wash = ui.ease(0x5ade_0700, if hov { 1.0 } else { 0.0 }, 22.0);
-            ui.fill(r, 10.0, ink, 0.05 + 0.05 * wash);
-            ui.glyph(r[0] + 18.0, r[1] + 21.0, 17.0, "smartphone", accent, 0.95);
-            let name = st.devices.first().cloned().or_else(|| st.last.as_ref().map(|l| l.device.clone())).unwrap_or_default();
-            let name = widgets::fit(ui, &name, 12.5, true, r[2] - 64.0);
-            ui.text_raw(r[0] + 36.0, r[1] + 18.0, &name, 12.5, true, ink, 0.92, Align::Left);
-            let (line, bad) = if st.busy {
-                (tr("Syncing…").into_owned(), false)
-            } else if st.devices.is_empty() {
-                (tr("Not connected").into_owned(), false)
-            } else {
-                match &st.last {
-                    Some(r) if r.error.is_some() => (tr(r.error.as_deref().unwrap_or("")).into_owned(), true),
-                    Some(r) => (format!("{} {}", tr("Synced"), short_time(r.when, now_secs())), false),
-                    None => (tr("Waiting to sync").into_owned(), false),
-                }
-            };
-            let line = widgets::fit(ui, &line, 11.0, false, r[2] - 64.0);
-            ui.text_raw(r[0] + 36.0, r[1] + 33.0, &line, 11.0, false, if bad { [0.9, 0.35, 0.3] } else { ink }, if bad { 1.0 } else { 0.5 }, Align::Left);
-            let spin = st.busy;
-            if spin {
-                host.redraw = true;
-            }
-            let ok = !st.devices.is_empty() && !st.busy;
-            ui.glyph(r[0] + r[2] - 16.0, r[1] + 21.0, 14.0, "refresh-cw", ink, if ok { 0.35 + 0.4 * wash } else { 0.15 });
-            if hov && ok {
-                ui.want_cursor(Cursor::Pointer);
-                if ui.click {
-                    self.command(cmd::SYNC_NOW, host);
-                }
+        foot.show(ui, x, foot_y, w, &mut edit);
+        drop((body, foot));
+
+        self.place_rects = edit.rects;
+        if self.renaming.is_some() {
+            self.rename_buf = ui.edit_text("folder-name").map_or(edit.name, str::to_string);
+            if edit.renamed {
+                self.finish_rename();
+            } else if ui.edit_text("folder-name").is_none() {
+                // Esc or a click elsewhere with no change
+                self.renaming = None;
             }
         }
-        // ---- New Folder
-        let r = [panel[0] + 8.0, h - 16.0 - 38.0, panel[2] - 16.0, 32.0];
-        let hov = ui.hit(r);
-        let wash = ui.ease(0x5ade_0800, if hov { 1.0 } else { 0.0 }, 22.0);
-        ui.fill(r, 10.0, ink, 0.06 * wash);
-        ui.glyph(r[0] + 16.0, r[1] + 16.0, 16.0, "folder-plus", ink, 0.6 + 0.3 * wash);
-        ui.text(r[0] + 32.0, r[1] + 20.5, "New Folder", 13.0, false, ink, 0.6 + 0.3 * wash, Align::Left);
-        if hov {
-            ui.want_cursor(Cursor::Pointer);
-            if ui.click {
-                self.new_folder();
-                used = true;
-            }
+        if edit.sync {
+            self.command(cmd::SYNC_NOW, host);
         }
-        if let Some(p) = go {
+        if edit.new_folder {
+            self.new_folder();
+            used = true;
+        }
+        if let Some(p) = edit.go {
             self.go(p);
             used = true;
         }
         used
+    }
+
+    /// The folder being renamed takes the name typed.
+    fn finish_rename(&mut self) {
+        let old = self.renaming.take().unwrap_or_default();
+        match self.store.rename_folder(&old, &self.rename_buf) {
+            Ok(new) => {
+                if self.place == Place::Folder(old.clone()) {
+                    self.place = Place::Folder(new);
+                }
+                if let Some(p) = &self.open {
+                    if p.parent() == Some(&self.store.root.join(&old)) {
+                        let name = p.file_name().unwrap().to_owned();
+                        let np = self.store.dir_of(match &self.place {
+                            Place::Folder(f) => f,
+                            _ => "",
+                        }).join(name);
+                        if np.exists() {
+                            self.open = Some(np.clone());
+                            if let Some(e) = &mut self.ed {
+                                e.dir = np.parent().unwrap().to_path_buf();
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => self.say(format!("{e}")),
+        }
+        self.refilter();
     }
 
     fn place_name(&self) -> String {
@@ -1119,7 +1196,7 @@ impl Notes {
     }
 
     fn draw_list(&mut self, ui: &mut Ui<'_>, r: [f32; 4], host: &mut Host) -> bool {
-        let (ink, accent) = (ui.ink, ui.accent);
+        let ink = ui.ink;
         let mut used = false;
         // ---- the header: the sidebar's switch, the place and how many notes, a new note
         // room for window buttons at the left, as far as the sidebar no longer holds them
@@ -1174,16 +1251,9 @@ impl Notes {
                     let rr = [r[0] + 10.0, sy, r[2] - 20.0 - widgets::BAR_ZONE * 0.5, h - 2.0];
                     let hov = s.hit(ui, rr);
                     let selected = open == Some(i);
-                    let wash = ui.ease(0x11_0000 + i as u64, if hov { 1.0 } else { 0.0 }, 22.0);
-                    if selected {
-                        if self.focus == Focus::List {
-                            ui.fill(rr, 11.0, accent, 0.28);
-                        } else {
-                            ui.fill(rr, 11.0, ink, 0.09);
-                        }
-                    } else if wash > 0.01 {
-                        ui.fill(rr, 11.0, ink, 0.05 * wash);
-                    }
+                    // (while the note is being written its row in the list is only as strong as a hovered one)
+                    let strong = selected && self.focus == Focus::List;
+                    widgets::list_row(ui, rr, ui.corner(11.0), 0x11_0000 + i as u64, hov || selected, strong);
                     let note = &self.store.notes[i];
                     let (title, preview, modified, image, path) = (note.title.clone(), note.preview.clone(), note.modified, note.image.clone(), note.path.clone());
                     let thumb = image.as_ref().and_then(|p| self.pics.get(p));
@@ -1201,7 +1271,7 @@ impl Notes {
                         let side = pic.w.min(pic.h) as f32;
                         let src = [(pic.w as f32 - side) / 2.0, (pic.h as f32 - side) / 2.0, side, side];
                         let tr_ = [rr[0] + rr[2] - 54.0, rr[1] + (rr[3] - 44.0) / 2.0, 44.0, 44.0];
-                        ui.fill([tr_[0] - 1.0, tr_[1] - 1.0, 46.0, 46.0], 7.0, ink, 0.1);
+                        ui.fill([tr_[0] - 1.0, tr_[1] - 1.0, 46.0, 46.0], ui.corner(7.0), ink, 0.1);
                         ui.picture(tr_, &pic, src, 1.0);
                     }
                     // a thin line between notes, as in Apple Notes
@@ -1240,8 +1310,7 @@ impl Notes {
             x += w + if w > 0.0 { 8.0 } else { 0.0 };
         }
         let has = self.ed.is_some();
-        let pill = |ui: &mut Ui<'_>, x: f32, n: usize| ui.fill([x, 10.0, n as f32 * 32.0 + 4.0, 32.0], 16.0, ink, 0.065);
-        pill(ui, x, 5);
+        ui.bed([x, 10.0, 5.0 * 32.0 + 4.0, 32.0], 16.0);
         let bx = |k: usize| x + 2.0 + 16.0 + k as f32 * 32.0;
         let checklist_on = self.ed.as_ref().is_some_and(|e| matches!(e.info(e.cur.line).block, Block::Check(_)));
         if widgets::round_button(ui, bx(0), TOP_H / 2.0, "type", Round::ink(30.0).glyph(16.0).enabled(has)) {
@@ -1264,16 +1333,12 @@ impl Notes {
         // the search field at the right
         let sw = (r[2] - (x - r[0]) - 5.0 * 32.0 - 40.0 - right_room).clamp(60.0, 230.0);
         let sr = [r[0] + r[2] - right_room - 14.0 - sw, 10.0, sw, 32.0];
-        let searching = ui.edit_text("search").is_some();
         let hot = ui.hit(sr);
-        let wash = ui.ease(0x5ea0_0001, if hot || searching { 1.0 } else { 0.0 }, 22.0);
-        ui.fill(sr, 16.0, ink, 0.065 + 0.035 * wash);
         if std::mem::take(&mut self.start_search) {
             ui.begin_edit("search", &self.query);
         }
         let mut q = self.query.clone();
-        let fr = [sr[0], sr[1], sr[2] - if q.is_empty() { 0.0 } else { 30.0 }, sr[3]];
-        ui.field(fr, "search", &mut q, Field { icon: Some("search"), hint: "Search", bare: true, size: Some(13.0), ..Field::default() });
+        ui.field(sr, "search", &mut q, Field { icon: Some("search"), hint: "Search", size: Some(13.0), ..Field::default() });
         let typed = ui.edit_text("search").map(str::to_string).unwrap_or(q);
         if typed != self.query {
             self.query = typed;
@@ -1368,16 +1433,15 @@ impl Notes {
         if let Some(ed) = &mut self.ed {
             ed.shield = Some(r);
         }
-        let (ink, dark) = (ui.ink, ui.dark);
-        ui.fill([r[0] - 1.0, r[1], r[2] + 2.0, r[3] + 2.0], 13.0, [0.0; 3], if dark { 0.4 } else { 0.13 });
-        ui.fill(r, 12.0, if dark { [0.17, 0.175, 0.19] } else { [1.0; 3] }, 1.0);
+        let ink = ui.ink;
+        ui.sheet(r, 12.0);
         let mut pressed = None;
         for (k, (id, icon, letters, bold)) in BAR.into_iter().enumerate() {
             let cell = [x + 4.0 + k as f32 * W, y + 3.0, W, H - 6.0];
             let hot = ui.hit(cell);
+            widgets::list_row(ui, cell, ui.corner(8.0), 0x5ade_0a00 + k as u64, hot, false);
             if hot {
-                ui.want_cursor(chebrium::ui::Cursor::Pointer);
-                ui.fill(cell, 8.0, ink, 0.09);
+                ui.want_cursor(Cursor::Pointer);
                 if ui.click {
                     pressed = Some(id);
                 }
@@ -1473,7 +1537,6 @@ impl Notes {
         chrome::resize_borders(ui, host, size);
         let [w, h] = size;
         let (ink, dark) = (ui.ink, ui.dark);
-        let paper = if ink[0] > 0.5 { [0.0; 3] } else { [1.0; 3] };
         self.take_news();
         if self.pics.poll() {
             host.redraw = true;
@@ -1482,6 +1545,9 @@ impl Notes {
             self.reload_from_disk();
         }
         self.was_active = host.activated;
+        // (a question asked in this very frame waits for the next one: its click is not an answer)
+        let asking = self.ask.is_some();
+        let deaf = asking.then(|| ui.hold_input());
         let held = self.menu.is_some().then(|| popmenu::shield(ui));
         let open = self.sidebar && w > 620.0;
         // the sidebar slides: one glide following another starts gently, runs and settles gently
@@ -1491,9 +1557,9 @@ impl Notes {
         let after = w - if open { SIDE_W } else { 0.0 };
         let list_w = if after > 860.0 { 300.0 } else { (after * 0.36).clamp(210.0, 300.0) };
         // the sheet of paper right of the sidebar
-        // by day a soft grey, not white, and the list a shade deeper than the note
-        let sheet = if dark { paper } else { [0.915, 0.918, 0.928] };
-        ui.fill([side, 0.0, w - side, h], 0.0, sheet, if dark { 0.32 } else { 0.86 });
+        // the list is a shade deeper than the note
+        let (sheet, solid) = paper(ui);
+        ui.fill([side, 0.0, w - side, h], 0.0, sheet, solid);
         ui.fill([side, 0.0, list_w, h], 0.0, ink, if dark { 0.0 } else { 0.035 });
         ui.fill([side + list_w, TOP_H, 1.0, h - TOP_H], 0.0, ink, 0.08);
         let mut used = false;
@@ -1548,6 +1614,13 @@ impl Notes {
             }
             host.redraw = true;
         }
+        // ---- a question, over that
+        if let Some(deaf) = deaf {
+            ui.release_input(deaf);
+            self.draw_ask(ui, size, host);
+        } else if self.ask.is_some() {
+            host.redraw = true;
+        }
     }
 
     /// The keys of the list (Up/Down, Delete, Enter).
@@ -1567,7 +1640,7 @@ impl Notes {
             Keysym::Down => (at + 1).min(self.shown.len() - 1),
             Keysym::Delete => {
                 let p = self.store.notes[self.shown[at]].path.clone();
-                self.delete_note(&p);
+                self.ask_delete(&p);
                 return true;
             }
             Keysym::Return | Keysym::KP_Enter | Keysym::Right | Keysym::Tab => {
@@ -1614,6 +1687,13 @@ impl App for Notes {
 
     fn raw_key(&mut self, ev: &KeyEvent, m: &Modifiers, _serial: u32, host: &mut Host) -> bool {
         host.redraw = true;
+        // a question takes the keyboard until it is answered
+        if self.ask.is_some() {
+            if ev.keysym == Keysym::Escape {
+                self.ask = None;
+            }
+            return true;
+        }
         if let Some(menu) = &mut self.menu {
             let k = match ev.keysym {
                 Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
@@ -1630,7 +1710,7 @@ impl App for Notes {
             return true;
         }
         if self.recording.is_some() && ev.keysym == Keysym::Escape {
-            self.recording = None;
+            self.ask = Some(Ask::Recording);
             return true;
         }
         if m.ctrl && m.shift && !m.alt && ev.raw_code == 19 {
@@ -1701,7 +1781,9 @@ impl App for Notes {
 
     fn raw_pointer(&mut self, event: &PointerEvt, _mods: &Modifiers, host: &mut Host) -> bool {
         if let PointerKind::Press { button: 0x111, .. } = event.kind {
-            self.context_menu(event.pos);
+            if self.ask.is_none() {
+                self.context_menu(event.pos);
+            }
             host.redraw = true;
             return true;
         }
@@ -1771,7 +1853,7 @@ impl App for Notes {
 }
 
 fn main() {
-    // `memrium_notes [folder]`, `--quick` for the small window, `--open <note>` for one note (from the shell's search)
+    // `memrium_myelin [folder]`, `--quick` for the small window, `--open <note>` for one note (from the shell's search)
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--remind") {
         remind::run();
@@ -1784,7 +1866,7 @@ fn main() {
             Some(note) => quick::Quick::into(root, PathBuf::from(note)),
             None => quick::Quick::new(root),
         };
-        app::run(Config::new("Quick Note", "memrium-notes").size(440, 340).min_size(300, 220).decorations(Decorations::Client), quick);
+        app::run(Config::new("Quick Note", "memrium-myelin").size(440, 340).min_size(300, 220).decorations(Decorations::Client), quick);
         return;
     }
     let open = args.first().filter(|a| *a == "--open").and_then(|_| args.get(1)).map(PathBuf::from);
@@ -1796,5 +1878,5 @@ fn main() {
         app.open_note(&note);
         app.focus = Focus::Editor;
     }
-    app::run(Config::new("Notes", "memrium-notes").size(1100, 700).min_size(640, 400).decorations(Decorations::Client), app);
+    app::run(Config::new("Myelin", "memrium-myelin").size(1100, 700).min_size(640, 400).decorations(Decorations::Client), app);
 }

@@ -377,7 +377,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> (PathBuf, PathBuf) {
-        let d = std::env::temp_dir().join(format!("memrium-notes-sync-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("memrium-myelin-sync-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("pc")).unwrap();
         fs::create_dir_all(d.join("phone")).unwrap();

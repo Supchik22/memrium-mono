@@ -47,7 +47,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** Memrium Notes on the phone: the list of notes and the editor of one. */
+/** Memrium Myelin on the phone: the list of notes and the editor of one. */
 public final class NotesActivity extends Activity {
     private static final int PICK = 1, ASK_MIC = 2;
 
@@ -192,7 +192,7 @@ public final class NotesActivity extends Activity {
             }
             File f = NoteFiles.unique(NoteFiles.root(), "Shared", ".md");
             f = NoteFiles.save(f, s.toString());
-            say("Saved to Notes");
+            say("Saved to Myelin");
             openNote(f, false);
         } catch (IOException | SecurityException e) {
             say("Could not save: " + e.getMessage());
@@ -218,7 +218,7 @@ public final class NotesActivity extends Activity {
         LinearLayout c = look.column();
         c.setBackgroundColor(look.page);
         LinearLayout head = look.row();
-        TextView title = look.bold("Notes", 30);
+        TextView title = look.bold("Myelin", 30);
         title.setPadding(look.dp(20), look.dp(14), 0, look.dp(8));
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams add = new LinearLayout.LayoutParams(look.dp(48), look.dp(48));

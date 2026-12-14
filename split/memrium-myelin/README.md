@@ -1,4 +1,4 @@
-# Memrium Notes
+# Memrium Myelin
 
 Markdown notes in the spirit of Apple Notes, synced with the phone over Memrium Link.
 

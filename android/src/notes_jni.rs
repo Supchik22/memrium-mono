@@ -1,4 +1,4 @@
-//! Memrium Notes on the phone asks the computer's own code about reminders (`core/src/remind.rs`), so that a time
+//! Memrium Myelin on the phone asks the computer's own code about reminders (`core/src/remind.rs`), so that a time
 //! written in a note means the same on both.
 
 use crate::remind::{self, Reader, Reminder};

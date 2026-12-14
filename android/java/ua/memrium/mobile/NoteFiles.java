@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 
 /**
  * The notes on the phone: the same Markdown files, folders and hidden helpers as on the computer
- * (src/bin/memrium_notes/store.rs), in Documents/Notes, which is where the computer syncs them to.
+ * (src/bin/memrium_myelin/store.rs), in Documents/Notes, which is where the computer syncs them to.
  */
 final class NoteFiles {
     static final String ATTACH = ".attachments";

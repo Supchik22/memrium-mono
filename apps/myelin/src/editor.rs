@@ -1629,8 +1629,9 @@ impl Editor {
                         let hot = ui.hit(r);
                         let wash = ui.ease(0x4e07_0000 + li as u64, if hot { 1.0 } else { 0.0 }, 22.0);
                         if done {
-                            ui.fill(r, half, accent, 1.0);
-                            ui.glyph(bx, cy, 12.0 * zoom, "check", [1.0; 3], 1.0);
+                            ui.boxed("check", "checked", r, half, 1.0);
+                            let (mark, a) = ui.style_colour(&ui.style_rules().check_mark);
+                            ui.glyph(bx, cy, 12.0 * zoom, "check", mark, a);
                         } else {
                             if wash > 0.01 {
                                 ui.fill(r, half, accent, 0.14 * wash);
@@ -1649,7 +1650,7 @@ impl Editor {
                 let first = li == 0 || self.info[li - 1].block != Block::Code;
                 let last = li + 1 == self.info.len() || self.info[li + 1].block != Block::Code;
                 let (t, b) = (if first { 0.0 } else { -2.0 }, if last { 0.0 } else { 2.0 });
-                ui.fill([left, ty + t, width, sh.h - t + b], if first || last { 6.0 } else { 0.0 }, ink, 0.06);
+                ui.fill([left, ty + t, width, sh.h - t + b], if first || last { ui.corner(6.0) } else { 0.0 }, ink, 0.06);
             }
             // the caret on a picture or a file: the whole thing is marked
             if focused && sel.is_none() && li == self.cur.line && self.on_object(li) {
@@ -1764,11 +1765,11 @@ impl Editor {
                         let path = crate::store::resolve(&self.dir, p);
                         match pics.get(&path) {
                             Some(pic) => {
-                                ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], 9.0, ink, 0.08);
+                                ui.fill([r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], ui.corner(9.0), ink, 0.08);
                                 ui.picture(r, &pic, [0.0, 0.0, pic.w as f32, pic.h as f32], 1.0);
                             }
                             None => {
-                                ui.fill(r, 8.0, ink, 0.06);
+                                ui.card(r, 8.0);
                                 let label = if pics.failed(&path) { "Picture not found" } else { "Loading…" };
                                 ui.glyph(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 - 10.0, 22.0, "image", ink, 0.35);
                                 ui.text(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 + 20.0, label, 12.0, false, ink, 0.45, Align::Center);
@@ -1779,14 +1780,14 @@ impl Editor {
                         let path = crate::store::resolve(&self.dir, p);
                         let hot = ui.hit(r) && hov;
                         let wash = ui.ease(0x4e08_0000 + li as u64, if hot { 1.0 } else { 0.0 }, 22.0);
-                        ui.fill(r, 12.0, ink, 0.06 + 0.04 * wash);
+                        ui.plate(r, 12.0, false, wash > 0.5);
                         if is_song(p) {
                             let song = pics.song(&path);
                             let tile = [r[0] + 6.0, r[1] + 6.0, r[3] - 12.0, r[3] - 12.0];
                             match song.as_ref().and_then(|s| s.cover.clone()) {
                                 Some(c) => ui.picture(tile, &c, [0.0, 0.0, c.w as f32, c.h as f32], 1.0),
                                 None => {
-                                    ui.fill(tile, 8.0, accent, 0.18);
+                                    ui.fill(tile, ui.corner(8.0), accent, 0.18);
                                     ui.glyph(tile[0] + tile[2] / 2.0, tile[1] + tile[3] / 2.0, 19.0, "music", accent, 0.95);
                                 }
                             }
@@ -1803,14 +1804,15 @@ impl Editor {
                             let sub = widgets::fit(ui, &sub.unwrap_or_default(), 11.5, false, room);
                             ui.text_raw(tx, r[1] + 40.0, &sub, 11.5, false, ink, 0.5, Align::Left);
                             let (bx, by) = (r[0] + r[2] - 28.0, r[1] + r[3] / 2.0);
-                            ui.fill([bx - 16.0, by - 16.0, 32.0, 32.0], 16.0, accent, 0.9 + 0.1 * wash);
-                            ui.glyph(bx + 1.0, by, 14.0, "play", [1.0; 3], 1.0);
+                            ui.plate([bx - 16.0, by - 16.0, 32.0, 32.0], 16.0, true, hot);
+                            let on = ui.on_plate();
+                            ui.glyph(bx + 1.0, by, 14.0, "play", on, 1.0);
                             if hot {
                                 ui.want_cursor(Cursor::Pointer);
                             }
                             continue;
                         }
-                        ui.fill([r[0] + 10.0, r[1] + 9.0, 36.0, 36.0], 9.0, accent, 0.16);
+                        ui.fill([r[0] + 10.0, r[1] + 9.0, 36.0, 36.0], ui.corner(9.0), accent, 0.16);
                         ui.glyph(r[0] + 28.0, r[1] + 27.0, 19.0, file_glyph(name), accent, 0.95);
                         let label = widgets::fit(ui, name, 13.5, true, r[2] - 70.0);
                         ui.text_raw(r[0] + 56.0, r[1] + 23.0, &label, 13.5, true, ink, 0.92, Align::Left);
@@ -1902,7 +1904,7 @@ fn file_glyph(name: &str) -> &'static str {
 /// A reminder inside the text: a bell and its date, red once the time has passed, pale when the item is done.
 fn bell_chip(ui: &mut Ui<'_>, r: [f32; 4], k: f32, due: i64, done: bool, hot: bool) {
     let now = memrium_core::remind::now();
-    let color = if done { ui.ink } else if due <= now { [0.88, 0.22, 0.2] } else { ui.accent };
+    let color = if done { ui.ink } else if due <= now { chebrium::style::danger() } else { ui.accent };
     let alpha = if done { 0.45 } else { 1.0 };
     let cy = r[1] + r[3] / 2.0;
     ui.fill(r, r[3] / 2.0, color, if done { 0.07 } else if hot { 0.23 } else { 0.15 });
