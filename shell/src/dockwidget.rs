@@ -431,6 +431,15 @@ impl Widget for DockWidget {
                 }
             }
         }
+        for (slot, e) in slots.iter().zip(&self.entries) {
+            if let Some(p) = e.item.progress {
+                let s = slot.s + e.press.x;
+                let (w, y) = (s * 0.72, slot.cy - self.lift * e.hover.x + s * 0.34);
+                out.panels.push(Panel::solid(slot.cx, y, w, 6.0, 3.0, [0.0; 3], [0.0; 3]).flat().alpha(0.55));
+                let full = ((w - 2.0) * p).max(4.0);
+                out.panels.push(Panel::solid(slot.cx - (w - 2.0) / 2.0 + full / 2.0, y, full, 4.0, 2.0, c.theme.accent, c.theme.accent).flat());
+            }
+        }
         if self.badges {
             for (slot, e) in slots.iter().zip(&self.entries) {
                 push_badge(out, e.item.badge, slot.cx, slot.cy - self.lift * e.hover.x, slot.s + e.press.x, c.measure);

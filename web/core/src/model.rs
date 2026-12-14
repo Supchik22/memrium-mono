@@ -34,6 +34,9 @@ pub struct Saved {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// the desktop it belongs to, when tabs are kept by desktop
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desk: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

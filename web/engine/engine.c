@@ -57,6 +57,11 @@
 #include "sites.h"
 
 #include "buffers.h"
+static int last_handed;
+static void note_handed(int number)
+{
+    last_handed = number;
+}
 
 #define SLOT_BYTES (40u * 1024 * 1024)
 
@@ -757,8 +762,13 @@ static gboolean decide_response(WebKitPolicyDecision *decision)
     return TRUE;
 }
 
+/* memory.h */
+static GHashTable *told_memory;
+static void forget_memory(int id);
+
 static void close_page(Page *page)
 {
+    forget_memory(page->id);
     forget_waiting(page->id);
     if (pip == page)
         pip = NULL;
@@ -818,6 +828,9 @@ static void accent(int r, int g, int b)
     }
     g_free(css);
 }
+
+#include "snap.h"
+#include "watch.h"
 
 static void command(char *line)
 {
@@ -891,6 +904,12 @@ static void command(char *line)
         return;
     } else if (sscanf(line, "accent %d %d %d", &a, &b, &c) == 3) {
         accent(CLAMP(a, 0, 255), CLAMP(b, 0, 255), CLAMP(c, 0, 255));
+        return;
+    }
+    if (watch_command(line))
+        return;
+    if (!strcmp(line, "snap")) {
+        snap();
         return;
     }
     if (!strcmp(line, "ack")) {
@@ -1327,6 +1346,8 @@ static Page *add_page(int id, WebKitWebView *related)
     return page;
 }
 
+#include "memory.h"
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -1350,6 +1371,7 @@ int main(int argc, char **argv)
     char *pip_file = g_strconcat(argv[1], ".pip", NULL);
     pip_fd = open(pip_file, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     g_free(pip_file);
+    snap_file = g_strconcat(argv[1], ".snap", NULL);
     session = webkit_network_session_new(argv[2], argv[3]);
     char *cookies = g_build_filename(argv[2], "cookies.sqlite", NULL);
     webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
@@ -1375,6 +1397,8 @@ int main(int argc, char **argv)
     selection = webkit_user_script_new_for_world(selection_js, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, "memrium", NULL, NULL);
     pages = g_hash_table_new_full(NULL, NULL, NULL, g_free);
 
+    watch_memory();
+    checks = g_hash_table_new_full(NULL, NULL, NULL, check_free);
     loop = g_main_loop_new(NULL, FALSE);
     GIOChannel *channel = g_io_channel_unix_new(STDIN_FILENO);
     g_io_channel_set_flags(channel, G_IO_FLAG_NONBLOCK, NULL);

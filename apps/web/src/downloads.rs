@@ -55,6 +55,12 @@ impl Downloads {
         self.list.iter_mut().filter(|d| d.number == number).for_each(|d| d.state = why.clone().map_or(State::Done, State::Failed));
     }
 
+    /// How far the downloads going on are, taken together; `None`: none is.
+    pub fn progress(&self) -> Option<f32> {
+        let (sum, n) = self.list.iter().filter(|d| d.state == State::Going).fold((0.0, 0), |(s, n), d| (s + d.part, n + 1));
+        (n > 0).then(|| sum / n as f32)
+    }
+
     /// Whether a point is on the open list.
     pub fn over(&self, p: [f32; 2]) -> bool {
         let r = self.rect;

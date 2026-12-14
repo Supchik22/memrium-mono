@@ -70,6 +70,11 @@ impl Store {
         Store { dir: Some(dir.to_path_buf()), history: read(&dir.join("history.json")), bookmarks: read(&dir.join("bookmarks.json")), session, lock, ..Default::default() }
     }
 
+    /// The first window: the one whose tabs are kept.
+    pub fn keeps_session(&self) -> bool {
+        self.lock.is_some()
+    }
+
     pub fn visit(&mut self, url: &str) {
         if !kept(url) {
             return;
@@ -219,7 +224,7 @@ mod tests {
             s.visit("https://example.com/");
             s.titled("https://nixos.org/", "NixOS");
             s.toggle_bookmark("https://nixos.org/", "NixOS");
-            s.keep_session(Session { current: 0, tabs: vec![Saved { url: "https://nixos.org/".into(), title: "NixOS".into() }] });
+            s.keep_session(Session { current: 0, tabs: vec![Saved { url: "https://nixos.org/".into(), title: "NixOS".into(), desk: None }] });
             // a second window has no say about the tabs
             let mut other = Store::open(&dir);
             assert!(other.session.tabs.is_empty());

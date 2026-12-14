@@ -20,6 +20,10 @@ pub enum Target {
     /// the answer of a calculation: replaces the query
     Calc(String),
     Web(String),
+    /// an open tab of Memrium Web, by its number
+    Tab(u32),
+    /// a page Memrium Web remembers
+    Page(String),
     Run(String),
     /// an entry of the front program's menu (the id the menu bar would send; see `State::open_menu_search`)
     MenuCmd(u32),

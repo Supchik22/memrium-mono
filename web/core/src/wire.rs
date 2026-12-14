@@ -112,7 +112,7 @@ impl Known {
     pub fn news(&mut self, bookmarks: &[Bookmark], history: &[Visited], tabs: &[Saved], budget: usize) -> Message {
         let mut m = Message::default();
         let mut size = 0;
-        let open: Vec<Saved> = tabs.iter().filter(|t| acceptable(&t.url)).take(MAX_TABS).map(|t| Saved { url: t.url.clone(), title: clean_title(&t.title) }).collect();
+        let open: Vec<Saved> = tabs.iter().filter(|t| acceptable(&t.url)).take(MAX_TABS).map(|t| Saved { url: t.url.clone(), title: clean_title(&t.title), desk: None }).collect();
         let now = tabs_mark(&open);
         if self.tabs != Some(now) {
             self.tabs = Some(now);
@@ -172,7 +172,7 @@ mod tests {
     fn only_changes_are_sent_and_never_local_things() {
         let mut k = Known::default();
         let mut history = vec![page("https://a.org/", 1), page("file:///home/x", 2)];
-        let tabs = vec![Saved { url: "memrium://settings".into(), title: String::new() }, Saved { url: "https://a.org/".into(), title: "A".into() }];
+        let tabs = vec![Saved { url: "memrium://settings".into(), title: String::new(), desk: None }, Saved { url: "https://a.org/".into(), title: "A".into(), desk: None }];
         let first = k.news(&[], &history, &tabs, BUDGET);
         assert_eq!(first.history.len(), 1);
         assert_eq!(first.tabs.as_ref().unwrap().len(), 1);
@@ -204,7 +204,7 @@ mod tests {
     fn the_other_side_is_not_believed_blindly() {
         let m = Message {
             history: vec![page("file:///etc/passwd", 1), page("https://ok.org/", 1)],
-            tabs: Some(vec![Saved { url: "javascript:alert(1)".into(), title: String::new() }]),
+            tabs: Some(vec![Saved { url: "javascript:alert(1)".into(), title: String::new(), desk: None }]),
             sends: vec![
                 Sent { id: "../../x".into(), url: "https://a.org/".into(), ..Default::default() },
                 Sent { id: "ab12".into(), url: "https://a.org/\nload file:///".into(), ..Default::default() },

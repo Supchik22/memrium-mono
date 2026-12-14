@@ -123,6 +123,8 @@ static int introduce(WPEBuffer *buffer)
     return number;
 }
 
+static void note_handed(int number);
+
 /* True when the browser now has the buffer. */
 static gboolean hand_over(int tab, WPEView *view, WPEBuffer *buffer)
 {
@@ -140,6 +142,7 @@ static gboolean hand_over(int tab, WPEView *view, WPEBuffer *buffer)
         return FALSE;
     g_object_set_data(G_OBJECT(buffer), "memrium-view", view);
     g_hash_table_insert(held, GINT_TO_POINTER(number), g_object_ref(buffer));
+    note_handed(number);
     printf("dmabuf %d %d\n", tab, number);
     fflush(stdout);
     return TRUE;

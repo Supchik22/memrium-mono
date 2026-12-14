@@ -41,6 +41,14 @@ pub enum Said {
     Fullscreen(u32, bool),
     /// a picture for the picture-in-picture, whether its video plays (with its size when it begins), and its end
     PipFrame { tab: u32, w: u32, h: u32 },
+    /// what the tab's process takes, megabytes
+    Memory(u32, u32),
+    /// what is selected on a tab's page, as `selector<tab>text`
+    Picked(u32, String),
+    /// what a watched part says now
+    Checked(u32, String),
+    /// the page's picture is in its file (0 × 0: it could not be taken)
+    Snapped(u32, u32),
     PipPlays(u32, bool, Option<(u32, u32)>),
     PipEnd(u32),
     /// a page began or ceased to make sound
@@ -122,6 +130,10 @@ pub fn parse(line: &str) -> Option<Said> {
         }
         "found" => Said::Found(tab, n.next()??.try_into().ok()?),
         "fullscreen" => Said::Fullscreen(tab, rest == "1"),
+        "picked" => Said::Picked(tab, rest.to_string()),
+        "snapped" => Said::Snapped(n.next()??.try_into().ok()?, n.next()??.try_into().ok()?),
+        "checked" => Said::Checked(tab, rest.to_string()),
+        "memory" => Said::Memory(tab, n.next()??.try_into().ok()?),
         "pipframe" => Said::PipFrame { tab, w: n.next()??.try_into().ok()?, h: n.next()??.try_into().ok()? },
         "pipplays" => {
             let playing = n.next()?? == 1;
@@ -325,6 +337,15 @@ impl Engine {
         let read = self.pip_frames.as_ref()?.read_exact_at(&mut data, 0);
         self.tell(format_args!("pipack"));
         read.ok().map(|()| data)
+    }
+
+    /// The page's picture, as `snap` left it.
+    pub fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut path = self.frames_path.clone().into_os_string();
+        path.push(".snap");
+        let data = std::fs::read(&path).ok();
+        let _ = std::fs::remove_file(path);
+        data
     }
 
     pub fn take_frame(&mut self, slot: u64, w: u32, h: u32) -> Option<Vec<u8>> {

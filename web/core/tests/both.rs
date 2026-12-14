@@ -76,7 +76,7 @@ impl Both {
         let web = self.root.join("desk");
         write(&web.join("bookmarks.json"), &marks).unwrap();
         write(&web.join("history.json"), &history).unwrap();
-        write(&web.join("session.json"), &Session { current: 0, tabs: tabs.iter().map(|u| Saved { url: u.to_string(), title: "T".into() }).collect() }).unwrap();
+        write(&web.join("session.json"), &Session { current: 0, tabs: tabs.iter().map(|u| Saved { url: u.to_string(), title: "T".into(), desk: None }).collect() }).unwrap();
     }
 
     fn desk_marks(&self) -> Vec<Bookmark> {
@@ -132,7 +132,7 @@ fn bookmarks_history_and_tabs_go_both_ways() {
     b.desk_has(&[Bookmark { url: "https://desk.example/".into(), title: "Desk".into(), changed: 10, removed: false }], &[page("https://desk.example/", 10), page("file:///home/me/x", 11)], &["https://desk.example/", "file:///home/me/x"]);
     b.phone.toggle_bookmark("https://phone.example/", "Phone");
     b.phone.visit("https://phone.example/");
-    b.phone.keep_session(Session { current: 0, tabs: vec![Saved { url: "https://phone.example/".into(), title: "P".into() }] });
+    b.phone.keep_session(Session { current: 0, tabs: vec![Saved { url: "https://phone.example/".into(), title: "P".into(), desk: None }] });
     b.sync();
     // the phone has the computer's, but no local file of it
     assert!(b.phone.bookmarked("https://desk.example/"));

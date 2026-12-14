@@ -42,6 +42,12 @@ fn page_language_at(code: &str) -> usize {
     SITES.iter().position(|l| l.0 == code).unwrap_or(0)
 }
 
+const LIMITS: [(u32, &str); 4] = [(1024, "1 GB"), (2048, "2 GB"), (4096, "4 GB"), (0, "No limit")];
+
+fn limit_at(mb: u32) -> usize {
+    LIMITS.iter().position(|l| l.0 == mb).unwrap_or(1)
+}
+
 const HOME: &str = "https://duckduckgo.com/";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,13 +87,18 @@ pub struct Prefs {
     /// system's)
     pub language: String,
     pub page_language: String,
+    /// a tab behind the front one taking more memory than this (MB) is put to sleep, the front one past twice as
+    /// much; 0: no limit
+    pub tab_memory: u32,
+    /// each desktop has its own tabs
+    pub tabs_per_desktop: bool,
     /// what is turned on for single sites (kept last: a table in the file)
     pub sites: std::collections::BTreeMap<String, crate::sites::SiteRules>,
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), sites: Default::default() }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tabs_per_desktop: false, sites: Default::default() }
     }
 }
 
@@ -212,6 +223,7 @@ const SHOWN: usize = 200;
 
 /// What a frame of the page edits and asks for.
 struct Edit {
+    limit_at: usize,
     language_at: usize,
     page_language_at: usize,
     p: Prefs,
@@ -433,6 +445,7 @@ impl Web {
             search_at: prefs.search_at(),
             language_at: language_at(&prefs.language),
             page_language_at: page_language_at(&prefs.page_language),
+            limit_at: limit_at(prefs.tab_memory),
             layout_at: usize::from(prefs.compact()),
             header_at: prefs.header_at(),
             clear: prefs.glass_clear as f32,
@@ -465,9 +478,12 @@ impl Web {
                 ]));
                 let names: Vec<(usize, &str)> = SEARCHES.iter().enumerate().map(|(i, s)| (i, s.1)).collect();
                 body.push(group("Search", vec![layout::form_row("Search with", layout::pick(&names, |e: &mut Edit| &mut e.search_at))]));
+                let limits: Vec<(usize, &str)> = LIMITS.iter().enumerate().map(|(i, l)| (i, l.1)).collect();
+                body.push(group("Memory", vec![layout::form_row("A tab may take", layout::pick(&limits, |e: &mut Edit| &mut e.limit_at))]));
                 body.push(group("Start", vec![
                     layout::form_row("Home page", layout::field("web-home", None, "", |e: &mut Edit| &mut e.home)),
                     layout::switch_row("Bring back last tabs", |e: &mut Edit| &mut e.p.restore),
+                    layout::switch_row("Each desktop has its own tabs", |e: &mut Edit| &mut e.p.tabs_per_desktop),
                 ]));
                 body.push(group("Phone", vec![layout::switch_row("Sync with the paired phone", |e: &mut Edit| &mut e.sync), layout::hint(self.phones.status())]));
                 body.push(layout::note("Bookmarks, history and open tabs, over Memrium Link. The phone has a switch of its own."));
@@ -612,6 +628,9 @@ impl Web {
             e.p.page_language = SITES[e.page_language_at].0.into();
         }
         let (words, asked) = (e.p.language != before.language, e.p.page_language != before.page_language);
+        if e.limit_at != limit_at(before.tab_memory) {
+            e.p.tab_memory = LIMITS[e.limit_at].0;
+        }
         if e.search_at != before.search_at() {
             e.p.search = SEARCHES[e.search_at].0.into();
         }

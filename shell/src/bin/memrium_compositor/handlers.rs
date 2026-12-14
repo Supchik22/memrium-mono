@@ -193,6 +193,7 @@ impl State {
             dock_linger: 0.0,
             dock_menu: None,
             hib: crate::hibernate::Hibernation::new(),
+            entries_said: Default::default(),
             tray: crate::tray_service::TrayService::new(),
             tray_items: Vec::new(),
             tray_expanded: false,

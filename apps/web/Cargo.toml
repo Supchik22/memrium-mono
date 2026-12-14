@@ -21,6 +21,8 @@ serde_json = "1"
 # Memrium Web's ad blocker: Brave's parser of filter lists, turned into WebKit's content rules
 adblock = { version = "0.13", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
 memrium-core = { path = "../../core" }
-
-[dev-dependencies]
+# reading text and cutting objects out of the page's picture
+memrium-vision = { path = "../../crates/vision" }
+rqrr = { version = "0.11", default-features = false }
+# the icon of a site installed as a program, and cut-outs
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -611,6 +611,11 @@ impl Launcher {
         for &i in self.results.iter().take(5) {
             v.push(Item { target: Target::App(i), title: String::new(), sub: String::new(), tag: "Application", glyph: "app-window", tint: [0.5; 3], key: String::new(), cell: None });
         }
+        if q.chars().count() >= 2 {
+            let (tabs, visits) = memrium_core::webtabs::search(q, 3, if q.chars().count() >= 3 { 2 } else { 0 });
+            v.extend(tabs.into_iter().map(|t| page_item(Target::Tab(t.id), t.title, t.url, "Tab")));
+            v.extend(visits.into_iter().map(|p| page_item(Target::Page(p.url.clone()), p.title, p.url, "History")));
+        }
         v.extend(figlet::actions(q, 3));
         if let Some(f) = &self.files {
             v.extend(f.search(q, 5));
@@ -1752,6 +1757,11 @@ fn push_icon(p: &mut Vec<Panel>, ctx: &DrawCtx, app: &AppEntry, c: [f32; 2], siz
 }
 
 /// A Figlet row for a note that has the words.
+fn page_item(target: Target, title: String, url: String, tag: &'static str) -> Item {
+    let title = if title.is_empty() { url.clone() } else { title };
+    Item { target, title, sub: url, tag, glyph: "globe", tint: [0.95, 0.55, 0.25], key: String::new(), cell: None }
+}
+
 fn note_item(n: crate::notes::Found) -> Item {
     Item { target: Target::Note(n.path), title: n.title, sub: n.snippet, tag: "Note", glyph: "sticky-note", tint: [0.95, 0.40, 0.50], key: String::new(), cell: None }
 }

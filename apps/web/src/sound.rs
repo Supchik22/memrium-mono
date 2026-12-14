@@ -30,9 +30,9 @@ impl Web {
 
     /// Keeps the mixer's list of sounding tabs true to their names, and to which are still open.
     pub(crate) fn tell_sound(&mut self) {
-        let list = &self.tabs.list;
-        self.sound.tabs.retain(|id| list.iter().any(|t| t.id == *id));
-        let now: Vec<WebTab> = self.sound.tabs.iter().filter_map(|id| list.iter().find(|t| t.id == *id)).map(|t| WebTab { tab: t.id, title: if t.title.is_empty() { t.uri.clone() } else { t.title.clone() }, icon: site_icon(&t.uri) }).collect();
+        let tabs = &self.tabs;
+        self.sound.tabs.retain(|id| tabs.all().any(|t| t.id == *id));
+        let now: Vec<WebTab> = self.sound.tabs.iter().filter_map(|id| tabs.all().find(|t| t.id == *id)).map(|t| WebTab { tab: t.id, title: if t.title.is_empty() { t.uri.clone() } else { t.title.clone() }, icon: site_icon(&t.uri) }).collect();
         if now != self.sound.told {
             sound::tell_web_tabs(&now);
             self.sound.told = now;

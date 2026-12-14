@@ -45,6 +45,12 @@ pub struct Tab {
     pub forward: bool,
     /// the page believes it has the whole screen
     pub full: bool,
+    /// the desktop it belongs to (kept while it waits in `Tabs::away`)
+    pub desk: u8,
+    /// what its process takes, megabytes (0: not known)
+    pub memory: u32,
+    /// put to sleep for taking too much: it is loaded again only when asked
+    pub heavy: bool,
     /// the zoom the engine was told, percent (0: none yet)
     pub zoom: u32,
     /// the last picture of the page: shown at once when the tab is come back to
@@ -60,6 +66,8 @@ pub struct Tabs {
     /// the header is liquid glass
     pub glass: bool,
     pub list: Vec<Tab>,
+    /// the tabs of other desktops
+    pub away: Vec<Tab>,
     pub at: usize,
     last_id: u32,
     /// the tabs as last drawn
@@ -183,7 +191,19 @@ impl Tabs {
     }
 
     pub fn get(&mut self, id: u32) -> Option<&mut Tab> {
-        self.list.iter_mut().find(|t| t.id == id)
+        self.list.iter_mut().chain(&mut self.away).find(|t| t.id == id)
+    }
+
+    /// Every desktop's tabs.
+    pub fn all(&self) -> impl Iterator<Item = &Tab> {
+        self.list.iter().chain(&self.away)
+    }
+
+    /// The row was changed wholesale: it is drawn afresh, nothing moving from where it stood.
+    pub fn settle(&mut self) {
+        self.seats.clear();
+        self.gone.clear();
+        self.drag = None;
     }
 
     /// A new tab at the end, in front; its number.
@@ -213,7 +233,7 @@ impl Tabs {
     }
 
     pub fn remove(&mut self, id: u32) {
-        let Some(i) = self.list.iter().position(|t| t.id == id) else { return };
+        let Some(i) = self.list.iter().position(|t| t.id == id) else { return self.away.retain(|t| t.id != id) };
         let t = self.list.remove(i);
         let name = if t.title.is_empty() { t.uri.clone() } else { t.title };
         self.gone.push((t.id, t.uri, name));

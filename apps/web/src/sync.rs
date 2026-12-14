@@ -17,7 +17,7 @@ const LISTED: usize = 20;
 #[derive(Default)]
 pub struct Phones {
     /// none in tests
-    desk: Option<Desk>,
+    pub(crate) desk: Option<Desk>,
     pub on: bool,
     pub peers: Vec<Peer>,
     /// the daemon left something

@@ -45,6 +45,10 @@ impl State {
                     changed = true;
                 }
                 TrayEv::Menu { id, at, nodes } => self.open_tray_menu(id, at, nodes),
+                TrayEv::Entry { app, progress, count } => {
+                    let was = self.entries_said.insert(app, (progress, count));
+                    changed |= was != Some((progress, count));
+                }
             }
         }
         // the icon theme may come after the first reading: icons without a picture yet are tried again, now and then

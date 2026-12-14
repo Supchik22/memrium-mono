@@ -45,6 +45,8 @@ pub enum TrayEv {
     Update(TrayIcon),
     /// an item's menu, fetched for a click at `at`
     Menu { id: String, at: [f32; 2], nodes: Vec<MenuNode> },
+    /// a program said what its Dock icon shows (`memrium_core::launcher_entry`)
+    Entry { app: String, progress: Option<f32>, count: u32 },
 }
 
 struct Watcher {
@@ -114,6 +116,8 @@ impl TrayService {
                 // the bus tells when an application goes away
                 let (c2, t2, items) = (conn.clone(), tx.clone(), self.items.clone());
                 std::thread::Builder::new().name("tray-names".into()).spawn(move || watch_names(c2, t2, items)).ok();
+                let (c4, t4) = (conn.clone(), tx.clone());
+                std::thread::Builder::new().name("launcher-entries".into()).spawn(move || watch_entries(c4, t4)).ok();
                 // the items say when they change (a new icon, status, tooltip...): they are read again then
                 let (c3, kicks) = (conn.clone(), self.kicks.clone());
                 std::thread::Builder::new().name("tray-signals".into()).spawn(move || watch_signals(c3, kicks)).ok();
@@ -258,6 +262,23 @@ fn read_once(conn: &Connection, id: &str) -> Option<TrayIcon> {
         }
     }
     Some(icon)
+}
+
+/// What programs say their Dock icons show: a progress bar, a count.
+fn watch_entries(conn: Connection, tx: Sender<TrayEv>) {
+    let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(memrium_core::launcher_entry::INTERFACE).and_then(|b| b.member("Update")).map(|b| b.build()) else { return };
+    let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64)) else { return };
+    for msg in signals.flatten() {
+        let body = msg.body();
+        let Ok((uri, what)) = body.deserialize::<(String, std::collections::HashMap<String, Value>)>() else { continue };
+        let Some(app) = uri.strip_prefix("application://").map(|u| u.trim_end_matches(".desktop").to_string()) else { continue };
+        let flag = |k: &str| what.get(k).and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
+        let progress = what.get("progress").and_then(|v| f64::try_from(v).ok()).filter(|_| flag("progress-visible")).map(|p| p.clamp(0.0, 1.0) as f32);
+        let count = what.get("count").and_then(|v| i64::try_from(v).ok()).filter(|_| flag("count-visible")).map_or(0, |c| c.clamp(0, 9999) as u32);
+        if tx.send(TrayEv::Entry { app, progress, count }).is_err() {
+            return;
+        }
+    }
 }
 
 /// Wake the reading thread of an item whenever the item sends one of its signals (NewIcon, NewStatus, NewToolTip...).

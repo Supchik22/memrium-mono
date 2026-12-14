@@ -237,6 +237,9 @@ pub struct Host {
     pub title: Option<String>,
     /// draw one more frame even though nothing is animating
     pub redraw: bool,
+    /// the window is not being shown (minimized, or wholly behind others): `tick` still runs when another thread wakes
+    /// the program, nothing is drawn
+    pub covered: bool,
     /// go fullscreen (`Some(true)`) or leave it (`Some(false)`)
     pub fullscreen: Option<bool>,
     /// physical pixels per logical pixel (the runtime sets it before every frame): a program that renders its own
@@ -490,6 +493,8 @@ struct Runtime<A: App> {
     configured: bool,
     dirty: bool,
     frame_pending: bool,
+    /// when the frame the compositor has not asked for yet was sent
+    frame_sent: std::time::Instant,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     /// `wp_cursor_shape_v1`: the compositor draws the cursor, the program only names it
@@ -750,6 +755,20 @@ impl<A: App + 'static> Runtime<A> {
         }
     }
 
+    /// A window that is not shown gets no frames from the compositor, and `tick` runs with the frames: what other
+    /// threads bring would lie unread until it is shown again.
+    fn tick_covered(&mut self) {
+        if !self.frame_pending || self.frame_sent.elapsed() < std::time::Duration::from_millis(250) {
+            return;
+        }
+        self.host.covered = true;
+        self.app.tick(&mut self.host);
+        self.dirty |= std::mem::take(&mut self.host.redraw);
+        if let Some(t) = self.host.title.take() {
+            self.window.set_title(t);
+        }
+    }
+
     fn schedule(&mut self) {
         self.dirty = true;
         if self.configured && !self.frame_pending {
@@ -907,6 +926,7 @@ impl<A: App + 'static> Runtime<A> {
         // the corners may have changed with the look
         self.sync_shadow();
         self.dirty = false;
+        self.host.covered = false;
         let s = self.scale;
         let fs = self.fscale();
         let (w, h) = ((self.width as f32 * fs).round() as usize, (self.height as f32 * fs).round() as usize);
@@ -1072,7 +1092,10 @@ impl<A: App + 'static> Runtime<A> {
             if more || self.dirty {
                 surface.frame(&self.qh, surface.clone());
                 self.window.commit();
-                self.frame_pending = true;
+                {
+                    self.frame_pending = true;
+                    self.frame_sent = std::time::Instant::now();
+                }
             }
             return;
         };
@@ -1121,7 +1144,10 @@ impl<A: App + 'static> Runtime<A> {
         surface.frame(&self.qh, surface.clone());
         if buffer.attach_to(&surface).is_ok() {
             self.window.commit();
-            self.frame_pending = true;
+            {
+                    self.frame_pending = true;
+                    self.frame_sent = std::time::Instant::now();
+                }
         }
         self.want_trim();
     }
@@ -1785,6 +1811,7 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
         configured: false,
         dirty: false,
         frame_pending: false,
+        frame_sent: std::time::Instant::now(),
         keyboard: None,
         pointer: None,
         shape_manager: smithay_client_toolkit::seat::pointer::cursor_shape::CursorShapeManager::bind(&globals, &qh).ok(),
@@ -1846,6 +1873,7 @@ pub fn run<A: App + 'static>(config: Config, app: A) {
     loop_handle
         .insert_source(source, |_, _, rt: &mut Runtime<A>| {
             rt.schedule();
+            rt.tick_covered();
             // what another thread brought may show in a dialog too
             rt.schedule_dialogs();
         })

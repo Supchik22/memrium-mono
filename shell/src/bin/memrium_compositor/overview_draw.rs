@@ -45,6 +45,8 @@ pub(super) struct OvFrame {
     /// on the dim, under the windows
     pub under: Vec<Panel>,
     over: Vec<Panel>,
+    /// above the tiles too: what is being dragged among the panels
+    top: Vec<Panel>,
     plates: Vec<Panel>,
     tiles: Vec<Tile>,
     loose: Vec<Shot>,
@@ -54,7 +56,7 @@ pub(super) struct OvFrame {
 
 impl OvFrame {
     fn off() -> OvFrame {
-        OvFrame { k: 0.0, cards: HashMap::new(), away: Vec::new(), hidden: Vec::new(), under: Vec::new(), over: Vec::new(), plates: Vec::new(), tiles: Vec::new(), loose: Vec::new(), shells: Vec::new() }
+        OvFrame { k: 0.0, cards: HashMap::new(), away: Vec::new(), hidden: Vec::new(), under: Vec::new(), top: Vec::new(), over: Vec::new(), plates: Vec::new(), tiles: Vec::new(), loose: Vec::new(), shells: Vec::new() }
     }
 }
 
@@ -188,6 +190,29 @@ impl State {
                 out.over.push(Panel::glyph(b[0] + CLOSE / 2.0, b[1] + CLOSE / 2.0, 14.0, "x", mark, a));
             }
         }
+        // the browser's tabs
+        let dragged = self.ov_dragged_tab();
+        let mut carried: Vec<Label> = Vec::new();
+        for (id, mut r) in self.ov_tab_chips() {
+            if let Some((_, at)) = dragged.filter(|(d, _)| *d == id) {
+                (r[0], r[1]) = (at[0] - r[2] / 2.0, at[1] - r[3] / 2.0);
+            }
+            let Some(t) = self.overview.tabs.iter().find(|t| t.id == id) else { continue };
+            let hot = self.overview.hover == Some(Spot::Tab(id));
+            let lifted = dragged.is_some_and(|(d, _)| d == id);
+            let colour = if hot { [1.0; 3] } else { ink };
+            let title = if t.title.is_empty() { &t.url } else { &t.title };
+            let title = ellipsize(&self.renderer, title, 12.5, r[2] - 46.0);
+            let name = Label::new(title, r[0] + 32.0, r[1] + r[3] / 2.0 + 4.4, 12.5, t.front, colour, fade, chebrium::draw::Align::Left).verbatim();
+            let chip = [solid(r, 11.0, if hot { accent } else { bg }, 0.94 * fade), Panel::glyph(r[0] + 18.0, r[1] + r[3] / 2.0, 14.0, "globe", colour, 0.85 * fade)];
+            if lifted {
+                out.top.extend(chip);
+                carried.push(name);
+            } else {
+                out.over.extend(chip);
+                labels.push(name);
+            }
+        }
         let mon = self.ov_monitor();
         let strip = self.ov_strip();
         let (_, first) = strip[0];
@@ -269,6 +294,8 @@ impl State {
         out.over.extend(text);
         let text = self.renderer.label_panels(&over_text);
         out.over.extend(text);
+        let text = self.renderer.label_panels(&carried);
+        out.top.extend(text);
         out
     }
 
@@ -432,5 +459,6 @@ impl<'a> Src<'a, '_> {
             frames(out, &t.over);
         }
         out.extend(loose.into_iter().flatten());
+        frames(out, &f.top);
     }
 }

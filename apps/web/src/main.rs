@@ -1,5 +1,7 @@
 //! Memrium Web (prototype): pages of WPE WebKit in a chebrium window. See `web/WEB.md`.
 
+mod capture;
+mod desks;
 mod dialogs;
 mod downloads;
 mod engine;
@@ -11,6 +13,7 @@ mod noted;
 mod page;
 mod pip;
 mod settings;
+mod siteapp;
 mod shared;
 mod shield;
 mod sites;
@@ -19,6 +22,7 @@ mod store;
 mod sync;
 mod tabs;
 mod toolbar;
+mod watch;
 mod zoom;
 
 use chebrium::input::Key;
@@ -28,6 +32,7 @@ use chebrium::chrome;
 use chebrium::design;
 use chebrium::dmabuf::Foreign;
 use chebrium::draw::Align;
+use chebrium::i18n::tr;
 use chebrium::picture::Pic;
 use chebrium::popmenu::{self, Outcome, PopMenu};
 use chebrium::ui::{Cursor, Ui};
@@ -65,6 +70,12 @@ mod cmd {
     pub const FULLSCREEN: u32 = 19;
     pub const UNCLUTTER: u32 = 50;
     pub const PIP: u32 = 51;
+    pub const WATCH: u32 = 54;
+    pub const READ_AREA: u32 = 55;
+    pub const CUT_OBJECT: u32 = 56;
+    pub const WATCH_OPEN: u32 = 30_000;
+    pub const WATCH_STOP: u32 = 40_000;
+    pub const INSTALL: u32 = 53;
     pub const MIXER: u32 = 52;
     pub const OUTPUT: u32 = 200;
     pub const SWITCH: u32 = 60;
@@ -204,6 +215,22 @@ struct Web {
     /// the tab whose video is out in the little window, and the one the engine was asked for and has not answered
     pip: Option<pip::Pip>,
     pip_asked: Option<u32>,
+    watches: watch::Watches,
+    capture: capture::Capture,
+    /// the desktop shown, and the tab that was in front on each
+    desk: u8,
+    front_of: std::collections::HashMap<u8, u32>,
+    /// the downloads' progress as last told to the Dock
+    told_progress: Option<f32>,
+    /// this window is one site's program: no tabs row, nothing of the browser's kept
+    site: bool,
+    /// what other programs of the desktop say (`memrium_core::webtabs`); only the window that keeps the tabs hears
+    outside: Option<std::sync::mpsc::Receiver<String>>,
+    /// the tabs as last told to them
+    told_tabs: Vec<memrium_core::webtabs::Tab>,
+    /// the window is covered: buffers wait here, so that the engine stops drawing pages nobody sees
+    covered: bool,
+    held_back: Vec<u32>,
     /// a paste on the page that waits for the system's clipboard
     pasting: Option<Pasting>,
     /// the key whose release is already told
@@ -243,7 +270,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { desk: 0, front_of: Default::default(), capture: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -255,6 +282,9 @@ impl Web {
     }
 
     fn release(&mut self, buffer: u32) {
+        if self.covered {
+            return self.held_back.push(buffer);
+        }
         self.tell(format_args!("release {buffer}"));
     }
 
@@ -281,12 +311,15 @@ impl Web {
     /// Makes the current tab the one the engine draws and listens to.
     fn shown_changed(&mut self) {
         self.leave_page();
+        // (the tab left behind may take more than one behind may)
+        self.keep_memory();
         // (the settings are no page of the engine's: it goes on showing the one it had, unseen)
         if self.in_own_page() {
             (self.typing, self.held, self.new_title) = (false, 0, true);
             return;
         }
         let t = self.tabs.current();
+        t.heavy = false;
         let (id, wake) = (t.id, std::mem::take(&mut t.asleep).then(|| t.uri.clone()));
         match wake {
             Some(url) => {
@@ -302,7 +335,7 @@ impl Web {
 
     /// A page took the whole screen or gave it back. The window follows, unless the site is one that is only told so.
     fn page_says_full(&mut self, tab: u32, on: bool) {
-        if let Some(t) = self.tabs.list.iter_mut().find(|t| t.id == tab) {
+        if let Some(t) = self.tabs.get(tab) {
             t.full = on;
         }
         if self.tabs.peek().is_some_and(|t| t.id == tab) {
@@ -342,6 +375,10 @@ impl Web {
 
     /// True when that was the last tab.
     fn close_tab(&mut self, id: u32) -> bool {
+        if self.tabs.list.len() == 1 && !self.tabs.away.is_empty() {
+            // (other desktops still have tabs: the window stays, with an empty one here)
+            self.new_tab(newtab::ADDRESS);
+        }
         if self.tabs.list.len() == 1 {
             return true;
         }
@@ -369,9 +406,10 @@ impl Web {
                 if i <= self.tabs.at {
                     out.current = out.tabs.len();
                 }
-                out.tabs.push(Saved { url: t.uri.clone(), title: t.title.clone() });
+                out.tabs.push(Saved { url: t.uri.clone(), title: t.title.clone(), desk: self.prefs.tabs_per_desktop.then_some(self.desk) });
             }
         }
+        out.tabs.extend(self.tabs.away.iter().filter(|t| !t.uri.is_empty() && t.own.is_none() && t.uri != "about:blank").map(|t| Saved { url: t.uri.clone(), title: t.title.clone(), desk: Some(t.desk) }));
         out
     }
 
@@ -388,16 +426,105 @@ impl Web {
     fn first_tabs(&mut self) {
         let last = self.store.session.clone();
         let last = if self.prefs.restore { last } else { Session::default() };
+        let by_desk = self.prefs.tabs_per_desktop;
         for t in &last.tabs {
             self.tabs.restore(&t.url, &t.title);
+            // another desktop's waits there
+            if let Some(desk) = t.desk.filter(|d| by_desk && *d != self.desk) {
+                if let Some(mut tab) = self.tabs.list.pop() {
+                    tab.desk = desk;
+                    self.tabs.away.push(tab);
+                }
+            }
         }
         match (std::mem::take(&mut self.open), last.tabs.is_empty()) {
             (url, _) if !url.is_empty() => self.new_tab(&url),
             (_, true) => self.new_tab(newtab::ADDRESS),
-            (_, false) => {
+            (_, false) if !self.tabs.list.is_empty() => {
                 self.tabs.at = last.current.min(self.tabs.list.len() - 1);
                 self.shown_changed();
             }
+            // (all of last time's are on other desktops)
+            (_, false) => self.new_tab(newtab::ADDRESS),
+        }
+    }
+
+    /// Lets the tab's page go: its address and name stay, and it is loaded again when shown.
+    pub(crate) fn sleep_tab(&mut self, id: u32, heavy: bool) {
+        let front = self.tabs.peek().is_some_and(|t| t.id == id);
+        // (one that is only asked for is not taken from under one's eyes, nor one that plays in its own little window)
+        if (front && !heavy) || self.pip.as_ref().is_some_and(|p| p.tab == id) {
+            return;
+        }
+        if !self.tabs.get(id).is_some_and(|t| !t.asleep && t.own.is_none() && !t.uri.is_empty()) {
+            return;
+        }
+        self.asked.forget(id);
+        self.drop_shared(id);
+        self.tell(format_args!("close {id}"));
+        if let Some(t) = self.tabs.get(id) {
+            (t.asleep, t.heavy, t.memory, t.loading, t.frame, t.full) = (true, heavy, 0, false, None, false);
+        }
+    }
+
+    /// Puts to sleep the tabs that take more than they may.
+    fn keep_memory(&mut self) {
+        let limit = self.prefs.tab_memory;
+        if limit == 0 {
+            return;
+        }
+        let front = self.tabs.peek().map(|t| t.id);
+        let over: Vec<u32> = self.tabs.all().filter(|t| t.memory > if Some(t.id) == front { limit.saturating_mul(2) } else { limit }).map(|t| t.id).collect();
+        for id in over {
+            self.sleep_tab(id, true);
+        }
+    }
+
+    /// What another program asked for: a tab to the front, or a page.
+    fn hear_outside(&mut self) -> bool {
+        let lines: Vec<String> = self.outside.iter().flat_map(|r| r.try_iter()).collect();
+        for line in &lines {
+            match line.split_once(' ') {
+                Some(("tab", id)) => {
+                    if let Some(desk) = self.tabs.away.iter().find(|t| id.parse() == Ok(t.id)).map(|t| t.desk) {
+                        self.go_desk(desk);
+                    }
+                    if let Some(i) = self.tabs.list.iter().position(|t| id.parse() == Ok(t.id)) {
+                        self.tabs.at = i;
+                        self.shown_changed();
+                    }
+                }
+                Some(("desk", n)) => {
+                    if let Ok(n) = n.parse() {
+                        self.go_desk(n);
+                    }
+                }
+                Some(("move", rest)) => {
+                    if let Some((Ok(id), Ok(n))) = rest.split_once(' ').map(|(a, b)| (a.parse(), b.parse())) {
+                        self.move_to_desk(id, n);
+                    }
+                }
+                Some(("sleep", id)) => {
+                    if let Ok(id) = id.parse() {
+                        self.sleep_tab(id, false);
+                    }
+                }
+                Some(("open", url)) if !url.is_empty() => self.new_tab(url),
+                _ => {}
+            }
+        }
+        !lines.is_empty()
+    }
+
+    fn tell_tabs(&mut self) {
+        if self.outside.is_none() {
+            return;
+        }
+        let front = self.tabs.peek().map(|t| t.id);
+        let now: Vec<_> = self.tabs.list.iter().chain(&self.tabs.away).filter(|t| t.id != 0 && t.own.is_none()).map(|t| memrium_core::webtabs::Tab { id: t.id, title: t.title.clone(), url: t.uri.clone(), front: Some(t.id) == front, memory: t.memory, asleep: t.asleep, desk: self.prefs.tabs_per_desktop.then(|| if self.tabs.away.iter().any(|a| a.id == t.id) { t.desk } else { self.desk }) }).collect();
+        if now != self.told_tabs {
+            memrium_core::webtabs::publish(&now);
+            self.told_tabs = now;
         }
     }
 
@@ -487,6 +614,9 @@ impl Web {
         // buffers to give back to the engine, once it is not borrowed
         let mut free = Vec::new();
         let mut clips = Vec::new();
+        let mut weighed = false;
+        let mut snapped = None;
+        let (mut picks, mut checks) = (Vec::new(), Vec::new());
         let (mut fulls, mut pips, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
         while let Ok(s) = e.said.try_recv() {
             heard = true;
@@ -573,6 +703,15 @@ impl Web {
                 Said::PipPlays(tab, playing, video) => pips.push((tab, Some((playing, video)))),
                 Said::PipEnd(tab) => pips.push((tab, None)),
                 Said::Audio(tab, on) => sounds.push((tab, on)),
+                Said::Snapped(w, h) => snapped = Some((e.snapshot(), w, h)),
+                Said::Picked(tab, picked) => picks.push((tab, picked)),
+                Said::Checked(n, text) => checks.push((n, text)),
+                Said::Memory(tab, mb) => {
+                    if let Some(t) = self.tabs.get(tab) {
+                        t.memory = mb;
+                        weighed = true;
+                    }
+                }
                 Said::DialogDefault(n, text) => self.asked.starts_with(n, text),
                 Said::Dialog { tab, number, kind, text } => self.asked.put(tab, number, &kind, text),
                 Said::Choose { tab, multiple, types } => self.asked.files(tab, multiple, types),
@@ -586,6 +725,18 @@ impl Web {
         }
         for n in free {
             self.release(n);
+        }
+        for (tab, picked) in picks {
+            self.watch_picked(tab, &picked);
+        }
+        for (n, text) in checks {
+            self.watch_read(n, &text);
+        }
+        if let Some((data, w, h)) = snapped {
+            self.snapped(data, w, h);
+        }
+        if weighed {
+            self.keep_memory();
         }
         for (tab, on) in fulls {
             self.page_says_full(tab, on);
@@ -622,7 +773,7 @@ impl Web {
     fn command(&mut self, id: u32, host: &mut Host) {
         // what is about the page in front is not about the settings (the engine still holds another)
         use cmd::*;
-        if self.in_own_page() && matches!(id, BACK | FORWARD | RELOAD | HARD_RELOAD | UNCLUTTER | PIP | VIDEO..=199 | FIND | ZOOM_IN | ZOOM_OUT | ZOOM_USUAL | UNDO | CUT | COPY | PASTE | SELECT_ALL | BOOKMARK) {
+        if self.in_own_page() && matches!(id, BACK | FORWARD | RELOAD | HARD_RELOAD | UNCLUTTER | PIP | INSTALL | VIDEO..=199 | FIND | ZOOM_IN | ZOOM_OUT | ZOOM_USUAL | UNDO | CUT | COPY | PASTE | SELECT_ALL | BOOKMARK) {
             return;
         }
         if self.phone_command(id, host) {
@@ -670,7 +821,18 @@ impl Web {
                 self.full_changed = true;
             }
             cmd::PIP => self.toggle_pip(),
+            cmd::INSTALL => {
+                if let Some(t) = self.tabs.peek() {
+                    match siteapp::install(&t.uri, &t.title) {
+                        Ok(name) => memrium_core::fsops::spawn_own("notify-send", &["--app-name=Memrium Web".into(), name, chebrium::i18n::tr("Added to your programs").into_owned()], &std::env::var("WAYLAND_DISPLAY").unwrap_or_default()),
+                        Err(e) => eprintln!("memrium-web: not installed: {e}"),
+                    }
+                }
+            }
             id if self.sound_command(id) => {}
+            id if self.watch_command(id) => {}
+            cmd::READ_AREA => self.aim(capture::Kind::Text),
+            cmd::CUT_OBJECT => self.aim(capture::Kind::Object),
             id if self.site_command(id) => {}
             cmd::OPEN_LINK | cmd::OPEN_IMAGE => {
                 let url = if id == cmd::OPEN_LINK { self.target.link.clone() } else { self.target.image.clone() };
@@ -731,7 +893,7 @@ impl Web {
                 self.zooms.clear();
                 // (the icons would tell where one has been)
                 let marked = self.store.bookmarks.iter().filter(|b| !b.removed).map(|b| b.url.as_str());
-                self.icons.forget_all_but(marked.chain(self.tabs.list.iter().map(|t| t.uri.as_str())));
+                self.icons.forget_all_but(marked.chain(self.tabs.all().map(|t| t.uri.as_str())));
             }
             Ask::Bookmark { url, title } => {
                 if self.store.bookmarked(&url) {
@@ -842,6 +1004,25 @@ impl Web {
 impl App for Web {
     fn start(&mut self, waker: Waker) {
         self.speak();
+        self.desk = memrium_core::webtabs::desk();
+        self.capture.waker = Some(waker.clone());
+        // (nothing else may wake the program when a watched page's time comes)
+        let minute = waker.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(61));
+            minute.wake();
+        });
+        if self.store.keeps_session() {
+            let (say, heard) = std::sync::mpsc::channel();
+            let wake = waker.clone();
+            match memrium_core::webtabs::listen(move |line| {
+                let _ = say.send(line);
+                wake.wake();
+            }) {
+                Ok(()) => self.outside = Some(heard),
+                Err(e) => eprintln!("memrium-web: other programs cannot ask for tabs: {e}"),
+            }
+        }
         self.asked.waker = Some(waker.clone());
         self.shield.waker = Some(waker.clone());
         self.shield.sync(self.prefs.block_ads, &self.prefs.unblocked);
@@ -887,7 +1068,7 @@ impl App for Web {
     fn foreign_failed(&mut self, _: u64) {
         eprintln!("memrium_web: the compositor takes none of the engine's buffers; pictures are copied instead");
         self.buffers.refused = true;
-        for t in &mut self.tabs.list {
+        for t in self.tabs.list.iter_mut().chain(&mut self.tabs.away) {
             t.shared = None;
         }
         self.tell(format_args!("share 0"));
@@ -912,8 +1093,16 @@ impl App for Web {
     }
 
     fn tick(&mut self, host: &mut Host) {
+        self.covered = host.covered;
+        if !self.covered {
+            for n in std::mem::take(&mut self.held_back) {
+                self.release(n);
+            }
+        }
         self.ask_for_buffers(host);
         host.redraw |= self.take();
+        host.redraw |= self.hear_outside();
+        self.take_capture(host);
         host.redraw |= self.shield.take();
         host.redraw |= self.take_phone();
         self.shield.sync(self.prefs.block_ads, &self.prefs.unblocked);
@@ -923,10 +1112,20 @@ impl App for Web {
         }
         self.hand_over(host);
         self.tell_sound();
+        self.gather_desks();
+        self.tell_tabs();
+        self.run_watches();
+        // (to a hundredth: every advance would be many signals a second)
+        let progress = self.downloads.progress().map(|p| (p * 100.0).round() / 100.0);
+        if progress != self.told_progress {
+            self.told_progress = progress;
+            memrium_core::launcher_entry::tell("memrium-web", progress, 0);
+        }
         self.save();
         if std::mem::take(&mut self.new_title) {
             let title = &self.tabs.current().title;
-            host.title = Some(if title.is_empty() { "Memrium Web".into() } else { format!("{title} — Memrium Web") });
+            // (a site's program says the page's own title: the number in it is the Dock's badge)
+            host.title = Some(if title.is_empty() { "Memrium Web".into() } else if self.site { title.clone() } else { format!("{title} — Memrium Web") });
             host.redraw = true;
         }
     }
@@ -1106,6 +1305,7 @@ impl App for Web {
             return false;
         }
         let ctrl = m.ctrl;
+        let alt = m.alt;
         let m = mods(m);
         let at = self.inside(ev.pos);
         // a drag that began on the page stays the page's
@@ -1126,6 +1326,17 @@ impl App for Web {
             if !matches!(ev.kind, PointerKind::Release { .. }) && ev.pos[0] >= r[0] && ev.pos[0] < r[0] + r[2] && ev.pos[1] >= r[1] && ev.pos[1] < r[1] + r[3] {
                 return false;
             }
+        }
+        // taking something out of the picture: the page hears nothing of it
+        let left = matches!(ev.kind, PointerKind::Press { button: 0x110, .. });
+        if left && alt && at.is_some() && self.capture.aim.is_none() {
+            self.aim(capture::Kind::Object);
+        }
+        if self.capture.aim.is_some() && (at.is_some() || matches!(ev.kind, PointerKind::Release { .. })) {
+            let released = matches!(ev.kind, PointerKind::Release { button: 0x110 });
+            self.aim_pointer(ev.pos, left, released, host.scale);
+            host.redraw = true;
+            return true;
         }
         if let PointerKind::Press { button: 0x111, .. } = ev.kind {
             self.right_at = ev.pos;
@@ -1232,6 +1443,8 @@ impl App for Web {
         self.tabs.glass = self.prefs.glass;
         if !full && self.prefs.compact() {
             top = self.panel(ui, size, c, host);
+        } else if !full && self.site {
+            top = self.site_bar(ui, size, c, host);
         } else if !full {
         // the tabs, in the top row, clear of the window's buttons on whichever side they are
         c.ground(ui, [0.0, 0.0, w, tabs::STRIP], c.frame, c.frame_alpha);
@@ -1282,6 +1495,16 @@ impl App for Web {
         }
         match (&t.frame, &self.failed) {
             _ if covered => {}
+            _ if t.heavy => {
+                ui.fill(self.page, 0.0, c.bar, 1.0);
+                let said = tr("This tab was put to sleep: it took too much memory. Press to load it again.");
+                ui.text_raw(w / 2.0, top + (h - top) / 2.0, &said, 14.0, false, ink, 0.75, Align::Center);
+                if ui.click && ui.hit(self.page) {
+                    ui.click = false;
+                    self.shown_changed();
+                    host.redraw = true;
+                }
+            }
             _ if t.own == Some(tabs::Own::Settings) => self.settings_page(ui, self.page, c, host),
             _ if t.own == Some(tabs::Own::NewTab) => self.new_tab_page(ui, self.page, c, host),
             (_, Some(why)) => {
@@ -1324,6 +1547,7 @@ impl App for Web {
         }
         self.find_bar(ui, w, top);
         self.noted_card(ui, size, host);
+        self.draw_aim(ui);
         self.draw_notice(ui, size, host);
         if let Some((at, said)) = self.hint.take() {
             ui.sheet(at, 9.0);
@@ -1363,17 +1587,24 @@ fn main() {
     let prefs_file = settings::Prefs::path();
     let prefs = settings::Prefs::load(&prefs_file);
     // (a name that is a file here is that file, as in other browsers)
-    let open = std::env::args().nth(1).and_then(|a| std::fs::canonicalize(&a).ok().map(|p| file_address(&p)).or_else(|| address(&a, prefs.search_url()))).unwrap_or_default();
-    let store = Store::open(&engine::data_dir());
+    let mut args = std::env::args().skip(1).peekable();
+    let site = args.next_if(|a| a == "--site").is_some();
+    // (a name that is a file here is that file, as in other browsers)
+    let open = args.next().and_then(|a| std::fs::canonicalize(&a).ok().map(|p| file_address(&p)).or_else(|| address(&a, prefs.search_url()))).unwrap_or_default();
+    let id = siteapp::app_id(&open).filter(|_| site);
+    // a site's program keeps no tabs and no history: the browser's files stay the browser's
+    let store = if id.is_some() { Store::default() } else { Store::open(&engine::data_dir()) };
     let icons = icons::Icons::open(&engine::data_dir());
+    // (only the window that keeps the tabs watches: one notification for a change)
+    let watches = if store.keeps_session() { watch::Watches::open(&engine::data_dir()) } else { Default::default() };
     let zooms = zoom::Zooms::open(&engine::data_dir());
-    let mut web = Web { open, store, icons, zooms, prefs, ..Default::default() };
+    let mut web = Web { watches, site: id.is_some(), open, store, icons, zooms, prefs, ..Default::default() };
     web.shield.dir = Some(engine::data_dir().join("filters"));
     web.phones = sync::Phones::open(&engine::data_dir());
     web.apply_prefs();
     // (kept from now on: only what is changed by hand is written)
     web.prefs_file = Some(prefs_file);
-    app::run(Config::new("Memrium Web", "memrium-web").size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
+    app::run(Config::new("Memrium Web", id.as_deref().unwrap_or("memrium-web")).size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
 }
 
 #[cfg(test)]

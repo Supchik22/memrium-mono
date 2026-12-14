@@ -137,6 +137,8 @@ pub(super) enum Spot {
     /// a window's miniature in the tile of a desktop
     Mini(OvId, usize),
     Tile(usize),
+    /// a tab of Memrium Web in the row at the bottom
+    Tab(u32),
     Empty,
 }
 
@@ -189,6 +191,8 @@ pub struct Overview {
     pub(super) wall: Option<(u64, SurfaceTex)>,
     wheel: f32,
     wheel_at: Option<Instant>,
+    /// the browser's tabs as the overview opened
+    pub(super) tabs: Vec<memrium_core::webtabs::Tab>,
 }
 
 impl Default for Overview {
@@ -210,6 +214,7 @@ impl Default for Overview {
             wall: None,
             wheel: 0.0,
             wheel_at: None,
+            tabs: Vec::new(),
         }
     }
 }
@@ -343,6 +348,7 @@ impl State {
             self.end_grab();
         }
         self.overview.open = true;
+        self.overview.tabs = memrium_core::webtabs::tabs();
         self.alt_tab = None;
         self.preview = None;
         self.menu.close();
@@ -424,7 +430,7 @@ impl State {
         let (_, tile) = self.ov_strip()[0];
         let top = tile[1] + tile[3] + 58.0;
         let side = (m[2] * 0.045).clamp(24.0, 90.0);
-        let bottom = m[1] + m[3] - 84.0;
+        let bottom = m[1] + m[3] - 84.0 - if self.overview.tabs.is_empty() { 0.0 } else { 48.0 };
         let mut out = Vec::new();
         for ws in 0..WORKSPACES {
             let mut mine: Vec<&Entry> = all.iter().filter(|e| e.ws == ws).collect();
@@ -653,7 +659,34 @@ impl State {
                 return Spot::Card(e.id);
             }
         }
+        if let Some((id, _)) = self.ov_tab_chips().into_iter().find(|(_, r)| Self::in_rect(p, *r)) {
+            return Spot::Tab(id);
+        }
         Spot::Empty
+    }
+
+    /// The browser's tabs in a row at the bottom: each one's number and place (as many as there is room to read).
+    pub(super) fn ov_tab_chips(&self) -> Vec<(u32, [f32; 4])> {
+        // (kept by desktop, a desktop shows its own)
+        let here: Vec<u32> = self.overview.tabs.iter().filter(|t| t.desk.is_none_or(|d| d as usize == self.workspace)).map(|t| t.id).collect();
+        let n = here.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let m = self.ov_monitor();
+        let (gap, room) = (8.0f32, (m[2] - 80.0).max(100.0));
+        let fit = (((room + gap) / (110.0 + gap)) as usize).clamp(1, n);
+        let w = ((room - (fit as f32 - 1.0) * gap) / fit as f32).min(200.0);
+        let x0 = m[0] + (m[2] - fit as f32 * w - (fit as f32 - 1.0) * gap) / 2.0;
+        here.into_iter().take(fit).enumerate().map(|(i, id)| (id, [x0 + i as f32 * (w + gap), m[1] + m[3] - 122.0, w, 34.0])).collect()
+    }
+
+    /// The tab being dragged: its number, and where its chip is now (held by the middle).
+    pub(super) fn ov_dragged_tab(&self) -> Option<(u32, [f32; 2])> {
+        match self.overview.press {
+            Some(Press { spot: Spot::Tab(id), moved: true, .. }) => Some((id, self.mouse)),
+            _ => None,
+        }
     }
 
     /// What is under the pointer now.
@@ -727,6 +760,8 @@ impl State {
     /// A press has become a drag: what it was on comes off its place.
     fn ov_lift(&mut self, press: Press) {
         match press.spot {
+            // (a tab has no card to lift: where it is let go says where it goes)
+            Spot::Tab(_) => {}
             Spot::Card(id) | Spot::Mini(id, _) => {
                 let all = self.ov_entries();
                 let Some(e) = all.iter().find(|e| e.id == id).copied() else { return };
@@ -784,6 +819,22 @@ impl State {
 
     fn ov_release(&mut self) {
         let Some(press) = self.overview.press.take() else { return };
+        if let Spot::Tab(tab) = press.spot {
+            // a click shows it; dragged onto a desktop, it moves there
+            if press.moved {
+                if let Drop::Desk(n) = self.ov_drop_at(self.mouse) {
+                    memrium_core::webtabs::ask(&format!("move {tab} {n}"));
+                    if let Some(t) = self.overview.tabs.iter_mut().find(|t| t.id == tab) {
+                        t.desk = t.desk.map(|_| n as u8);
+                    }
+                }
+            } else if press.button == BTN_LEFT && memrium_core::webtabs::ask(&format!("tab {tab}")) {
+                self.ov_set(false);
+                self.raise_browser();
+            }
+            self.update_cursor_shape();
+            return;
+        }
         if let Some(d) = self.overview.tile_drag.take() {
             self.ov_reorder(d.from, d.to);
         } else if let Some(id) = self.overview.carried() {

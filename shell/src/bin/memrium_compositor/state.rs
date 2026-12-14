@@ -770,6 +770,8 @@ pub struct State {
     pub sys: memrium_de::sysctl::SysInfo,
     /// the tray: the service, the icons applications put there, the "more" arrow's state, and the menu being shown
     pub tray: crate::tray_service::TrayService,
+    /// what programs say their Dock icons show: progress and a count, by desktop id
+    pub entries_said: std::collections::HashMap<String, (Option<f32>, u32)>,
     pub tray_items: Vec<memrium_de::tray::TrayIcon>,
     /// the ones the panel shows (rebuilt when they change, not on every look at the panel)
     pub tray_shown: Vec<memrium_de::tray::TrayIcon>,
@@ -1801,6 +1803,9 @@ impl State {
         let n = n.min(WORKSPACES - 1);
         let changed = n != self.workspace;
         self.workspace = n;
+        if changed {
+            memrium_core::webtabs::set_desk(n as u8);
+        }
         for w in self.wins.iter_mut().filter(|w| !w.or) {
             if w.ws != n {
                 // put away: hit-testing and focus skip it, the slide shows it going
@@ -3652,14 +3657,22 @@ impl State {
             };
             let windows = self.dock_windows(&key);
             let is_pinned = pinned.contains(&key);
-            let badge = self.notifications.unread_for(&key, &name) as u32;
+            let mut badge = self.notifications.unread_for(&key, &name) as u32;
+            // a site installed as a program says its unread ones in its window's title
+            if key.starts_with("memrium-web.site.") {
+                badge = badge.max(self.wins.iter().filter(|w| w.app_id == key).map(|w| title_count(&w.title)).max().unwrap_or(0));
+            }
+            // (only while it runs: a program that died does not say its download is over)
+            let said = self.entries_said.get(&key).filter(|_| running);
+            badge = badge.max(said.map_or(0, |s| s.1));
+            let progress = said.and_then(|s| s.0);
             // a program the shell did not start was not given the dedicated card
             // the integrated / dedicated card mark on running programs: off for now (the user asked); true brings it back
             const GPU_MARKS: bool = false;
             let gpu = (GPU_MARKS && running && memrium_de::gpu::is_hybrid()).then(|| memrium_de::gpu::launched_on(&key).unwrap_or(false));
             let arriving = self.pinning.arriving(&key);
             let asleep = self.app_asleep(&key);
-            items.push(DockItem { key, name, icon, running, separator_before: sep, windows, pinned: is_pinned, badge, gpu, arriving, asleep });
+            items.push(DockItem { key, name, icon, running, separator_before: sep, windows, pinned: is_pinned, badge, gpu, arriving, asleep, progress });
         }
         let focused = if let Some(k) = self.focused_shell() {
             Some(match k { Sw::Settings => apps::SETTINGS_ID }.to_string())
@@ -4785,6 +4798,12 @@ impl State {
         }
     }
 
+    pub(super) fn raise_browser(&mut self) {
+        if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.or && w.app_id == "memrium-web") {
+            self.focus_window(i);
+        }
+    }
+
     /// Do what a Figlet row says.
     fn spotlight_run(&mut self, target: Target) {
         if let Target::Calc(answer) = target {
@@ -4810,6 +4829,18 @@ impl State {
             Target::Note(path) => fsops::spawn_own("memrium_myelin", &["--open".to_string(), path.to_string_lossy().into_owned()], &self.socket),
             Target::Action(a) => self.bar_action(a),
             Target::Web(q) => fsops::open_external(std::path::Path::new(&figlet::search_url(&q)), &self.socket),
+            Target::Tab(id) => {
+                if memrium_core::webtabs::ask(&format!("tab {id}")) {
+                    self.raise_browser();
+                }
+            }
+            Target::Page(url) => {
+                if memrium_core::webtabs::ask(&format!("open {url}")) {
+                    self.raise_browser();
+                } else {
+                    fsops::spawn_own("memrium_web", &[url], &self.socket);
+                }
+            }
             Target::Run(cmd) => {
                 let mut c = std::process::Command::new("sh");
                 c.args(["-c", &cmd]).current_dir(fsops::home()).env("WAYLAND_DISPLAY", &self.socket).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -6970,4 +7001,9 @@ fn local_secs_of_day() -> u64 {
         libc::localtime_r(&t, &mut tm);
         (tm.tm_hour as u64) * 3600 + (tm.tm_min as u64) * 60 + tm.tm_sec as u64
     }
+}
+
+/// The number a window's title begins with, in brackets: "(3) Inbox" → 3.
+fn title_count(title: &str) -> u32 {
+    title.strip_prefix('(').and_then(|r| r.split_once(')')).and_then(|(n, _)| n.trim_end_matches('+').parse().ok()).unwrap_or(0)
 }

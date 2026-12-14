@@ -56,6 +56,25 @@ pub fn shown(url: &str) -> (&str, &str) {
 }
 
 impl Web {
+    /// The title row of a site's program: the way back, the name, and the window's buttons.
+    pub(crate) fn site_bar(&mut self, ui: &mut Ui<'_>, size: [f32; 2], c: Colors, host: &mut Host) -> f32 {
+        const BAR: f32 = 38.0;
+        let w = size[0];
+        c.ground(ui, [0.0, 0.0, w, BAR], c.frame, c.frame_alpha);
+        let room = chrome::button_room(host);
+        let t = self.tabs.current().clone();
+        let back = [room[0].max(8.0) + 14.0, BAR / 2.0];
+        let used = t.back && round_button(ui, back[0], back[1], "chevron-left", Round::ink(28.0).glyph(16.0));
+        if used {
+            self.tell(format_args!("back"));
+        }
+        let title = fit(ui, crate::siteapp::plain_title(&t.title), 13.0, true, w - room[0] - room[1] - 120.0);
+        let ink = ui.ink;
+        ui.text_raw(w / 2.0, BAR / 2.0 + 4.5, &title, 13.0, true, ink, 0.9, Align::Center);
+        chrome::integrated(ui, host, size, BAR, used);
+        BAR
+    }
+
     /// The single panel: back, forward and reload, the tabs with the one in front as the address field, the menu, and
     /// the bookmarks when asked for; where the page starts, and what of the tabs was pressed.
     pub(crate) fn panel(&mut self, ui: &mut Ui<'_>, size: [f32; 2], c: Colors, host: &mut Host) -> f32 {
@@ -407,6 +426,10 @@ impl Web {
             Item::new(cmd::PIP, "Picture in Picture").key("Ctrl+Shift+P").checked(self.pip.is_some()).enabled(self.site_here().is_some()),
             Item::parent("Video", Web::video_menu()),
             Item::parent("Sound of This Tab", self.sound_menu()),
+            Item::parent("Watch for Changes", self.watch_menu()),
+            Item::new(cmd::READ_AREA, "Read Text or QR Code…").enabled(self.site_here().is_some()),
+            Item::new(cmd::CUT_OBJECT, "Cut Out an Object (Alt+click)").enabled(self.site_here().is_some()),
+            Item::new(cmd::INSTALL, "Install This Site as a Program").enabled(self.site_here().is_some()),
             Item::new(cmd::UNCLUTTER, "Clear What Covers the Page").key("Ctrl+Shift+X").enabled(self.site_here().is_some()),
             Item::sep(),
             Item::new(cmd::DOWNLOADS, "Downloads").key("Ctrl+J").icon("download"),
