@@ -1,0 +1,7 @@
+id = "emoji"
+name = "Emoji"
+version = "0.1.0"
+api = "1"
+extends = ["launcher"]
+# type `emoji cat` in the launcher
+keyword = "emoji"

@@ -87,8 +87,30 @@ pub struct Action {
     pub label: String,
 }
 
+/// One line of a launcher extension's answer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub plugin: String,
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// What picking a hit does; the program does it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Outcome {
+    Nothing,
+    Copy(String),
+    /// an address of a host the extension may reach
+    Open(String),
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Ask {
+    /// what the launcher sources offer for what was typed
+    Search { query: String },
+    Activate { plugin: String, id: String },
     /// what can be done with a selection in a note
     Actions,
     Run { plugin: String, action: String, selection: String },
@@ -99,6 +121,8 @@ pub enum Ask {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum Answer {
     Actions(Vec<Action>),
+    Hits(Vec<Hit>),
+    Outcome(Outcome),
     /// the text of a new block
     Block(String),
     /// `block`: the whole new text of the block; none: the note stays as it is

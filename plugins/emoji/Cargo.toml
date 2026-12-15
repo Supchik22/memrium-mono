@@ -1,0 +1,19 @@
+[package]
+license = "MPL-2.0"
+name = "emoji"
+version = "0.1.0"
+edition = "2021"
+description = "Finds an emoji by name in the launcher: a Memrium extension."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wit-bindgen = "0.44"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]

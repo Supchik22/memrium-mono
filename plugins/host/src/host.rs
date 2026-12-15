@@ -45,12 +45,9 @@ impl Host {
         out
     }
 
-    fn load(&mut self, id: &str) -> Result<(), Answer> {
+    fn load(&mut self, id: &str, kind: &str) -> Result<(), Answer> {
         if self.crashes.get(id).is_some_and(|n| *n >= CRASHES) {
             return Err(Answer::Absent(format!("{id} crashed {CRASHES} times and was switched off")));
-        }
-        if self.loaded.contains_key(id) {
-            return Ok(());
         }
         let absent = || Answer::Absent(format!("{id} is not installed"));
         if !manifest::good_id(id) {
@@ -59,8 +56,11 @@ impl Host {
         let dir = self.packages.join(id);
         let text = std::fs::read_to_string(dir.join("plugin.toml")).map_err(|_| absent())?;
         let m = manifest::parse(&text).map_err(Answer::Failed)?;
-        if m.id != id || !m.extends.iter().any(|e| e == "notes") {
+        if m.id != id || !m.extends.iter().any(|e| e == kind) {
             return Err(absent());
+        }
+        if self.loaded.contains_key(id) {
+            return Ok(());
         }
         let wasm = std::fs::read(dir.join("plugin.wasm")).map_err(|_| absent())?;
         let loaded = self.runner.load(&wasm, &m, Store { dir: self.data.join(id) }).map_err(|e| Answer::Failed(e.to_string()))?;
@@ -70,7 +70,11 @@ impl Host {
 
     /// Calls into `id`, counting its crashes.
     fn with(&mut self, id: &str, call: impl FnOnce(&Runner, &Loaded) -> wasmtime::Result<Result<Answer, String>>) -> Answer {
-        if let Err(a) = self.load(id) {
+        self.with_kind(id, "notes", call)
+    }
+
+    fn with_kind(&mut self, id: &str, kind: &str, call: impl FnOnce(&Runner, &Loaded) -> wasmtime::Result<Result<Answer, String>>) -> Answer {
+        if let Err(a) = self.load(id, kind) {
             return a;
         }
         match call(&self.runner, &self.loaded[id]) {
@@ -86,8 +90,33 @@ impl Host {
         }
     }
 
+    /// What the person typed, as this launcher source may see it: all of it with `launcher.all`, else what follows
+    /// its keyword.
+    fn typed_for(m: &Manifest, query: &str) -> Option<String> {
+        if m.permissions.iter().any(|p| p.name == "launcher.all") {
+            return Some(query.to_string());
+        }
+        let key = m.keyword.as_deref()?;
+        let q = query.trim_start();
+        let head = q.get(..key.len()).filter(|h| h.eq_ignore_ascii_case(key))?;
+        let rest = &q[head.len()..];
+        rest.is_empty().then(String::new).or_else(|| rest.starts_with(char::is_whitespace).then(|| rest.trim().to_string()))
+    }
+
     pub fn answer(&mut self, ask: Ask) -> Answer {
         match ask {
+            Ask::Search { query } if query.len() <= 500 => {
+                let mut out = Vec::new();
+                for m in self.installed().into_iter().filter(|m| m.extends.iter().any(|e| e == "launcher")) {
+                    let Some(typed) = Self::typed_for(&m, &query) else { continue };
+                    let id = m.id.clone();
+                    if let Answer::Hits(mine) = self.with_kind(&m.id, "launcher", |r, x| Ok(Ok(Answer::Hits(r.search(x, &id, &typed)?)))) {
+                        out.extend(mine);
+                    }
+                }
+                Answer::Hits(out)
+            }
+            Ask::Activate { plugin, id } if id.len() <= 200 => self.with_kind(&plugin, "launcher", |r, x| Ok(Ok(Answer::Outcome(r.activate(x, &id)?)))),
             Ask::Actions => {
                 let mut out = Vec::new();
                 for m in self.installed() {

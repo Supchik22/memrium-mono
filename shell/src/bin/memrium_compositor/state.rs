@@ -799,6 +799,8 @@ pub struct State {
     pub menu_search_target: Option<crate::appmenu_service::MenuTarget>,
     /// following the GTK theme: the reading in progress, when to look next, what was found last
     pub gtk_rx: Option<std::sync::mpsc::Receiver<Option<memrium_de::gtk::GtkLook>>>,
+    /// what an extension answered to a picked launcher result, waiting to be done
+    pub plugin_outcomes: (std::sync::mpsc::Sender<memrium_core::plugins::Outcome>, std::sync::mpsc::Receiver<memrium_core::plugins::Outcome>),
     pub gtk_next: Instant,
     pub gtk_last: Option<memrium_de::gtk::GtkLook>,
     pub tray_menu: Option<(String, String)>,
@@ -4860,6 +4862,13 @@ impl State {
                 }
             }
             Target::Calc(_) => {}
+            Target::Plugin { plugin, id } => {
+                // the extension is asked off the drawing thread; what it answers comes back by the channel
+                let tx = self.plugin_outcomes.0.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(memrium_de::plugsearch::activate(&plugin, &id));
+                });
+            }
         }
     }
 

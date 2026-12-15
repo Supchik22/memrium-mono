@@ -43,6 +43,7 @@ pub mod smartclip;
 pub mod display;
 pub mod deskwidgets;
 pub mod figlet;
+pub mod plugsearch;
 pub mod theme;
 pub mod tiling;
 pub mod tray;

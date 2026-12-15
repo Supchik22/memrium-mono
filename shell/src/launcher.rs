@@ -33,6 +33,8 @@ pub struct Launcher {
     /// search by meaning (while it is on in Settings -> Privacy)
     pub semantic: Option<Arc<crate::vision::Searcher>>,
     seen_semantic: u64,
+    plugins: crate::plugsearch::PlugSearch,
+    seen_plugins: u64,
     seen_index: u64,
     /// Figlet: sliding selection and list height (targets are set while drawing)
     sel_y: Spring,
@@ -199,6 +201,8 @@ impl Default for Launcher {
             files: None,
             semantic: None,
             seen_semantic: 0,
+            plugins: crate::plugsearch::PlugSearch::new(),
+            seen_plugins: 0,
             seen_index: 0,
             sel_y: Spring::new(0.0, 620.0, 0.9),
             list_h: Spring::new(0.0, 520.0, 0.95),
@@ -616,6 +620,7 @@ impl Launcher {
             v.extend(tabs.into_iter().map(|t| page_item(Target::Tab(t.id), t.title, t.url, "Tab")));
             v.extend(visits.into_iter().map(|p| page_item(Target::Page(p.url.clone()), p.title, p.url, "History")));
         }
+        v.extend(self.plugins.results(q).into_iter().map(plugin_item));
         v.extend(figlet::actions(q, 3));
         if let Some(f) = &self.files {
             v.extend(f.search(q, 5));
@@ -646,7 +651,9 @@ impl Launcher {
     pub fn refresh_if_indexed(&mut self, list: &[AppEntry]) {
         let g = self.files.as_ref().map_or(0, |f| f.generation());
         let sg = self.semantic.as_ref().map_or(0, |s| s.generation());
-        if g != self.seen_index || sg != self.seen_semantic {
+        let pg = self.plugins.generation();
+        if g != self.seen_index || sg != self.seen_semantic || pg != self.seen_plugins {
+            self.seen_plugins = pg;
             self.seen_index = g;
             self.seen_semantic = sg;
             if self.open && !self.query.is_empty() {
@@ -1754,6 +1761,11 @@ fn push_icon(p: &mut Vec<Panel>, ctx: &DrawCtx, app: &AppEntry, c: [f32; 2], siz
             p.push(Panel::glyph(c[0], c[1], size * 0.58, "app-window", [1.0; 3], 0.95));
         }
     }
+}
+
+/// A Figlet row for what an extension found.
+fn plugin_item(h: memrium_core::plugins::Hit) -> Item {
+    Item { target: Target::Plugin { plugin: h.plugin, id: h.id }, title: h.title, sub: h.subtitle.unwrap_or_default(), tag: "Extension", glyph: "sparkles", tint: [0.60, 0.50, 0.95], key: String::new(), cell: None }
 }
 
 /// A Figlet row for a note that has the words.

@@ -16,6 +16,9 @@ pub struct Manifest {
     pub version: String,
     pub api: String,
     pub extends: Vec<String>,
+    /// a launcher source: what the person types to reach it (without `launcher.all` it sees nothing else)
+    #[serde(default)]
+    pub keyword: Option<String>,
     #[serde(default, rename = "permission")]
     pub permissions: Vec<Permission>,
 }
@@ -39,6 +42,12 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     if m.api != "1" {
         return Err(format!("it needs version {} of the interface; this host has 1", m.api));
     }
+    if m.keyword.as_deref().is_some_and(|k| !(1..=20).contains(&k.len()) || !k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())) {
+        return Err("a keyword is small letters and digits, up to 20".into());
+    }
+    if m.extends.iter().any(|e| e == "launcher") && m.keyword.is_none() && !m.permissions.iter().any(|p| p.name == "launcher.all") {
+        return Err("a launcher source needs a keyword, or the permission `launcher.all`".into());
+    }
     for p in &m.permissions {
         if !known(&p.name) {
             return Err(format!("unknown permission `{}`", p.name));
@@ -53,6 +62,14 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launcher_source_has_a_keyword() {
+        let head = "id = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"1\"\nextends = [\"launcher\"]\n";
+        assert!(parse(head).is_err());
+        assert!(parse(&format!("{head}keyword = \"emoji\"\n")).is_ok());
+        assert!(parse(&format!("{head}keyword = \"Emo ji\"\n")).is_err());
+    }
 
     const HEAD: &str = "id = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"1\"\nextends = [\"notes\"]\n";
 

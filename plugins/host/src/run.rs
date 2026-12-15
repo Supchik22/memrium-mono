@@ -11,12 +11,29 @@ use wasmtime::{Config, Engine, Result, Store as Wasm, StoreLimits, StoreLimitsBu
 
 wasmtime::component::bindgen!({ path: "../wit", world: "notes-extension" });
 
+/// The second world shares the first one's interfaces: one `Reach` serves both.
+mod launch {
+    wasmtime::component::bindgen!({
+        path: "../wit",
+        world: "launcher-extension",
+        with: { "memrium:plugin/host": super::memrium::plugin::host, "memrium:plugin/types": super::memrium::plugin::types },
+    });
+}
+
 use exports::memrium::plugin::notes::Shown;
 use memrium::plugin::types as w;
 
 const MEMORY: usize = 64 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(10);
 const TICKS: u64 = 200;
+const MAX_HITS: usize = 8;
+
+/// Whether `url` is an https address on a host the extension named in a `net:` permission.
+fn reachable(granted: &[String], url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.contains(['@', ':']) && granted.iter().any(|g| g.strip_prefix("net:") == Some(authority))
+}
 
 /// What an instance may reach.
 pub struct Reach {
@@ -159,15 +176,52 @@ impl Runner {
         Ok(Loaded { component: Component::new(&self.engine, wasm)?, store, granted: manifest.permissions.iter().map(|p| p.name.clone()).collect() })
     }
 
-    fn start(&self, x: &Loaded, pressing: bool) -> Result<(Wasm<Reach>, NotesExtension)> {
+    fn wasm(&self, x: &Loaded, pressing: bool) -> Wasm<Reach> {
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).tables(16).build();
         let mut store = Wasm::new(&self.engine, Reach { store: x.store.clone(), granted: x.granted.clone(), pressing, copied: None, limits });
         store.limiter(|r| &mut r.limits);
         store.set_epoch_deadline(TICKS);
+        store
+    }
+
+    fn start(&self, x: &Loaded, pressing: bool) -> Result<(Wasm<Reach>, NotesExtension)> {
+        let mut store = self.wasm(x, pressing);
         let mut linker = Linker::new(&self.engine);
         NotesExtension::add_to_linker::<_, HasSelf<Reach>>(&mut linker, |r| r)?;
         let guest = NotesExtension::instantiate(&mut store, &x.component, &linker)?;
         Ok((store, guest))
+    }
+
+    fn start_launcher(&self, x: &Loaded) -> Result<(Wasm<Reach>, launch::LauncherExtension)> {
+        let mut store = self.wasm(x, false);
+        let mut linker = Linker::new(&self.engine);
+        launch::LauncherExtension::add_to_linker::<_, HasSelf<Reach>>(&mut linker, |r| r)?;
+        let guest = launch::LauncherExtension::instantiate(&mut store, &x.component, &linker)?;
+        Ok((store, guest))
+    }
+
+    /// What a launcher source offers for `query`: at most a few lines, each of a sane size.
+    pub fn search(&self, x: &Loaded, plugin: &str, query: &str) -> Result<Vec<p::Hit>> {
+        let (mut s, g) = self.start_launcher(x)?;
+        let cut = |t: String, n: usize| t.chars().take(n).collect::<String>();
+        Ok(g.memrium_plugin_launcher()
+            .call_search(&mut s, query)?
+            .into_iter()
+            .take(MAX_HITS)
+            .map(|h| p::Hit { plugin: plugin.to_string(), id: cut(h.id, 200), title: cut(h.title, 200), subtitle: h.subtitle.map(|t| cut(t, 200)), icon: h.icon.map(|t| cut(t, 60)) })
+            .collect())
+    }
+
+    /// An `open` of an address the extension has no right to reach becomes nothing.
+    pub fn activate(&self, x: &Loaded, id: &str) -> Result<p::Outcome> {
+        use launch::exports::memrium::plugin::launcher::Outcome;
+        let (mut s, g) = self.start_launcher(x)?;
+        Ok(match g.memrium_plugin_launcher().call_activate(&mut s, id)? {
+            Outcome::Nothing => p::Outcome::Nothing,
+            Outcome::Copy(t) if t.len() <= 64 * 1024 => p::Outcome::Copy(t),
+            Outcome::Open(url) if reachable(&x.granted, &url) => p::Outcome::Open(url),
+            _ => p::Outcome::Nothing,
+        })
     }
 
     pub fn actions(&self, x: &Loaded) -> Result<Vec<(String, String)>> {
@@ -197,5 +251,19 @@ impl Runner {
             // a block it cannot read or that is newer than it stays as it is
             Ok((h.block.filter(|_| !v.read_only), v, copied))
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reachable;
+
+    #[test]
+    fn only_named_https_hosts_open() {
+        let g = vec!["net:example.org".to_string(), "notify".to_string()];
+        assert!(reachable(&g, "https://example.org/a?b#c"));
+        for no in ["http://example.org", "https://example.org.evil.com/", "https://example.org@evil.com/", "https://example.org:8080/", "https://evil.com/", "notify", "https://"] {
+            assert!(!reachable(&g, no), "{no}");
+        }
     }
 }

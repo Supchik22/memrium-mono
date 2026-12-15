@@ -1,6 +1,10 @@
 # Memrium extensions
 
-**Status, 2026-12-14:** the host (`plugins/host`, `memrium_plugins`) and Rozbir (`plugins/rozbir`: sentence members and
+**Status, 2026-12-15:** a second extension point works: **launcher sources** (`plugins/emoji`: type `emoji cat`, pick the
+result, the picture is copied). A source declares `extends = ["launcher"]` and a `keyword`; without `launcher.all` the
+host passes it only what follows its keyword, and an `open` outcome is honoured only for an https host named in a
+`net:` permission. The launcher asks in the background (`shell/src/plugsearch.rs`) and shows the rows as
+"Extension"; headless-tested in the host, the shell compiles, not seen live. Before that, on 2026-12-14: the host (`plugins/host`, `memrium_plugins`) and Rozbir (`plugins/rozbir`: sentence members and
 parts of speech by hand) work and are tested without a screen. **Myelin shows them** (right click on
 a selection), seen only in its headless test. Of the
 interface only the notes part is served; network, models, shared data and notifications answer `unavailable`;
@@ -293,7 +297,7 @@ needs a morpheme dictionary. Licences of every model and dictionary are checked 
 
 1. `memrium_plugins`, the `.wit` interface, install and permissions.
 2. Notes: block type, selection action, annotated text. Rozbir by hand: sentence members, parts of speech.
-3. A launcher search source (a second, very different point; it tests that the API is not shaped around notes).
+3. ~~A launcher search source~~ (done 2026-12-15: it tests that the API is not shaped around notes).
 4. The phone: `wasmtime` in the APK and the Java renderer, with Rozbir in Myelin. Early, so that no element is
    invented that the phone cannot draw.
 5. Automatic parsing, the other Rozbir tools.

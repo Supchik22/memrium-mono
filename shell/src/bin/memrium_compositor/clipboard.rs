@@ -329,6 +329,15 @@ impl State {
 
     /// Every turn: read a copy that just happened, take in what was read, write the history, paste.
     pub fn clipboard_tick(&mut self) {
+        // an extension's answer to a picked result (the launcher is already closed)
+        while let Ok(outcome) = self.plugin_outcomes.1.try_recv() {
+            use memrium_core::plugins::Outcome;
+            match outcome {
+                Outcome::Copy(text) => self.clip_set_text(text),
+                Outcome::Open(url) => memrium_de::fsops::spawn_own("memrium_web", &[url], &self.socket),
+                Outcome::Nothing => {}
+            }
+        }
         if let Some(mimes) = self.clipboard.want.take() {
             if let Some(mime) = pick_mime(&mimes) {
                 if let Ok((mine, theirs)) = UnixStream::pair() {

@@ -27,6 +27,8 @@ pub enum Target {
     Run(String),
     /// an entry of the front program's menu (the id the menu bar would send; see `State::open_menu_search`)
     MenuCmd(u32),
+    /// a result of an extension: what it calls it (`plugsearch::activate`)
+    Plugin { plugin: String, id: String },
 }
 
 #[derive(Clone, Debug)]

@@ -203,6 +203,7 @@ impl State {
             events_from_desktop: false,
             appstyle_last: None,
             gtk_rx: None,
+            plugin_outcomes: std::sync::mpsc::channel(),
             gtk_next: std::time::Instant::now(),
             gtk_last: None,
             tray_shown: Vec::new(),
