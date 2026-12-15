@@ -94,6 +94,23 @@ impl Rig {
         self.buf = buf;
     }
 
+    /// A frame of the settings window (a window of its own, 560 by 330).
+    fn dialog_frame(&mut self) -> Vec<u8> {
+        let (w, h) = (560usize, 330usize);
+        let mut buf = vec![0u8; w * h * 4];
+        for px in buf.chunks_exact_mut(4) {
+            px.copy_from_slice(&if self.dark { [40, 32, 30, 255] } else { [243, 238, 236, 255] });
+        }
+        let mut canvas = Canvas::new(&mut buf, w, h);
+        let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+        let dt = self.state.begin_frame();
+        let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.95, 0.68, 0.10]).with_controls(self.sheet.apply(Default::default())), dt);
+        self.app.draw_dialog(DIALOG_SETTINGS, &mut ui, [w as f32, h as f32], &mut self.host);
+        let seen = ui.edit_seen;
+        self.state.end_frame(seen);
+        buf
+    }
+
     fn settle(&mut self, n: usize) {
         for _ in 0..n {
             std::thread::sleep(Duration::from_millis(16));
@@ -257,6 +274,135 @@ fn selected_text_gets_a_bar_of_formats() {
     let ed = r.app.ed.as_ref().unwrap();
     assert!(ed.text().contains("**"), "{}", ed.text());
     assert!(ed.selection().is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn code_is_set_in_the_monospace_face() {
+    let root = sample("code");
+    std::fs::write(root.join("Code.md"), "# Code\n\nA word `inline_code(x)` and a block:\n\n```rust\nfn main() {\n    println!(\"iiii WWWW\");\n}\n```\n").unwrap();
+    let mut r = Rig::new(root.clone(), false);
+    r.app.open_note(&root.join("Code.md"));
+    r.settle(20);
+    r.shot("notes-code.png");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_extension_has_a_button_in_the_bar_that_opens_its_actions() {
+    use memrium_core::plugins::{Action, Answer, Ask};
+    let root = sample("barext");
+    let mut r = Rig::new(root.clone(), false);
+    r.app.blocks = std::rc::Rc::new(std::cell::RefCell::new(crate::blocks::Blocks::with(|a: &Ask| match a {
+        Ask::Actions => Ok(Answer::Actions(vec![Action { plugin: "x".into(), id: "go".into(), label: "Parse it".into() }])),
+        _ => Err("no".into()),
+    })));
+    r.app.blocks.borrow_mut().discover();
+    r.settle(10);
+    r.key(Keysym::n, Some("n"), true, 49);
+    r.typ("hello");
+    r.settle(2);
+    r.app.ed.as_mut().unwrap().select_all();
+    r.settle(2);
+    let bar = r.app.ed.as_ref().unwrap().shield.expect("the bar is up");
+    // one button more than the nine formats
+    assert!(bar[2] > 10.0 * 34.0 - 1.0 && bar[2] < 11.0 * 34.0, "{bar:?}");
+    r.shot("notes-bar-extension.png");
+    assert!(r.app.menu.is_none());
+    r.click([bar[0] + bar[2] - 21.0, bar[1] + 18.0]);
+    let menu = r.app.menu.as_ref().expect("the actions are offered");
+    assert_eq!(menu.items.len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_settings_say_which_buttons_the_bar_has_and_in_what_order() {
+    use memrium_core::plugins::{Action, Answer, Ask};
+    let root = sample("barset");
+    let mut r = Rig::new(root.clone(), false);
+    r.app.blocks = std::rc::Rc::new(std::cell::RefCell::new(crate::blocks::Blocks::with(|a: &Ask| match a {
+        Ask::Actions => Ok(Answer::Actions(vec![Action { plugin: "x".into(), id: "go".into(), label: "Parse it".into() }])),
+        _ => Err("no".into()),
+    })));
+    r.app.blocks.borrow_mut().discover();
+    r.settle(10);
+    r.key(Keysym::n, Some("n"), true, 49);
+    r.typ("hello");
+    r.app.ed.as_mut().unwrap().select_all();
+    r.settle(2);
+    let width = |r: &Rig| r.app.ed.as_ref().unwrap().shield.map(|b| b[2]);
+    let full = width(&r).expect("the bar is up");
+    r.app.command(cmd::SETTINGS, &mut r.host);
+    assert_eq!(r.app.dialogs().len(), 1);
+    // a button less, and the width follows
+    r.app.settings.items.retain(|n| n != "strike");
+    r.settle(2);
+    assert!((full - width(&r).unwrap() - 34.0).abs() < 0.5, "{full} {:?}", width(&r));
+    // an action with a button of its own is one button more
+    r.app.settings.items.push("x/go".into());
+    r.settle(2);
+    assert!((full - width(&r).unwrap()).abs() < 0.5);
+    // a button that is not there (an extension taken away) leaves no hole
+    r.app.settings.items.push("gone/x".into());
+    r.settle(2);
+    assert!((full - width(&r).unwrap()).abs() < 0.5);
+    // no bar at all
+    r.app.settings.bar = false;
+    r.settle(2);
+    assert!(width(&r).is_none());
+    r.app.settings.save(&root);
+    assert!(!crate::settings::Settings::load(&root).bar);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_settings_window_shows_the_bar_to_drag_and_to_take_buttons_off() {
+    let root = sample("setwin");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    r.app.settings_open = true;
+    let cell = |i: usize| [24.0 + 4.0 + i as f32 * 34.0 + 17.0, 90.0 + 18.0];
+    let save = |buf: &[u8], name: &str| {
+        let Ok(dir) = std::env::var("NOTES_SHOTS") else { return };
+        let mut rgba = buf.to_vec();
+        for px in rgba.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        image::save_buffer(PathBuf::from(dir).join(name), &rgba, 560, 330, image::ColorType::Rgba8).unwrap();
+    };
+    let buf = r.dialog_frame();
+    save(&buf, "settings-bar.png");
+    let before = r.app.settings.items.clone();
+    // a drag from the first place to the fourth moves the button as it goes
+    r.state.pointer_move(cell(0));
+    r.dialog_frame();
+    r.state.pointer_down(cell(0));
+    r.dialog_frame();
+    r.state.pointer_move(cell(3));
+    r.dialog_frame();
+    r.state.pointer_up();
+    r.dialog_frame();
+    assert_eq!(&r.app.settings.items[..4], ["italic", "strike", "highlight", "bold"], "{:?}", r.app.settings.items);
+    assert_eq!(r.app.settings.items.len(), before.len());
+    // a right click takes one off, and it can be added again from below
+    r.state.pointer_move(cell(1));
+    r.dialog_frame();
+    r.state.pointer_right_down(cell(1));
+    r.dialog_frame();
+    assert!(!r.app.settings.items.iter().any(|n| n == "strike"), "{:?}", r.app.settings.items);
+    let buf = r.dialog_frame();
+    save(&buf, "settings-bar-took-off.png");
+    // the saved file says so
+    assert!(!crate::settings::Settings::load(&root).items.iter().any(|n| n == "strike"));
+    // the first of the palette is "strike" or the first of what is free: press it and it joins the end
+    let n = r.app.settings.items.len();
+    r.state.pointer_move([24.0 + 17.0, 172.0 + 15.0]);
+    r.dialog_frame();
+    r.state.pointer_down([24.0 + 17.0, 172.0 + 15.0]);
+    r.dialog_frame();
+    r.state.pointer_up();
+    r.dialog_frame();
+    assert_eq!(r.app.settings.items.len(), n + 1);
     let _ = std::fs::remove_dir_all(&root);
 }
 

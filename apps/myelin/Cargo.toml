@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 memrium-core = { path = "../../core" }
 music-core = { path = "../../music/core" }
 zbus = "5"

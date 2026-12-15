@@ -3,10 +3,12 @@
 //! reads (see `editor.rs`). Pictures and files go in by pasting, dropping or the paperclip; notes are kept the same on
 //! a phone connected with Memrium Link (`sync.rs`).
 
+mod bar;
 mod blocks;
 mod editor;
 mod md;
 mod pics;
+mod settings;
 mod store;
 mod sync;
 #[cfg(test)]
@@ -30,7 +32,10 @@ use md::Block;
 use pics::Pics;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use settings::Settings;
 use store::{Store, TRASH};
+
+const DIALOG_SETTINGS: u32 = 1;
 
 const TOP_H: f32 = 52.0;
 const SIDE_W: f32 = 214.0;
@@ -82,6 +87,7 @@ mod cmd {
     pub const PIN: u32 = 54;
     pub const MARKDOWN: u32 = 55;
     pub const LOREM: u32 = 56;
+    pub const SETTINGS: u32 = 57;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -129,6 +135,11 @@ enum Row {
 
 pub struct Notes {
     pub store: Store,
+    /// what the settings window sets, and whether it is open
+    settings: Settings,
+    settings_open: bool,
+    /// the button of the bar being dragged in the settings window
+    bar_drag: Option<usize>,
     pub place: Place,
     pub query: String,
     rows: Vec<Row>,
@@ -340,12 +351,16 @@ impl Notes {
             editor_rect: [0.0; 4],
             format_at: [0.0; 2],
             zoom: 1.0,
+            settings: Settings::default(),
+            settings_open: false,
+            bar_drag: None,
             raw: false,
             recording: None,
             words: None,
             playing: None,
         };
         n.zoom = n.store.zoom();
+        n.settings = Settings::load(&n.store.root);
         n.raw = n.store.raw();
         n.refilter();
         if let Some(&i) = n.shown.first() {
@@ -899,6 +914,7 @@ impl Notes {
             cmd::NEW_NOTE => self.new_note(),
             cmd::NEW_FOLDER => self.new_folder(),
             cmd::ATTACH => self.choose_files(),
+            cmd::SETTINGS => self.settings_open = true,
             id if id >= cmd::EXT => self.run_extension((id - cmd::EXT) as usize),
             cmd::DELETE => {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
@@ -1436,24 +1452,21 @@ impl Notes {
         used
     }
 
-    /// The formats in a bar over the selected text, as word processors have them.
+    /// The settings window: the bar itself, to arrange.
+    fn draw_settings(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        let actions: Vec<_> = self.blocks.borrow().actions.clone();
+        if bar::draw_settings(ui, size, host, &mut self.settings, &actions, &mut self.bar_drag) {
+            self.settings.save(&self.store.root);
+        }
+    }
+
+    /// The formats in a bar over the selected text, as word processors have them (which buttons, in what order: the
+    /// settings say).
     fn draw_format_bar(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) -> bool {
-        const W: f32 = 34.0;
-        const H: f32 = 36.0;
-        // (id, icon or "", letters, bold letters)
-        const BAR: [(u32, &str, &str, bool); 9] = [
-            (cmd::BOLD, "", "B", true),
-            (cmd::ITALIC, "", "I", false),
-            (cmd::STRIKE, "", "S\u{336}", false),
-            (cmd::HIGHLIGHT, "highlighter", "", false),
-            (cmd::CODE, "code", "", false),
-            (cmd::TITLE, "", "H1", true),
-            (cmd::HEADING, "", "H2", true),
-            (cmd::BULLETS, "list", "", false),
-            (cmd::CHECKLIST, "circle-check", "", false),
-        ];
+        let actions: Vec<_> = self.blocks.borrow().actions.clone();
+        let cells = bar::cells(&self.settings.items, &actions);
         let place = match &self.ed {
-            Some(ed) if self.focus == Focus::Editor && self.menu.is_none() => ed.selection_place(),
+            Some(ed) if self.settings.bar && !cells.is_empty() && self.focus == Focus::Editor && self.menu.is_none() => ed.selection_place(),
             _ => None,
         };
         // gone with the selection, and while it is scrolled out of sight
@@ -1464,37 +1477,35 @@ impl Notes {
             }
             return false;
         };
-        let w = BAR.len() as f32 * W + 8.0;
+        let (w, h) = (cells.len() as f32 * bar::W + 8.0, bar::H);
         let x = (mid - w / 2.0).min(area[0] + area[2] - w - 12.0).max(area[0] + 8.0);
         // above the selection; below it when there is no room above
-        let y = if top - H - 8.0 >= area[1] { top - H - 8.0 } else { (bottom + 8.0).min(area[1] + area[3] - H - 4.0) };
-        let r = [x, y, w, H];
+        let y = if top - h - 8.0 >= area[1] { top - h - 8.0 } else { (bottom + 8.0).min(area[1] + area[3] - h - 4.0) };
+        let r = [x, y, w, h];
         if let Some(ed) = &mut self.ed {
             ed.shield = Some(r);
         }
-        let ink = ui.ink;
         ui.sheet(r, 12.0);
         let mut pressed = None;
-        for (k, (id, icon, letters, bold)) in BAR.into_iter().enumerate() {
-            let cell = [x + 4.0 + k as f32 * W, y + 3.0, W, H - 6.0];
-            let hot = ui.hit(cell);
-            widgets::list_row(ui, cell, ui.corner(8.0), 0x5ade_0a00 + k as u64, hot, false);
+        for (k, cell) in cells.iter().enumerate() {
+            let at = [x + 4.0 + k as f32 * bar::W, y + 3.0, bar::W, h - 6.0];
+            let hot = ui.hit(at);
             if hot {
                 ui.want_cursor(Cursor::Pointer);
                 if ui.click {
-                    pressed = Some(id);
+                    pressed = Some((cell.press, at));
                 }
             }
-            if icon.is_empty() {
-                ui.text_raw(cell[0] + W / 2.0, y + H / 2.0 + 5.0, letters, 14.0, bold, ink, 0.9, Align::Center);
-            } else {
-                ui.glyph(cell[0] + W / 2.0, y + H / 2.0, 16.0, icon, ink, 0.9);
-            }
+            bar::draw_cell(ui, cell, at, 0x5ade_0a00 + k as u64, hot, false);
         }
-        // a thin line between the kinds: letters, then the whole line
-        ui.fill([x + 4.0 + 5.0 * W - 0.5, y + 9.0, 1.0, H - 18.0], 0.0, ink, 0.14);
-        if let Some(id) = pressed {
-            self.format(id);
+        match pressed {
+            Some((bar::Press::Format(id), _)) => self.format(id),
+            Some((bar::Press::Action(i), _)) => self.run_extension(i),
+            Some((bar::Press::Menu, at)) => {
+                let items = bar::menu_actions(&self.settings.items, &actions).into_iter().map(|i| Item::new(cmd::EXT + i as u32, actions[i].label.clone()).icon("sparkles")).collect();
+                self.menu = Some(PopMenu::new([at[0], at[1] + at[3] + 4.0], items));
+            }
+            None => {}
         }
         ui.hit(r)
     }
@@ -1850,6 +1861,26 @@ impl App for Notes {
         host.redraw = true;
     }
 
+    fn dialogs(&mut self) -> Vec<app::DialogSpec> {
+        let mut all = Vec::new();
+        if self.settings_open {
+            all.push(app::DialogSpec::new(DIALOG_SETTINGS, tr("Settings"), (560, 330)));
+        }
+        all
+    }
+
+    fn draw_dialog(&mut self, id: u32, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        if id == DIALOG_SETTINGS {
+            self.draw_settings(ui, size, host);
+        }
+    }
+
+    fn dialog_closed(&mut self, id: u32) {
+        if id == DIALOG_SETTINGS {
+            self.settings_open = false;
+        }
+    }
+
     fn menus(&self) -> Vec<Menu> {
         let has = self.ed.is_some();
         let sel = self.ed.as_ref().is_some_and(|e| e.selection().is_some());
@@ -1884,7 +1915,7 @@ impl App for Notes {
                 ],
             ),
             Menu::new("Format", self.format_items().into_iter().chain([Item::sep(), Item::new(cmd::LOREM, "Insert Lorem Ipsum")]).map(|i| i.enabled(has)).collect()),
-            Menu::new("View", vec![Item::new(cmd::MARKDOWN, "Show Markdown").checked(self.raw), Item::new(cmd::SIDEBAR, "Show Folders").checked(self.sidebar).key("Ctrl+\\")]),
+            Menu::new("View", vec![Item::new(cmd::MARKDOWN, "Show Markdown").checked(self.raw), Item::new(cmd::SIDEBAR, "Show Folders").checked(self.sidebar).key("Ctrl+\\"), Item::sep(), Item::new(cmd::SETTINGS, "Settings…").icon("settings")]),
         ]
     }
 

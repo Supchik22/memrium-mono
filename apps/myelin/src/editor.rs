@@ -150,7 +150,7 @@ fn metrics(b: &Block) -> (f32, bool, f32) {
         Block::Heading(1) => (26.0, true, 10.0),
         Block::Heading(2) => (20.0, true, 8.0),
         Block::Heading(_) => (17.0, true, 6.0),
-        Block::Code => (13.5, false, 0.0),
+        Block::Code => (12.5, false, 0.0),
         _ => (15.0, false, 0.0),
     }
 }
@@ -165,13 +165,13 @@ fn text_x(info: &md::Line) -> f32 {
 }
 
 /// The x of every place between the characters of `s` drawn at `size`.
-fn places(ui: &mut Ui<'_>, s: &[char], size: f32, bold: bool) -> Vec<f32> {
+fn places(ui: &mut Ui<'_>, s: &[char], size: f32, bold: bool, code: bool) -> Vec<f32> {
     let mut xs = Vec::with_capacity(s.len() + 1);
     xs.push(0.0);
     let mut t = String::new();
     for c in s {
         t.push(*c);
-        xs.push(ui.measure_raw(&t, size, bold));
+        xs.push(if code { ui.measure_code(&t, size) } else { ui.measure_raw(&t, size, bold) });
     }
     xs
 }
@@ -230,7 +230,7 @@ fn shape(ui: &mut Ui<'_>, text: &str, info: &md::Line, width: f32, zoom: f32, ca
                     j += 1;
                 }
                 let j = j.max(i + 1);
-                let xs = places(ui, &chars[i..j], sz, b);
+                let xs = places(ui, &chars[i..j], sz, b, info.block == Block::Code || sp.style & style::CODE != 0);
                 let solid = chars[i..j].iter().rposition(|c| !c.is_whitespace()).map_or(0, |k| k + 1);
                 let fit_w = xs[solid];
                 if x + fit_w > avail && x > 0.0 {
@@ -1838,7 +1838,12 @@ impl Editor {
                     } else {
                         (ink, dim)
                     };
-                    ui.text_raw(x, base, &t, size, bold, c, a, Align::Left);
+                    if info.block == Block::Code || pc.style & style::CODE != 0 {
+                        // code is set in the monospace face
+                        ui.text_code(x, base, &t, size, c, a, Align::Left);
+                    } else {
+                        ui.text_raw(x, base, &t, size, bold, c, a, Align::Left);
+                    }
                     if pc.style & style::STRIKE != 0 && !pc.mark {
                         ui.fill([x, base - size * 0.32, solid_w, 1.2], 0.0, ink, a * 0.9);
                     }
