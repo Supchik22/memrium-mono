@@ -347,12 +347,25 @@ pub fn confirm(ui: &mut Ui<'_>, area: [f32; 4], title: &str, message: &str, acti
     answer
 }
 
+/// How much of the accent the text colour of what is drawn without a style at hand has: the theme's `ink-tint`.
+static INK_TINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Said by the theme when it is put on (see `Sheet::apply`).
+pub fn set_ink_tint(tint: f32) {
+    INK_TINT.store(tint.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The colour of text and lines, and through its see-through fills of every "grey": a very deep shade of the accent in
-/// the light look, a very pale one in the dark. A grey accent gives neutral greys.
+/// the light look, a very pale one in the dark. A grey accent gives neutral greys, and so does a theme without tint.
 pub fn ink(accent: [f32; 3], dark: bool) -> [f32; 3] {
+    ink_tinted(accent, dark, f32::from_bits(INK_TINT.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// [`ink`] with the share of the accent given: 1 as designed, 0 neutral.
+pub fn ink_tinted(accent: [f32; 3], dark: bool, tint: f32) -> [f32; 3] {
     let [_, c, hue] = oklch(accent);
     let (l, chroma) = if dark { (0.95, (c * 0.3).min(0.04)) } else { (0.30, (c * 0.6).min(0.11)) };
-    from_oklch([l, chroma, hue])
+    from_oklch([l, chroma * tint.clamp(0.0, 1.0), hue])
 }
 
 /// Which side of the thing it names a tooltip stands on.

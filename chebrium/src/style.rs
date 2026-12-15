@@ -167,6 +167,8 @@ impl Style {
     }
 
     pub fn with_controls(mut self, controls: Controls) -> Style {
+        // the theme says how much of the accent the text has
+        self.ink = crate::design::ink_tinted(self.accent, self.dark, controls.sheet.rules(self.dark).ink_tint);
         self.controls = controls;
         self
     }

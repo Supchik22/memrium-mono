@@ -118,6 +118,9 @@ pub struct Rules {
     pub check_on_border: Option<Colour>,
     /// how fast the controls move: 1 as designed
     pub motion: f32,
+    /// 0 .. 1: how much of the accent is in the colour of text and lines (and of the greys made from it); 1 as
+    /// Memrium Design has it, 0 neutral
+    pub ink_tint: f32,
     /// the family of the interface's text; empty: the desktop's own (read when a program starts)
     pub font: String,
     /// looks for particular places (`slider.volume { }`): see [`crate::ui::Ui::place`]
@@ -170,7 +173,7 @@ impl Sheet {
     pub fn parse(css: &str) -> (Sheet, Vec<String>) {
         let mut warnings = Vec::new();
         let blank = Colour::Text;
-        let empty = Rules { roundness: 1.0, button: blank.clone(), button_text: blank.clone(), button_hover: blank.clone(), primary: Colour::Accent, primary_text: blank.clone(), primary_hover: Colour::Accent, slider: 0, rail: 10.0, slider_colour: Colour::Accent, bed: blank.clone(), knob: 16.0, gap: 3.0, switch: SwitchLook::Drop, container: blank.clone(), border: blank.clone(), radius: 22.0, check_bg: blank.clone(), check_border: blank.clone(), check_on: blank.clone(), check_mark: blank.clone(), check_radius: 8.0, field_bg: blank.clone(), field_hover: blank.clone(), field_focus: blank.clone(), field_radius: 8.0, menu_bg: blank.clone(), menu_border: blank.clone(), menu_selected: blank.clone(), menu_radius: 8.0, row_hover: blank.clone(), row_selected: blank.clone(), scroll_colour: blank.clone(), scroll_width: 8.0, segment_bg: blank.clone(), segment_selected: blank.clone(), segment_text: blank.clone(), window_bg: None, button_border: None, button_border_hover: None, field_border: None, knob_colour: None, knob_border: None, check_on_border: None, motion: 1.0, font: String::new(), places: Vec::new(), boxes: HashMap::new() };
+        let empty = Rules { roundness: 1.0, button: blank.clone(), button_text: blank.clone(), button_hover: blank.clone(), primary: Colour::Accent, primary_text: blank.clone(), primary_hover: Colour::Accent, slider: 0, rail: 10.0, slider_colour: Colour::Accent, bed: blank.clone(), knob: 16.0, gap: 3.0, switch: SwitchLook::Drop, container: blank.clone(), border: blank.clone(), radius: 22.0, check_bg: blank.clone(), check_border: blank.clone(), check_on: blank.clone(), check_mark: blank.clone(), check_radius: 8.0, field_bg: blank.clone(), field_hover: blank.clone(), field_focus: blank.clone(), field_radius: 8.0, menu_bg: blank.clone(), menu_border: blank.clone(), menu_selected: blank.clone(), menu_radius: 8.0, row_hover: blank.clone(), row_selected: blank.clone(), scroll_colour: blank.clone(), scroll_width: 8.0, segment_bg: blank.clone(), segment_selected: blank.clone(), segment_text: blank.clone(), window_bg: None, button_border: None, button_border_hover: None, field_border: None, knob_colour: None, knob_border: None, check_on_border: None, motion: 1.0, ink_tint: 1.0, font: String::new(), places: Vec::new(), boxes: HashMap::new() };
         let mut sheet = Sheet { light: empty.clone(), dark: empty };
         // the built-in first, so a file only says what it changes
         let own = css != BUILT_IN;
@@ -265,6 +268,8 @@ impl Sheet {
         base.slider = self.light.slider;
         base.switch = self.light.switch;
         base.sheet = self;
+        // (what is drawn with no style at hand, such as the shell's own panels, takes the tint from here)
+        crate::design::set_ink_tint(self.light.ink_tint);
         base
     }
 }
@@ -440,6 +445,10 @@ fn set_plain(r: &mut Rules, selector: &str, key: &str, value: &str, names: &Hash
                 true
             }
         }
+        ("*", "ink-tint") => percent(&mut r.ink_tint) && {
+            r.ink_tint = r.ink_tint.clamp(0.0, 1.0);
+            true
+        },
         ("*", "motion") => percent(&mut r.motion) && {
             r.motion = r.motion.clamp(0.2, 5.0);
             true
@@ -781,6 +790,20 @@ mod tests {
             seen += 1;
         }
         assert!(seen >= 4);
+    }
+
+    #[test]
+    fn a_theme_says_how_much_of_the_accent_is_in_the_text() {
+        let pink = [0.95, 0.30, 0.60];
+        let chroma = |c: [f32; 3]| (c[0].max(c[1]).max(c[2])) - (c[0].min(c[1]).min(c[2]));
+        let (plain, warnings) = Sheet::parse("* { ink-tint: 0%; }");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!((plain.rules(true).ink_tint, Sheet::parse("").0.rules(true).ink_tint), (0.0, 1.0));
+        let neutral = crate::style::Style::new(true, pink).with_controls(crate::style::Controls::default());
+        let plain: &'static Sheet = Box::leak(Box::new(plain));
+        let tinted = crate::style::Style::new(true, pink).with_controls(plain.apply(crate::style::Controls::default()));
+        assert!(chroma(tinted.ink) < 0.01 && chroma(neutral.ink) > 0.03, "{:?} {:?}", tinted.ink, neutral.ink);
+        crate::design::set_ink_tint(1.0);
     }
 
     #[test]

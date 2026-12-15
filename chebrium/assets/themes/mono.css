@@ -3,7 +3,7 @@
 @define-color paper tone(accent, 99%, 0.004);
 @dark { @define-color paper tone(accent, 16%, 0.012); }
 
-* { roundness: 100%; }
+* { roundness: 100%; ink-tint: 0%; }
 slider { look: hairline; }
 switch { look: ring; }
 

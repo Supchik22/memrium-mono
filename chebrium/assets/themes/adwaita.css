@@ -1,6 +1,6 @@
 /* Adwaita: rounded squares, tenths of ink, nothing raised. */
 
-* { roundness: 35%; }
+* { roundness: 35%; ink-tint: 0%; }
 slider { look: adwaita; }
 switch { look: classic; }
 
