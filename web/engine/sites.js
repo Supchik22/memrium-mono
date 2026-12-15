@@ -43,6 +43,21 @@
     return "";
   };
 
+  // The screen and the window answer with the page's own size while `when()` is true, with the real ones otherwise.
+  const screenIs = when => {
+    const answer = (target, name, own) => {
+      const real = Object.getOwnPropertyDescriptor(target, name);
+      if (!real || !real.get) return;
+      Object.defineProperty(target, name, { configurable: true, enumerable: real.enumerable, get() { return when() ? own() : real.get.call(this); } });
+    };
+    const wide = () => window.innerWidth, high = () => window.innerHeight;
+    for (const [name, own] of [["width", wide], ["availWidth", wide], ["height", high], ["availHeight", high]]) answer(Screen.prototype, name, own);
+    answer(window, "outerWidth", wide);
+    answer(window, "outerHeight", high);
+    for (const name of ["screenX", "screenY", "screenLeft", "screenTop"]) answer(window, name, () => 0);
+    for (const name of ["availLeft", "availTop"]) answer(Screen.prototype, name, () => 0);
+  };
+
   switch (feature) {
     case "listen":
       window.addEventListener("message", e => { if (e.data && typeof e.data.memriumVideo === "string") drive(e.data.memriumVideo); });
@@ -106,6 +121,28 @@
         return (own ? History.prototype.replaceState : push).apply(this, a);
       };
       swallow(["beforeunload"]);
+      return "";
+    }
+
+    // "full screen stays in tab": the page is told it has the whole screen while the window stays as it is. A page that
+    // has it asks the screen and the window their size (to lay a player out): they answer with the page's own, as long
+    // as something of it has the screen, and with the real ones otherwise.
+    case "tabfull":
+      screenIs(() => {
+        try { if (document.fullscreenElement || document.webkitFullscreenElement) return true; } catch (e) { /* a frame */ }
+        try { return !!(window.top.document.fullscreenElement || window.top.document.webkitFullscreenElement); } catch (e) { return false; }
+      });
+      return "";
+
+    // "hide screen size": the screen is as big as the window, always, and the place of the window on it is the corner:
+    // every person's browser says the same (what Firefox's "resist fingerprinting" does). The pointer's place on the
+    // screen is told in the same terms, so the numbers agree with one another.
+    case "hidescreen": {
+      screenIs(() => true);
+      for (const [name, client] of [["screenX", "clientX"], ["screenY", "clientY"]]) {
+        const real = Object.getOwnPropertyDescriptor(MouseEvent.prototype, name);
+        if (real && real.get) Object.defineProperty(MouseEvent.prototype, name, { configurable: true, enumerable: real.enumerable, get() { return this[client]; } });
+      }
       return "";
     }
 

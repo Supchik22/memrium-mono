@@ -14,10 +14,10 @@
  *         marks ROUND MOVE (0/1: selected text drawn rounded, and its shape moving)
  *         release N (a buffer is the engine's again) | share 1 FORMAT:MODIFIER … | share 0 (see buffers.h)
  *         sites HOST|FLAGS|AGENT|LAT|LON|ZONE … (what is turned on per site; FLAGS: c copy, p paste, a awake, h not held,
- *         d dark; AGENT: - chrome android iphone; LAT LON ZONE: - for one's own place) | video WHAT | unclutter
+ *         d dark, f full screen stays in the tab, s screen size hidden; AGENT: - chrome android iphone; LAT LON ZONE: - for one's own place) | video WHAT | unclutter
  *         pip ID W H (the video of page ID fills a picture of this size, sent apart from the pages') | pip 0 | pipack
  *         pipdo toggle|back|forward | lang TAG… (what sites are asked for, the first most)
- *         hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
+ *         apply FEATURE (copy paste awake nohold dark hidescreen: turned on for the page in front, at once) | hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
  *   out:  frame ID SLOT W H | title ID TEXT | uri ID URL | progress ID 0..1 | loading ID 0|1 | history ID BACK FORWARD
  *         pointer ID link|text|default | status ID URL | opened ID BACKGROUND | closed ID
  *         icon ID W H HEX (the site's icon, premultiplied BGRA) | copy ID TEXT (a page put text on the clipboard)
@@ -625,7 +625,7 @@ static void add_feature(Page *page, const char *call, char **hosts, WebKitUserCo
 
 static void equip(Page *page)
 {
-    static const struct { char flag; const char *name; } features[] = { { 'c', "copy" }, { 'p', "paste" }, { 'a', "awake" }, { 'h', "nohold" }, { 'd', "dark" } };
+    static const struct { char flag; const char *name; } features[] = { { 'c', "copy" }, { 'p', "paste" }, { 'a', "awake" }, { 'h', "nohold" }, { 'd', "dark" }, { 'f', "tabfull" }, { 's', "hidescreen" } };
     webkit_user_content_manager_remove_all_scripts(page->content);
     webkit_user_content_manager_add_script(page->content, selection);
     add_feature(page, "(\"listen\");", NULL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
@@ -1012,6 +1012,17 @@ static void command(char *line)
         webkit_web_view_go_forward(web);
     } else if (!strcmp(line, "reload")) {
         webkit_web_view_reload(web);
+    } else if (g_str_has_prefix(line, "apply ")) {
+        /* a feature turned on for the site in front takes hold in the page already open (the main frame; a frame inside
+           has it at the next load) */
+        static const char *const known[] = { "copy", "paste", "awake", "nohold", "dark", "hidescreen" };
+        for (size_t k = 0; k < G_N_ELEMENTS(known); k++) {
+            if (strcmp(line + 6, known[k]))
+                continue;
+            char *source = g_strdup_printf("%s(\"%s\");", sites_js, known[k]);
+            webkit_web_view_evaluate_javascript(web, source, -1, NULL, NULL, NULL, NULL, NULL);
+            g_free(source);
+        }
     } else if (!strcmp(line, "hardreload")) {
         webkit_web_view_reload_bypass_cache(web);
     } else if (sscanf(line, "zoom %lf", &x) == 1) {
