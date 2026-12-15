@@ -11,6 +11,8 @@ pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold
 pub struct TextFonts {
     regular: Font,
     bold: Font,
+    /// The monospace face of code, found when first needed (see `mono_font`).
+    mono: std::sync::OnceLock<Font>,
     /// Rasterised glyphs by (character, pixel size, weight). A glyph's bitmap does not depend on where on the line it
     /// sits, so a new line (a file name scrolled into view, a clock's next second) is put together from glyphs already
     /// drawn instead of filling every outline again. A mutex rather than a cell: the shell's renderer keeps its fonts
@@ -20,8 +22,8 @@ pub struct TextFonts {
 
 /// The glyph cache's key: character, size and weight packed into one number (no two glyphs share one) and spread over
 /// all bits by an odd multiplier, so the map needs no hashing of its own.
-fn glyph_key(c: char, size: u32, bold: bool, phase: u32) -> u64 {
-    ((c as u64) << 35 | (phase as u64) << 33 | (bold as u64) << 32 | size as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+fn glyph_key(c: char, size: u32, bold: bool, mono: bool, phase: u32) -> u64 {
+    ((mono as u64) << 58 | (c as u64) << 35 | (phase as u64) << 33 | (bold as u64) << 32 | size as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 /// How many places between two whole pixels a glyph can sit at.
@@ -96,15 +98,39 @@ impl TextFonts {
             let regular = load_font(&format!("{name}:weight=regular"), 400.0);
             if let Some(regular) = regular {
                 let bold = load_font(&format!("{name}:weight=semibold"), 600.0).unwrap_or_else(|| regular.clone());
-                return TextFonts { regular, bold, glyphs: Default::default() };
+                return TextFonts { regular, bold, mono: Default::default(), glyphs: Default::default() };
             }
         }
         let bundled = |b| Font::from_static(b).expect("the bundled font");
-        TextFonts { regular: bundled(INTER_REGULAR), bold: bundled(INTER_SEMIBOLD), glyphs: Default::default() }
+        TextFonts { regular: bundled(INTER_REGULAR), bold: bundled(INTER_SEMIBOLD), mono: Default::default(), glyphs: Default::default() }
+    }
+
+    /// The face of code: `CHEBRIUM_CODE_FONT`, else what fontconfig gives for `monospace` (the desktop's own). Chebrium
+    /// carries no monospace font of its own, so where the system has none the interface font stands in. Found on first
+    /// use: a program that shows no code does not parse one.
+    fn mono_font(&self) -> &Font {
+        self.mono.get_or_init(|| {
+            let wanted = std::env::var("CHEBRIUM_CODE_FONT").ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "monospace".into());
+            load_font(&format!("{wanted}:weight=regular"), 400.0).unwrap_or_else(|| self.regular.clone())
+        })
+    }
+
+    fn face(&self, bold: bool, mono: bool) -> &Font {
+        if mono {
+            self.mono_font()
+        } else if bold {
+            &self.bold
+        } else {
+            &self.regular
+        }
     }
 
     pub fn width(&self, text: &str, px: f32, bold: bool) -> f32 {
-        let f = if bold { &self.bold } else { &self.regular };
+        self.width_in(text, px, bold, false)
+    }
+
+    pub fn width_in(&self, text: &str, px: f32, bold: bool, mono: bool) -> f32 {
+        let f = self.face(bold, mono);
         let mut total = 0.0;
         let mut it = text.chars().peekable();
         while let Some(c) = it.next() {
@@ -114,7 +140,13 @@ impl TextFonts {
     }
 
     pub fn rasterize(&self, text: &str, px: f32, bold: bool) -> Raster {
-        let f = if bold { &self.bold } else { &self.regular };
+        self.rasterize_in(text, px, bold, false)
+    }
+
+    /// `mono`: in the face of code (never bold: it has the one weight).
+    pub fn rasterize_in(&self, text: &str, px: f32, bold: bool, mono: bool) -> Raster {
+        let f = self.face(bold, mono);
+        let bold = bold && !mono;
         let lm = f.horizontal_line_metrics(px).expect("font has no horizontal metrics");
         let (asc, desc) = (lm.ascent.ceil(), (-lm.descent).ceil());
         let mut cache = self.glyphs.lock().unwrap_or_else(|e| e.into_inner());
@@ -131,7 +163,7 @@ impl TextFonts {
             // (the last phase is the next pixel's first)
             let (whole, phase) = if phase == PHASES { (pen.floor() + 1.0, 0) } else { (pen.floor(), phase) };
             at.push((whole, phase));
-            cache.entry(glyph_key(c, size, bold, phase)).or_insert_with(|| {
+            cache.entry(glyph_key(c, size, bold, mono, phase)).or_insert_with(|| {
                 let (m, mut bm) = f.rasterize_at(c, px, phase as f32 / PHASES as f32);
                 let lut = contrast();
                 for v in bm.iter_mut() {
@@ -145,7 +177,7 @@ impl TextFonts {
         let h = (asc + desc) as usize + 2;
         let mut bitmap = vec![0u8; w * h];
         for (&c, &(whole, phase)) in chars.iter().zip(&at) {
-            let (m, bm) = &cache[&glyph_key(c, size, bold, phase)];
+            let (m, bm) = &cache[&glyph_key(c, size, bold, mono, phase)];
             let m = *m;
             let x0 = whole as i32 + m.xmin;
             let y0 = asc as i32 + 1 - m.ymin - m.height as i32;
@@ -160,6 +192,21 @@ impl TextFonts {
             }
         }
         Raster { w, h, ascent: asc + 1.0, width: pen - 1.0, bitmap }
+    }
+}
+
+#[cfg(test)]
+mod code_tests {
+    #[test]
+    fn code_is_in_a_face_where_every_character_is_as_wide() {
+        let f = super::TextFonts::load();
+        let (narrow, wide) = (f.width_in("iiiiiiii", 13.0, false, true), f.width_in("WWWWWWWW", 13.0, false, true));
+        if (narrow - wide).abs() > 0.5 {
+            eprintln!("skipped: this machine has no monospace font ({narrow} against {wide})");
+            return;
+        }
+        // (and the interface font is not monospace, so the two are told apart)
+        assert!((f.width_in("iiiiiiii", 13.0, false, false) - f.width_in("WWWWWWWW", 13.0, false, false)).abs() > 1.0);
     }
 }
 

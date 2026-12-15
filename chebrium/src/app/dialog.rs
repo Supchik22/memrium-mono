@@ -369,6 +369,10 @@ impl<A: App + 'static> Runtime<A> {
                 d.pressed_at = p;
                 d.input = true;
             }
+            PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
+                d.state.pointer_right_down(p);
+                d.input = true;
+            }
             PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
                 d.state.pointer_up();
                 d.grab = None;

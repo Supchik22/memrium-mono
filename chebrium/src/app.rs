@@ -85,6 +85,7 @@ use wayland_client::{
 };
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 const COPY_MIMES: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 
 /// What a program that handles the keyboard itself (a terminal) gets: the key as the keyboard layout produced it.
@@ -1517,6 +1518,7 @@ impl<A: App + 'static> PointerHandler for Runtime<A> {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => self.state.pointer_move(p),
                 PointerEventKind::Leave { .. } => self.state.pointer_move([-1000.0; 2]),
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => self.state.pointer_down(p),
+                PointerEventKind::Press { button, .. } if button == BTN_RIGHT => self.state.pointer_right_down(p),
                 PointerEventKind::Release { button, .. } if button == BTN_LEFT => self.state.pointer_up(),
                 PointerEventKind::Axis { vertical, .. } => {
                     let dy = if vertical.discrete != 0 { vertical.discrete as f32 * 40.0 } else { vertical.absolute as f32 };

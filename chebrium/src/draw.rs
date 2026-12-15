@@ -26,6 +26,15 @@ pub trait Draw {
     fn measure(&mut self, text: &str, size: f32, _bold: bool) -> f32 {
         text.chars().count() as f32 * size * 0.55
     }
+    /// A line of code, in the monospace face where the painter has one (the desktop's `monospace`); else as `text`.
+    #[allow(clippy::too_many_arguments)]
+    fn text_mono(&mut self, x: f32, y: f32, text: &str, size: f32, c: [f32; 3], alpha: f32, align: Align) {
+        self.text(x, y, text, size, false, c, alpha, align);
+    }
+    /// Width of a line of code.
+    fn measure_mono(&mut self, text: &str, size: f32) -> f32 {
+        self.measure(text, size, false)
+    }
     /// Limit everything drawn from now on to `r` (inside the clip already in force) until the matching `pop_clip`: a list
     /// that scrolls under a translucent bar, a panel whose contents must not spill out.
     fn push_clip(&mut self, _r: [f32; 4]) {}

@@ -83,6 +83,8 @@ pub struct State {
     pub click: bool,
     /// that press was the second of a double click
     pub double: bool,
+    /// the right button went down since the last frame
+    pub right_click: bool,
     /// the modifier keys held right now (kept up to date by the host)
     pub mods: KeyMods,
     /// wheel movement since the last frame, in logical pixels (positive scrolls down)
@@ -108,7 +110,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { cursor: Cursor::Default, mouse: [-1000.0; 2], held: false, click: false, double: false, mods: KeyMods::default(), scroll: 0.0, touch: false, last_click: None, drag: None, edit: None, edit_end: None, edit_cur: 0, edit_sel: None, clip_out: None, want_paste: false, anims: Anims::default(), last: None }
+        State { cursor: Cursor::Default, mouse: [-1000.0; 2], held: false, click: false, double: false, right_click: false, mods: KeyMods::default(), scroll: 0.0, touch: false, last_click: None, drag: None, edit: None, edit_end: None, edit_cur: 0, edit_sel: None, clip_out: None, want_paste: false, anims: Anims::default(), last: None }
     }
 }
 
@@ -125,6 +127,12 @@ impl State {
         self.double = self.last_click.is_some_and(|(t, q)| now.duration_since(t).as_millis() < 400 && (q[0] - p[0]).abs() < 6.0 && (q[1] - p[1]).abs() < 6.0);
         // a third quick press starts a new pair
         self.last_click = if self.double { None } else { Some((now, p)) };
+    }
+
+    /// The right button went down: widgets that take it (a button taken out of a bar) see `Ui::right_click` once.
+    pub fn pointer_right_down(&mut self, p: [f32; 2]) {
+        self.mouse = p;
+        self.right_click = true;
     }
 
     pub fn pointer_scroll(&mut self, dy: f32) {
@@ -272,6 +280,7 @@ impl State {
         }
         self.click = false;
         self.double = false;
+        self.right_click = false;
         self.scroll = 0.0;
     }
 
@@ -291,6 +300,8 @@ pub struct Ui<'a> {
     pub held: bool,
     pub click: bool,
     pub double: bool,
+    /// the right button went down since the last frame (see `State::right_click`)
+    pub right_click: bool,
     pub mods: KeyMods,
     pub scroll: f32,
     /// the scroll comes from a finger (see `State::touch`)
@@ -327,8 +338,8 @@ pub struct Ui<'a> {
 
 impl<'a> Ui<'a> {
     pub fn new(d: &'a mut dyn Draw, state: &'a mut State, style: Style, dt: f32) -> Ui<'a> {
-        let State { mouse, held, click, double, mods, scroll, touch, drag, edit, edit_end, edit_cur, edit_sel, anims, cursor, .. } = state;
-        Ui { d, mouse: *mouse, held: *held, click: *click, double: *double, mods: *mods, scroll: *scroll, touch: *touch, drag, edit, edit_end, edit_cur, edit_sel, edit_seen: false, ink: style.ink, accent: style.accent, dark: style.dark, controls: style.controls, tint: None, next: 0, mask: false, bare: false, field_text: 12.5, field_lead: 9.0, changed: false, anim: anims, cursor, dt }
+        let State { mouse, held, click, double, right_click, mods, scroll, touch, drag, edit, edit_end, edit_cur, edit_sel, anims, cursor, .. } = state;
+        Ui { d, mouse: *mouse, held: *held, click: *click, double: *double, right_click: *right_click, mods: *mods, scroll: *scroll, touch: *touch, drag, edit, edit_end, edit_cur, edit_sel, edit_seen: false, ink: style.ink, accent: style.accent, dark: style.dark, controls: style.controls, tint: None, next: 0, mask: false, bare: false, field_text: 12.5, field_lead: 9.0, changed: false, anim: anims, cursor, dt }
     }
 
     /// Start editing the text field `key` with `text` already in it (rename on F2, say).
@@ -507,6 +518,18 @@ impl<'a> Ui<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn text_raw(&mut self, x: f32, y: f32, t: &str, size: f32, bold: bool, c: [f32; 3], a: f32, align: Align) {
         self.d.text(x, y, t, size, bold, c, a, align);
+    }
+
+    /// Code, shown as it is, in the monospace face (the desktop's own): the same size makes the same width for every
+    /// character, so columns line up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_code(&mut self, x: f32, y: f32, t: &str, size: f32, c: [f32; 3], a: f32, align: Align) {
+        self.d.text_mono(x, y, t, size, c, a, align);
+    }
+
+    /// Width of code shown by `text_code`.
+    pub fn measure_code(&mut self, t: &str, size: f32) -> f32 {
+        self.d.measure_mono(t, size)
     }
 
     /// Width of `t` in the language in use.

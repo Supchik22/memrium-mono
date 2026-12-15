@@ -16,7 +16,7 @@ pub enum Cmd {
     Fill { r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32 },
     Grad { r: [f32; 4], radius: f32, top: [f32; 3], bottom: [f32; 3], alpha: f32 },
     Glyph { cx: f32, cy: f32, size: f32, icon: String, c: [f32; 3], alpha: f32 },
-    Text { x: f32, y: f32, text: String, size: f32, bold: bool, c: [f32; 3], alpha: f32, align: Align },
+    Text { x: f32, y: f32, text: String, size: f32, bold: bool, mono: bool, c: [f32; 3], alpha: f32, align: Align },
     /// limit the commands up to the matching `PopClip` to a box
     PushClip { r: [f32; 4] },
     PopClip,
@@ -72,7 +72,15 @@ impl Draw for Recorder<'_> {
     }
 
     fn text(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, c: [f32; 3], alpha: f32, align: Align) {
-        self.cmds.push(Cmd::Text { x, y, text: text.to_string(), size, bold, c, alpha, align });
+        self.cmds.push(Cmd::Text { x, y, text: text.to_string(), size, bold, mono: false, c, alpha, align });
+    }
+
+    fn text_mono(&mut self, x: f32, y: f32, text: &str, size: f32, c: [f32; 3], alpha: f32, align: Align) {
+        self.cmds.push(Cmd::Text { x, y, text: text.to_string(), size, bold: false, mono: true, c, alpha, align });
+    }
+
+    fn measure_mono(&mut self, text: &str, size: f32) -> f32 {
+        self.gfx.text_width_in(text, size * self.scale, false, true) / self.scale
     }
 
     fn measure(&mut self, text: &str, size: f32, bold: bool) -> f32 {
@@ -182,8 +190,8 @@ fn bounds(cmd: &Cmd, gfx: &mut Gfx, s: f32) -> Box4 {
             let half = (size * s).round().max(1.0) / 2.0 + 2.0;
             [(cx * s - half).floor() as i32, (cy * s - half).floor() as i32, (cx * s + half).ceil() as i32, (cy * s + half).ceil() as i32]
         }
-        Cmd::Text { x, y, text, size, bold, align, .. } => {
-            let r = gfx.line(text, size * s, *bold);
+        Cmd::Text { x, y, text, size, bold, mono, align, .. } => {
+            let r = gfx.line_in(text, size * s, *bold, *mono);
             let ox = match align {
                 Align::Left => x * s,
                 Align::Center => x * s - r.width / 2.0,
@@ -200,7 +208,8 @@ fn paint(cmd: &Cmd, d: &mut SoftDraw) {
         Cmd::Fill { r, radius, c, alpha } => d.fill(*r, *radius, *c, *alpha),
         Cmd::Grad { r, radius, top, bottom, alpha } => d.grad(*r, *radius, *top, *bottom, *alpha),
         Cmd::Glyph { cx, cy, size, icon, c, alpha } => d.glyph(*cx, *cy, *size, icon, *c, *alpha),
-        Cmd::Text { x, y, text, size, bold, c, alpha, align } => d.text(*x, *y, text, *size, *bold, *c, *alpha, *align),
+        Cmd::Text { x, y, text, size, bold, mono: false, c, alpha, align } => d.text(*x, *y, text, *size, *bold, *c, *alpha, *align),
+        Cmd::Text { x, y, text, size, c, alpha, align, .. } => d.text_mono(*x, *y, text, *size, *c, *alpha, *align),
         Cmd::Picture { r, pic, src, alpha } => d.picture(*r, pic, *src, *alpha),
         Cmd::Glass { r, radius, strength, dark, menu: false, .. } => d.glass(*r, *radius, *strength, *dark),
         Cmd::Glass { r, radius, strength, dark, menu: true, shadow: true } => {

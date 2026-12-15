@@ -7,6 +7,13 @@ use resvg::{tiny_skia, usvg};
 
 /// (name, svg source). The index in this list is the icon id used by the glyph shader.
 pub const ICONS: &[(&str, &str)] = &[
+    ("speaker", include_str!("../assets/lucide/speaker.svg")),
+    ("cable", include_str!("../assets/lucide/cable.svg")),
+    ("tv", include_str!("../assets/lucide/tv.svg")),
+    ("webcam", include_str!("../assets/lucide/webcam.svg")),
+    ("usb", include_str!("../assets/lucide/usb.svg")),
+    ("headset", include_str!("../assets/lucide/headset.svg")),
+    ("waves", include_str!("../assets/lucide/waves.svg")),
     ("folder", include_str!("../assets/lucide/folder.svg")),
     ("captions", include_str!("../assets/lucide/captions.svg")),
     ("repeat", include_str!("../assets/lucide/repeat.svg")),
@@ -277,6 +284,8 @@ pub const ICONS: &[(&str, &str)] = &[
     ("window-minimize", include_str!("../assets/lucide/window-minimize.svg")),
     ("window-maximize", include_str!("../assets/lucide/window-maximize.svg")),
     ("window-restore", include_str!("../assets/lucide/window-restore.svg")),
+    ("list-ordered", include_str!("../assets/lucide/list-ordered.svg")),
+    ("quote", include_str!("../assets/lucide/quote.svg")),
 ];
 
 /// Atlas layout used by the shader: `ATLAS_COLS` x `ATLAS_ROWS` cells of `CELL` px, with `MIPS` mip levels.

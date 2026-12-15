@@ -72,17 +72,26 @@ impl Gfx {
         self.line(text, size, bold).width
     }
 
+    pub fn text_width_in(&mut self, text: &str, size: f32, bold: bool, mono: bool) -> f32 {
+        self.line_in(text, size, bold, mono).width
+    }
+
     pub(crate) fn line(&mut self, text: &str, size: f32, bold: bool) -> &Raster {
+        self.line_in(text, size, bold, false)
+    }
+
+    /// `mono`: in the face of code. (The top bit of the size in the key says so.)
+    pub(crate) fn line_in(&mut self, text: &str, size: f32, bold: bool, mono: bool) -> &Raster {
         // a program that shows endlessly new strings (a clock, a log) must not grow without bound
         if self.lines.len() > 2048 {
             self.lines.clear();
         }
         let fonts = &self.fonts;
-        let px2 = (size * 2.0).round() as u32;
-        let entry = self.lines.entry(line_key(text, px2, bold)).or_insert_with(|| ((text.into(), px2, bold), fonts.rasterize(text, size, bold)));
+        let px2 = (size * 2.0).round() as u32 | (mono as u32) << 31;
+        let entry = self.lines.entry(line_key(text, px2, bold)).or_insert_with(|| ((text.into(), px2, bold), fonts.rasterize_in(text, size, bold, mono)));
         if (&*entry.0 .0, entry.0 .1, entry.0 .2) != (text, px2, bold) {
             // another line with the same hash: this one takes the place
-            *entry = ((text.into(), px2, bold), fonts.rasterize(text, size, bold));
+            *entry = ((text.into(), px2, bold), fonts.rasterize_in(text, size, bold, mono));
         }
         &entry.1
     }
@@ -128,6 +137,19 @@ impl<'a, 'b> SoftDraw<'a, 'b> {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn text_in(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, mono: bool, c: [f32; 3], alpha: f32, align: Align) {
+        let (x, y, size) = (x * self.scale, y * self.scale, size * self.scale);
+        let SoftDraw { canvas, gfx, .. } = self;
+        let r = gfx.line_in(text, size, bold, mono);
+        let ox = match align {
+            Align::Left => x,
+            Align::Center => x - r.width / 2.0,
+            Align::Right => x - r.width,
+        };
+        canvas.blit_coverage(ox.round() as i32, (y - r.ascent).round() as i32, r.w, r.h, &r.bitmap, rgb8(c), alpha);
+    }
+
     fn rect(&self, r: [f32; 4]) -> [f32; 4] {
         r.map(|v| v * self.scale)
     }
@@ -156,15 +178,15 @@ impl Draw for SoftDraw<'_, '_> {
     }
 
     fn text(&mut self, x: f32, y: f32, text: &str, size: f32, bold: bool, c: [f32; 3], alpha: f32, align: Align) {
-        let (x, y, size) = (x * self.scale, y * self.scale, size * self.scale);
-        let SoftDraw { canvas, gfx, .. } = self;
-        let r = gfx.line(text, size, bold);
-        let ox = match align {
-            Align::Left => x,
-            Align::Center => x - r.width / 2.0,
-            Align::Right => x - r.width,
-        };
-        canvas.blit_coverage(ox.round() as i32, (y - r.ascent).round() as i32, r.w, r.h, &r.bitmap, rgb8(c), alpha);
+        self.text_in(x, y, text, size, bold, false, c, alpha, align);
+    }
+
+    fn text_mono(&mut self, x: f32, y: f32, text: &str, size: f32, c: [f32; 3], alpha: f32, align: Align) {
+        self.text_in(x, y, text, size, false, true, c, alpha, align);
+    }
+
+    fn measure_mono(&mut self, text: &str, size: f32) -> f32 {
+        self.gfx.text_width_in(text, size * self.scale, false, true) / self.scale
     }
 
     fn measure(&mut self, text: &str, size: f32, bold: bool) -> f32 {
