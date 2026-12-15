@@ -1,0 +1,201 @@
+//! Calling into an extension. A fresh instance for each call: nothing of one note is left for the next, and a crash
+//! leaves nothing behind. Every call has a limit of memory and of time.
+
+use crate::manifest::Manifest;
+use crate::store::Store;
+use memrium_core::plugins as p;
+use std::sync::Once;
+use std::time::Duration;
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Config, Engine, Result, Store as Wasm, StoreLimits, StoreLimitsBuilder};
+
+wasmtime::component::bindgen!({ path: "../wit", world: "notes-extension" });
+
+use exports::memrium::plugin::notes::Shown;
+use memrium::plugin::types as w;
+
+const MEMORY: usize = 64 * 1024 * 1024;
+const TICK: Duration = Duration::from_millis(10);
+const TICKS: u64 = 200;
+
+/// What an instance may reach.
+pub struct Reach {
+    store: Store,
+    granted: Vec<String>,
+    /// a press in the extension's own element is being handled
+    pressing: bool,
+    copied: Option<String>,
+    limits: StoreLimits,
+}
+
+impl w::Host for Reach {}
+
+impl memrium::plugin::host::Host for Reach {
+    fn log(&mut self, message: String) {
+        eprintln!("extension: {}", message.chars().take(500).collect::<String>());
+    }
+    fn storage_get(&mut self, key: String) -> Option<Vec<u8>> {
+        self.store.get(&key)
+    }
+    fn storage_set(&mut self, key: String, value: Vec<u8>) -> Result<(), w::Failure> {
+        self.store.set(&key, &value).then_some(()).ok_or(w::Failure::TooLarge)
+    }
+    fn storage_remove(&mut self, key: String) {
+        self.store.remove(&key);
+    }
+    fn storage_keys(&mut self, prefix: String) -> Vec<String> {
+        self.store.keys(&prefix)
+    }
+    // Not built yet: another's data, the network, models and notifications.
+    fn shared_get(&mut self, _: String, _: String) -> Result<Option<Vec<u8>>, w::Failure> {
+        Err(w::Failure::Unavailable)
+    }
+    fn shared_set(&mut self, _: String, _: String, _: Vec<u8>) -> Result<(), w::Failure> {
+        Err(w::Failure::Unavailable)
+    }
+    fn fetch(&mut self, _: memrium::plugin::host::Request) -> Result<memrium::plugin::host::Response, w::Failure> {
+        Err(w::Failure::Unavailable)
+    }
+    fn allow_typed_address(&mut self, _: u32) -> Result<(), w::Failure> {
+        Err(w::Failure::Unavailable)
+    }
+    fn copy(&mut self, text: String) -> Result<(), w::Failure> {
+        if !self.pressing {
+            return Err(w::Failure::Denied);
+        }
+        self.copied = Some(text);
+        Ok(())
+    }
+    fn notify(&mut self, _: String, _: String) -> Result<(), w::Failure> {
+        Err(if self.granted.iter().any(|g| g == "notify") { w::Failure::Unavailable } else { w::Failure::Denied })
+    }
+    fn parse_sentence(&mut self, _: String) -> Result<Vec<memrium::plugin::host::Token>, w::Failure> {
+        Err(if self.granted.iter().any(|g| g == "models.syntax") { w::Failure::Unavailable } else { w::Failure::Denied })
+    }
+}
+
+pub struct Runner {
+    engine: Engine,
+}
+
+/// A compiled extension.
+pub struct Loaded {
+    component: Component,
+    store: Store,
+    granted: Vec<String>,
+}
+
+fn line(l: w::LineStyle) -> p::Line {
+    match l {
+        w::LineStyle::Plain => p::Line::Plain,
+        w::LineStyle::Single => p::Line::Single,
+        w::LineStyle::Double => p::Line::Double,
+        w::LineStyle::Dashed => p::Line::Dashed,
+        w::LineStyle::Wavy => p::Line::Wavy,
+        w::LineStyle::DashDot => p::Line::DashDot,
+    }
+}
+
+fn content(c: w::Content) -> p::Content {
+    match c {
+        w::Content::Column => p::Content::Column,
+        w::Content::Row => p::Content::Row,
+        w::Content::Card => p::Content::Card,
+        w::Content::Heading(s) => p::Content::Heading(s),
+        w::Content::Text(s) => p::Content::Text(s),
+        w::Content::Annotated(pieces) => p::Content::Annotated(
+            pieces
+                .into_iter()
+                .map(|x| p::Piece { id: x.id, text: x.text, line: line(x.line), above: x.above, tint: match x.tint { w::Tint::Ink => p::Tint::Ink, w::Tint::Muted => p::Tint::Muted, w::Tint::Accent => p::Tint::Accent }, joined: x.joined, clickable: x.clickable })
+                .collect(),
+        ),
+        w::Content::Table(rows) => p::Content::Table(rows),
+        w::Content::Button(b) => p::Content::Button { label: b.label, enabled: b.enabled, chosen: b.chosen },
+        w::Content::Choice(c) => p::Content::Choice { label: c.label, items: c.items.into_iter().map(|i| (i.id, i.label)).collect(), chosen: c.chosen },
+        w::Content::Field(f) => p::Content::Field { label: f.label, value: f.value },
+        w::Content::Toggle(t) => p::Content::Toggle { label: t.label, on: t.on },
+    }
+}
+
+/// What the extension returned, as a program takes it; a tree that points outside itself is refused.
+fn view(shown: Shown) -> std::result::Result<p::View, String> {
+    let n = shown.view.nodes.len() as u32;
+    // (children come after their parent: no loops)
+    if n == 0 || n > 2000 || shown.view.nodes.iter().enumerate().any(|(i, x)| x.children.iter().any(|c| *c <= i as u32 || *c >= n)) {
+        return Err("the extension drew a broken tree".into());
+    }
+    Ok(p::View { nodes: shown.view.nodes.into_iter().map(|x| p::Node { id: x.id, content: content(x.content), children: x.children }).collect(), read_only: shown.read_only })
+}
+
+fn event(e: &p::Event) -> w::Event {
+    match e.clone() {
+        p::Event::Pressed(n) => w::Event::Pressed(n),
+        p::Event::PiecePressed { node, piece } => w::Event::PiecePressed(w::NodePiece { node, piece }),
+        p::Event::Chosen { node, value } => w::Event::Chosen(w::NodeText { node, value }),
+        p::Event::Typed { node, value } => w::Event::Typed(w::NodeText { node, value }),
+        p::Event::Toggled { node, on } => w::Event::Toggled(w::NodeFlag { node, on }),
+    }
+}
+
+impl Runner {
+    pub fn new() -> Result<Runner> {
+        let mut config = Config::new();
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config)?;
+        static CLOCK: Once = Once::new();
+        let ticking = engine.weak();
+        CLOCK.call_once(|| {
+            std::thread::spawn(move || {
+                while let Some(e) = ticking.upgrade() {
+                    e.increment_epoch();
+                    std::thread::sleep(TICK);
+                }
+            });
+        });
+        Ok(Runner { engine })
+    }
+
+    pub fn load(&self, wasm: &[u8], manifest: &Manifest, store: Store) -> Result<Loaded> {
+        Ok(Loaded { component: Component::new(&self.engine, wasm)?, store, granted: manifest.permissions.iter().map(|p| p.name.clone()).collect() })
+    }
+
+    fn start(&self, x: &Loaded, pressing: bool) -> Result<(Wasm<Reach>, NotesExtension)> {
+        let limits = StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).tables(16).build();
+        let mut store = Wasm::new(&self.engine, Reach { store: x.store.clone(), granted: x.granted.clone(), pressing, copied: None, limits });
+        store.limiter(|r| &mut r.limits);
+        store.set_epoch_deadline(TICKS);
+        let mut linker = Linker::new(&self.engine);
+        NotesExtension::add_to_linker::<_, HasSelf<Reach>>(&mut linker, |r| r)?;
+        let guest = NotesExtension::instantiate(&mut store, &x.component, &linker)?;
+        Ok((store, guest))
+    }
+
+    pub fn actions(&self, x: &Loaded) -> Result<Vec<(String, String)>> {
+        let (mut s, g) = self.start(x, false)?;
+        Ok(g.memrium_plugin_notes().call_actions(&mut s)?.into_iter().map(|a| (a.id, a.label)).collect())
+    }
+
+    /// The outer error: it crashed or ran too long. The inner: what it says itself.
+    pub fn run(&self, x: &Loaded, action: &str, selection: &str) -> Result<std::result::Result<String, String>> {
+        let (mut s, g) = self.start(x, false)?;
+        g.memrium_plugin_notes().call_run(&mut s, action, selection)
+    }
+
+    pub fn show(&self, x: &Loaded, block: &str) -> Result<std::result::Result<p::View, String>> {
+        let (mut s, g) = self.start(x, false)?;
+        Ok(g.memrium_plugin_notes().call_show(&mut s, block)?.and_then(view))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn handle(&self, x: &Loaded, block: &str, e: &p::Event) -> Result<std::result::Result<(Option<String>, p::View, Option<String>), String>> {
+        let pressed = matches!(e, p::Event::Pressed(_) | p::Event::PiecePressed { .. });
+        let (mut s, g) = self.start(x, pressed)?;
+        let handled = g.memrium_plugin_notes().call_handle(&mut s, block, &event(e))?;
+        let copied = s.data_mut().copied.take();
+        Ok(handled.and_then(|h| {
+            let v = view(h.shown)?;
+            // a block it cannot read or that is newer than it stays as it is
+            Ok((h.block.filter(|_| !v.read_only), v, copied))
+        }))
+    }
+}

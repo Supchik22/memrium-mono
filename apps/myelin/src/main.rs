@@ -3,6 +3,7 @@
 //! reads (see `editor.rs`). Pictures and files go in by pasting, dropping or the paperclip; notes are kept the same on
 //! a phone connected with Memrium Link (`sync.rs`).
 
+mod blocks;
 mod editor;
 mod md;
 mod pics;
@@ -43,6 +44,8 @@ const SAVE_AFTER: Duration = Duration::from_millis(700);
 
 /// What the menus and buttons do.
 mod cmd {
+    /// an extension's action on the selection: this and its place in the list
+    pub const EXT: u32 = 90_000;
     pub const NEW_NOTE: u32 = 1;
     pub const NEW_FOLDER: u32 = 2;
     pub const ATTACH: u32 = 3;
@@ -157,6 +160,8 @@ pub struct Notes {
     chooser_out: Option<app::Outbox<Vec<PathBuf>>>,
     waker: Option<Waker>,
     notice: Option<(String, Instant)>,
+    /// the extensions and what their blocks draw
+    blocks: std::rc::Rc<std::cell::RefCell<blocks::Blocks>>,
     was_active: bool,
     /// where things were in the last frame, for the right button
     note_rects: Vec<(PathBuf, [f32; 4])>,
@@ -326,6 +331,7 @@ impl Notes {
             syncer,
             chooser: None,
             chooser_out: None,
+            blocks: std::rc::Rc::new(std::cell::RefCell::new(blocks::Blocks::new())),
             waker: None,
             notice: None,
             was_active: true,
@@ -347,6 +353,33 @@ impl Notes {
             n.open_note(&p);
         }
         n
+    }
+
+    /// An extension's action on the selected text.
+    fn run_extension(&mut self, i: usize) {
+        let mut blocks = self.blocks.borrow_mut();
+        let (Some(a), Some(ed)) = (blocks.actions.get(i).cloned(), self.ed.as_ref()) else { return };
+        let Some((_, end)) = ed.selection() else { return };
+        // the marks of bold and the like are not words of the sentence
+        let text = ["**", "~~", "==", "*", "`"].iter().fold(ed.selected_text(), |t, mark| t.replace(mark, ""));
+        blocks.run(&a.plugin, &a.id, &text, end.line);
+    }
+
+    /// What the extensions answered, into the note.
+    fn take_extensions(&mut self) -> bool {
+        let took = self.blocks.borrow_mut().poll();
+        let any = !took.is_empty();
+        for t in took {
+            match (t, self.ed.as_mut()) {
+                (blocks::Took::Insert { plugin, line, block }, Some(ed)) => ed.insert_block(line, &plugin, &block),
+                (blocks::Took::Replace { plugin, line, old, new }, Some(ed)) => {
+                    ed.replace_block(&plugin, line, &old, &new);
+                }
+                (blocks::Took::Said(why), _) => self.say(why),
+                _ => {}
+            }
+        }
+        any
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -866,6 +899,7 @@ impl Notes {
             cmd::NEW_NOTE => self.new_note(),
             cmd::NEW_FOLDER => self.new_folder(),
             cmd::ATTACH => self.choose_files(),
+            id if id >= cmd::EXT => self.run_extension((id - cmd::EXT) as usize),
             cmd::DELETE => {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
                     self.ask_delete(&p);
@@ -1009,6 +1043,7 @@ impl Notes {
                 Item::sep(),
             ];
             items.push(Item::parent("Format", self.format_items()));
+            items.extend(self.blocks.borrow().actions.iter().enumerate().map(|(i, a)| Item::new(cmd::EXT + i as u32, a.label.clone()).enabled(has_sel)));
             items.push(Item::new(cmd::ATTACH, "Attach File…").icon("file-plus"));
             self.menu = Some(PopMenu::new(at, items));
         }
@@ -1361,7 +1396,11 @@ impl Notes {
             ed.playing = self.playing.as_ref().map(|p| (p.0.clone(), p.3.elapsed().as_secs_f32()));
             // the wave fills as it plays
             host.redraw |= self.playing.is_some();
+            ed.ext = Some(self.blocks.clone());
             let out = ed.draw(ui, area, &mut self.pics, focused, &stamp);
+            if let Some((plugin, block, event, line)) = out.pressed {
+                self.blocks.borrow_mut().press(&plugin, &block, event, line);
+            }
             if ed.zoom != self.zoom {
                 // one size for every note, kept for the next time
                 self.zoom = ed.zoom;
@@ -1538,6 +1577,7 @@ impl Notes {
         let [w, h] = size;
         let (ink, dark) = (ui.ink, ui.dark);
         self.take_news();
+        host.redraw |= self.take_extensions();
         if self.pics.poll() {
             host.redraw = true;
         }
@@ -1667,6 +1707,7 @@ impl Notes {
 impl App for Notes {
     fn start(&mut self, waker: Waker) {
         self.pics.connect(waker.clone());
+        self.blocks.borrow_mut().start(waker.clone());
         if let Some(s) = &self.syncer {
             s.connect(waker.clone());
         }

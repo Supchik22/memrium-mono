@@ -1,0 +1,17 @@
+[package]
+license = "GPL-3.0-or-later"
+name = "memrium-plugins"
+version = "0.1.0"
+edition = "2021"
+description = "Runs Memrium's extensions in a WebAssembly sandbox and serves them to the programs."
+
+[[bin]]
+name = "memrium_plugins"
+path = "src/main.rs"
+
+[dependencies]
+memrium-core = { path = "../../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+wasmtime = { version = "43", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }

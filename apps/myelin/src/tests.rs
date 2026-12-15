@@ -525,3 +525,67 @@ fn every_theme_draws_the_window() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The real Rozbir in the real host: `plugins/rozbir/build.sh`, `cargo build --release -p memrium-plugins`, then
+/// `MEMRIUM_PLUGINS_BIN=$PWD/target/release/memrium_plugins cargo test -p memrium-myelin`.
+#[test]
+fn a_block_of_an_extension_is_drawn_and_marked() {
+    use memrium_core::plugins::{ask_at, Answer, Ask};
+    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rozbir/target/package");
+    let Some(program) = std::env::var_os("MEMRIUM_PLUGINS_BIN").filter(|_| built.join("plugin.wasm").exists()) else {
+        eprintln!("skipped: the host or plugins/rozbir is not built");
+        return;
+    };
+    let root = sample("blocks");
+    // (folders of the host's own, short: a socket's path has a limit)
+    let dir = std::env::temp_dir().join(format!("mp{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("data/memrium/plugins/rozbir")).unwrap();
+    for f in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(built.join(f), dir.join("data/memrium/plugins/rozbir").join(f)).unwrap();
+    }
+    let mut child = std::process::Command::new(program).arg("serve").env("XDG_RUNTIME_DIR", &dir).env("XDG_DATA_HOME", dir.join("data")).spawn().unwrap();
+    let socket = dir.join("memrium-plugins.sock");
+    for _ in 0..200 {
+        if socket.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let note = "# Урок\n\nМаленький хлопчик швидко читав цікаву книжку.\n";
+    std::fs::write(root.join("Urok.md"), note).unwrap();
+    let mut r = Rig::new(root.clone(), false);
+    r.app.blocks = std::rc::Rc::new(std::cell::RefCell::new(crate::blocks::Blocks::with(move |a: &Ask| -> Result<Answer, String> { ask_at(&socket, a) })));
+    r.app.blocks.borrow_mut().discover();
+    r.app.open_note(&root.join("Urok.md"));
+    r.settle(20);
+    assert_eq!(r.app.blocks.borrow().actions.len(), 2);
+    let ed = r.app.ed.as_mut().unwrap();
+    ed.anchor = Some(crate::editor::Pos::new(2, 0));
+    ed.cur = crate::editor::Pos::new(2, ed.lines[2].chars().count());
+    r.app.run_extension(0);
+    r.settle(30);
+    assert!(r.app.ed.as_ref().unwrap().text().contains("```rozbir\nv: 1\ntool: members\ntext: Маленький"), "{}", r.app.ed.as_ref().unwrap().text());
+    r.shot("blocks-new.png");
+    // mark a word through the block, as a press on it would
+    let ed = r.app.ed.as_ref().unwrap();
+    let (at, _, plugin, body) = r.app.blocks.borrow().find(&ed.lines).remove(0);
+    for (brush, word) in [(3, 1), (0, 2), (4, 3), (1, 4), (3, 5), (2, 6)] {
+        let body = r.app.blocks.borrow().find(&r.app.ed.as_ref().unwrap().lines).remove(0).3;
+        r.app.blocks.borrow_mut().press(&plugin, &body, memrium_core::plugins::Event::Pressed(100 + brush), at);
+        r.settle(10);
+        r.app.blocks.borrow_mut().press(&plugin, &body, memrium_core::plugins::Event::PiecePressed { node: 1, piece: word }, at);
+        r.settle(10);
+    }
+    let text = r.app.ed.as_ref().unwrap().text();
+    assert_ne!(body, r.app.blocks.borrow().find(&r.app.ed.as_ref().unwrap().lines).remove(0).3);
+    assert!(text.contains("2 хлопчик: підмет") && text.contains("4 читав: присудок") && text.contains("6 книжку: додаток"), "{text}");
+    r.shot("blocks-marked.png");
+    // one undo takes back one mark
+    r.app.ed.as_mut().unwrap().undo();
+    r.settle(10);
+    assert!(!r.app.ed.as_ref().unwrap().text().contains("6 книжку: додаток"));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -6,6 +6,9 @@
 //! Positions are (line, character). The layout of the last frame (rows of words with the x of every character) is
 //! kept, so the keyboard's Up/Down and the pointer find their places in it.
 
+use crate::blocks::{self, Blocks};
+use memrium_core::plugins::View;
+use std::cell::RefCell;
 use crate::md::{self, style, Block};
 use crate::pics::Pics;
 use chebrium::app::{KeyEvent, Keysym, Modifiers};
@@ -80,6 +83,8 @@ pub struct Out {
     pub play: Option<PathBuf>,
     /// the editor was pressed (it takes the keyboard)
     pub focus: bool,
+    /// something was pressed in an extension's block: the extension, the block's text, what, and its first line
+    pub pressed: Option<(String, String, memrium_core::plugins::Event, usize)>,
 }
 
 // ------------------------------------------------------------------------------------------------------ layout
@@ -320,6 +325,8 @@ pub struct Editor {
     pub playing: Option<(PathBuf, f32)>,
     /// the caret moved or text changed this frame: draw it solid
     pub moved: Instant,
+    /// the extensions' blocks, when the program has them
+    pub ext: Option<Rc<RefCell<Blocks>>>,
 }
 
 impl Editor {
@@ -354,6 +361,7 @@ impl Editor {
             raw: false,
             playing: None,
             moved: Instant::now(),
+            ext: None,
         };
         e.cur = Pos::new(0, e.lines[0].chars().count());
         e
@@ -1131,6 +1139,43 @@ impl Editor {
 
     /// Put a recording where the caret is, with a space on either side of it; `at_end` puts it on a line of its own at
     /// the end of the note (when nobody is writing in it).
+    /// A new block of an extension below line `after`, the caret on the line after it.
+    pub fn insert_block(&mut self, after: usize, lang: &str, body: &str) {
+        self.snapshot(Kind::Other);
+        let at = (after + 1).min(self.lines.len());
+        let mut block = vec![format!("```{lang}")];
+        block.extend(body.trim_end().lines().map(str::to_string));
+        block.push("```".into());
+        let end = at + block.len();
+        self.lines.splice(at..at, block);
+        if self.lines.len() == end {
+            self.lines.push(String::new());
+        }
+        self.anchor = None;
+        self.cur = Pos::new(end, 0);
+        self.changed();
+    }
+
+    /// The block of `lang` that reads `old`, at `line` or wherever it has moved to, now reads `new`.
+    pub fn replace_block(&mut self, lang: &str, line: usize, old: &str, new: &str) -> bool {
+        let fence = format!("```{lang}");
+        let len = old.split('\n').count();
+        let is_at = |i: usize| self.lines.get(i).is_some_and(|l| l.trim() == fence) && self.lines.get(i + 1..i + 1 + len).is_some_and(|l| l.join("\n") == old);
+        let Some(at) = Some(line).filter(|l| is_at(*l)).or_else(|| (0..self.lines.len()).find(|i| is_at(*i))) else { return false };
+        self.snapshot(Kind::Other);
+        let new: Vec<String> = new.trim_end().lines().map(str::to_string).collect();
+        let grew = new.len() as isize - len as isize;
+        self.lines.splice(at + 1..at + 1 + len, new);
+        if self.cur.line > at + len {
+            self.cur.line = (self.cur.line as isize + grew) as usize;
+        }
+        self.anchor = None;
+        self.changed();
+        self.reveal = false;
+        self.cur = self.clamp(self.cur);
+        true
+    }
+
     pub fn insert_chip(&mut self, link: &str, at_end: bool) {
         if at_end {
             let last = self.lines.len() - 1;
@@ -1414,7 +1459,28 @@ impl Editor {
         let top_gap = 44.0;
         let mut y = top_gap;
         let mut lay = Vec::with_capacity(self.lines.len());
+        // the extensions' blocks shown as they draw them: those without the caret or the selection inside
+        let mut folded: HashMap<usize, Option<(View, String, String, f32)>> = HashMap::new();
+        if let Some(ext) = self.ext.clone() {
+            let mut ext = ext.borrow_mut();
+            let (from, to) = self.selection().map_or((self.cur.line, self.cur.line), |(a, b)| (a.line, b.line));
+            for (a, b, plugin, body) in ext.find(&self.lines) {
+                if focused && from <= b && a <= to {
+                    continue;
+                }
+                let Some(view) = ext.view(&plugin, &body).cloned() else { continue };
+                let h = blocks::render(ui, &view, width, None).0;
+                folded.insert(a, Some((view, plugin, body, h)));
+                folded.extend((a + 1..=b).map(|i| (i, None)));
+            }
+        }
         for li in 0..self.lines.len() {
+            if let Some(x) = folded.get(&li) {
+                let h = x.as_ref().map_or(0.0, |x| x.3);
+                lay.push(Placed { y, shape: Rc::new(Shape { h, size: 15.0, bold: false, x0: 0.0, rows: Vec::new(), media: None }) });
+                y += if x.is_some() { h + 6.0 } else { 0.0 };
+                continue;
+            }
             let info = &self.info[li];
             let caret = focused && (li == self.cur.line || self.selection().is_some_and(|(a, b)| a.line <= li && li <= b.line));
             let media = match &info.block {
@@ -1464,6 +1530,28 @@ impl Editor {
             ui.want_cursor(Cursor::Text);
         }
         let local = [ui.mouse[0] - left, ui.mouse[1] - oy];
+        // a press in a block's view is the extension's
+        if ui.click && hov {
+            let in_block = folded.iter().filter_map(|(li, x)| x.as_ref().map(|x| (*li, x))).find(|(li, x)| {
+                let top = self.lay[*li].y;
+                local[1] >= top && local[1] < top + x.3 && local[0] >= 0.0 && local[0] < width
+            });
+            if let Some((li, (view, plugin, body, _))) = in_block {
+                ui.click = false;
+                let at = [local[0], local[1] - self.lay[li].y];
+                let (_, hits) = blocks::render(ui, view, width, None);
+                match hits.into_iter().find(|(r, _)| inside(at, *r)) {
+                    Some((_, Some(event))) => out.pressed = Some((plugin.clone(), body.clone(), event, li)),
+                    // the pencil: the caret goes to the sentence, and the block is its text
+                    Some((_, None)) => {
+                        let line = (li + 1..self.lines.len()).find(|i| self.lines[*i].starts_with("text:")).unwrap_or(li + 1);
+                        self.set_caret(Pos::new(line, self.len(line)));
+                        out.focus = true;
+                    }
+                    None => {}
+                }
+            }
+        }
         if ui.click && hov {
             out.focus = true;
             let mut handled = false;
@@ -1603,6 +1691,12 @@ impl Editor {
         for (li, pl) in self.lay.iter().enumerate() {
             let ty = oy + pl.y;
             if ty > vis1 || ty + pl.shape.h < vis0 {
+                continue;
+            }
+            if let Some(x) = folded.get(&li) {
+                if let Some((view, ..)) = x {
+                    blocks::render(ui, view, width, Some([left, ty]));
+                }
                 continue;
             }
             let info = &self.info[li];

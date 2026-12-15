@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MPL-2.0
+// Draft of the interface between a Memrium extension and its host (see ../../PLUGINS.md). Nothing implements it yet.
+package memrium:plugin@0.1.0;
+
+interface types {
+    enum failure { denied, not-found, too-large, unavailable, over-limit }
+
+    enum line-style { plain, single, double, dashed, wavy, dash-dot }
+
+    /// Colours are the theme's, never numbers.
+    enum tint { ink, muted, accent }
+
+    /// A word, or a part of one, with its marks.
+    record piece {
+        id: u32,
+        text: string,
+        line: line-style,
+        above: option<string>,
+        tint: tint,
+        /// no space before it: a part of the same word
+        joined: bool,
+        clickable: bool,
+    }
+
+    record choice-item { id: string, label: string }
+
+    record button {
+        label: string,
+        enabled: bool,
+        /// shown as the one picked among its neighbours
+        chosen: bool,
+    }
+    record choice { label: string, items: list<choice-item>, chosen: option<string> }
+    record field { label: string, value: string }
+    record toggle { label: string, on: bool }
+
+    variant content {
+        column,
+        row,
+        card,
+        heading(string),
+        text(string),
+        annotated(list<piece>),
+        table(list<list<string>>),
+        button(button),
+        choice(choice),
+        field(field),
+        toggle(toggle),
+    }
+
+    /// WIT has no recursive types: the tree is a list, children are named by their place in it.
+    record node {
+        id: u32,
+        content: content,
+        children: list<u32>,
+    }
+
+    /// The first node is the root.
+    record view {
+        nodes: list<node>,
+    }
+
+    record node-piece { node: u32, piece: u32 }
+    record node-text { node: u32, value: string }
+    record node-flag { node: u32, on: bool }
+
+    variant event {
+        pressed(u32),
+        piece-pressed(node-piece),
+        chosen(node-text),
+        typed(node-text),
+        toggled(node-flag),
+    }
+}
+
+/// What the program offers. Each function checks the permission itself and answers `denied` without it.
+interface host {
+    use types.{failure};
+
+    record request {
+        url: string,
+        post: option<list<u8>>,
+        content-type: option<string>,
+    }
+
+    record response {
+        status: u16,
+        body: list<u8>,
+    }
+
+    record token {
+        text: string,
+        lemma: string,
+        /// Universal Dependencies part of speech, features and relation
+        part: string,
+        features: string,
+        head: option<u32>,
+        relation: string,
+    }
+
+    log: func(message: string);
+
+    storage-get: func(key: string) -> option<list<u8>>;
+    storage-set: func(key: string, value: list<u8>) -> result<_, failure>;
+    storage-remove: func(key: string);
+    storage-keys: func(prefix: string) -> list<string>;
+
+    shared-get: func(owner: string, key: string) -> result<option<list<u8>>, failure>;
+    shared-set: func(owner: string, key: string, value: list<u8>) -> result<_, failure>;
+
+    fetch: func(request: request) -> result<response, failure>;
+
+    /// Ask the person to allow the address they typed into this field. The host reads the field itself, so an
+    /// extension cannot make an address up.
+    allow-typed-address: func(field: u32) -> result<_, failure>;
+
+    /// Only while a press in the extension's own element is being handled.
+    copy: func(text: string) -> result<_, failure>;
+
+    notify: func(title: string, body: string) -> result<_, failure>;
+
+    parse-sentence: func(text: string) -> result<list<token>, failure>;
+}
+
+/// Exported by an extension of the notes. A block is the text between its fences; it is all the extension sees of
+/// the note.
+interface notes {
+    use types.{view, event};
+
+    record action { id: string, label: string }
+
+    record shown {
+        view: view,
+        /// written by a newer version: shown, never changed
+        read-only: bool,
+    }
+
+    record handled {
+        /// the whole new text of the block; none: the note stays as it is
+        block: option<string>,
+        shown: shown,
+    }
+
+    actions: func() -> list<action>;
+    /// The person ran `action` on a selection: the text of the new block.
+    run: func(action: string, selection: string) -> result<string, string>;
+    show: func(block: string) -> result<shown, string>;
+    handle: func(block: string, event: event) -> result<handled, string>;
+}
+
+/// Exported by a source of search results.
+interface launcher {
+    record hit {
+        id: string,
+        title: string,
+        subtitle: option<string>,
+        icon: option<string>,
+    }
+
+    variant outcome {
+        nothing,
+        copy(string),
+        /// only an address of a host the extension may reach
+        open(string),
+    }
+
+    search: func(query: string) -> list<hit>;
+    activate: func(id: string) -> outcome;
+}
+
+// A component may export both interfaces; the host looks for those the manifest names in `extends`.
+
+world notes-extension {
+    import host;
+    export notes;
+}
+
+world launcher-extension {
+    import host;
+    export launcher;
+}

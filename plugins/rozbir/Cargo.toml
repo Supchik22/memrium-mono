@@ -1,0 +1,19 @@
+[package]
+license = "MPL-2.0"
+name = "rozbir"
+version = "0.1.0"
+edition = "2021"
+description = "Parsing Ukrainian sentences by hand, in a note: a Memrium extension."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wit-bindgen = "0.44"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]
