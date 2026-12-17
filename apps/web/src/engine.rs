@@ -32,6 +32,10 @@ pub enum Said {
     Icon { tab: u32, w: u32, h: u32, data: Vec<u8> },
     /// a page put this on the clipboard
     Copy(String),
+    /// the text of the page in front, asked for
+    PageText(u32, String),
+    /// how many places the marks of AiInBrowser were painted in
+    Marked(u32, u32),
     /// what is under a wanted context menu: the link and the picture (empty: none), then the menu itself
     Link(u32, String),
     Image(u32, String),
@@ -122,6 +126,8 @@ pub fn parse(line: &str) -> Option<Said> {
         "opened" => Said::Opened(tab, rest == "1"),
         "closed" => Said::Closed(tab),
         "copy" => Said::Copy(unescape(rest)),
+        "pagetext" => Said::PageText(tab, unescape(rest)),
+        "marked" => Said::Marked(tab, rest.trim().parse().ok()?),
         "link" => Said::Link(tab, rest.to_string()),
         "image" => Said::Image(tab, rest.to_string()),
         "menu" => {

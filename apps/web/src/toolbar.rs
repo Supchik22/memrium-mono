@@ -99,7 +99,11 @@ impl Web {
             x += 32.0;
         }
         let dots = [w - room[1].max(8.0) - 16.0, cy];
-        let on_button = ui.hit([nav, cy - 15.0, x - nav, 30.0]) || ui.hit([dots[0] - 16.0, cy - 16.0, 32.0, 32.0]) || self.downloads.any() && ui.hit([dots[0] - 50.0, cy - 16.0, 32.0, 32.0]);
+        let after_downloads = if self.downloads.any() { dots[0] - 34.0 } else { dots[0] };
+        // (the pinned buttons move by a drag: the window does not)
+        let pins = self.pinned((after_downloads - x - 320.0).max(0.0));
+        let on_pins = ui.hit([after_downloads - pins.len() as f32 * 34.0 - 16.0, cy - 16.0, pins.len() as f32 * 34.0, 32.0]);
+        let on_button = on_pins || ui.hit([nav, cy - 15.0, x - nav, 30.0]) || ui.hit([dots[0] - 16.0, cy - 16.0, 32.0, 32.0]) || self.downloads.any() && ui.hit([dots[0] - 50.0, cy - 16.0, 32.0, 32.0]);
         c.capsule(ui, [dots[0] - 16.0, cy - 16.0, 32.0, 32.0], 0.85);
         if round_button(ui, dots[0], dots[1], "ellipsis-vertical", Round::ink(30.0).glyph(17.0)) {
             self.look_at_sound();
@@ -107,6 +111,7 @@ impl Web {
             self.menu = Some(PopMenu::new([w - 6.0 - 270.0, cy + 19.0], items));
         }
         let right = self.downloads_button(ui, [dots[0] - 34.0, cy], dots[0]);
+        let right = self.pinned_buttons(ui, pins, right, cy, c, host);
         let (drawn, place) = self.tabs.draw_compact(ui, [x + 8.0, right - 22.0], &self.icons);
         let used = drawn.used || on_button;
         self.pressed_tab(ui, drawn, host);
@@ -181,6 +186,8 @@ impl Web {
         let dots = [w - 24.0, cy];
         c.capsule(ui, [dots[0] - 17.0, cy - 17.0, 34.0, 34.0], 0.85);
         let right = self.downloads_button(ui, [dots[0] - 34.0, cy], dots[0]);
+        let pins = self.pinned((right - x - 320.0).max(0.0));
+        let right = self.pinned_buttons(ui, pins, right, cy, c, host);
         let pill = [x + 6.0, cy - 17.0, (right - 24.0 - x - 6.0).max(80.0), 34.0];
         self.address_pill(ui, pill, 0.0, c, host);
         if round_button(ui, dots[0], dots[1], "ellipsis-vertical", Round::ink(30.0).glyph(17.0)) {
@@ -406,10 +413,10 @@ impl Web {
     }
 
     /// What the button with three dots opens.
-    fn main_menu(&self) -> Vec<Item> {
+    pub(crate) fn main_menu(&self) -> Vec<Item> {
         let mut bookmarks = self.bookmark_menu();
         bookmarks.insert(1, Item::new(cmd::MARKS_BAR, "Show Bookmarks Bar").key("Ctrl+Shift+B").checked(self.show_marks));
-        vec![
+        let mut items = vec![
             Item::new(cmd::NEW_TAB, "New Tab").key("Ctrl+T").icon("plus"),
             Item::new(cmd::REOPEN, "Reopen Closed Tab").key("Ctrl+Shift+T").enabled(!self.closed.is_empty()),
             Item::sep(),
@@ -422,7 +429,6 @@ impl Web {
             Item::parent("Zoom", vec![Item::new(cmd::ZOOM_IN, "Zoom In").key("Ctrl++"), Item::new(cmd::ZOOM_OUT, "Zoom Out").key("Ctrl+-"), Item::new(cmd::ZOOM_USUAL, "Actual Size").key("Ctrl+0")]),
             Item::new(cmd::FULLSCREEN, "Full Screen").key("F11"),
             Item::sep(),
-            Item::parent("This Site", self.site_menu()),
             Item::new(cmd::PIP, "Picture in Picture").key("Ctrl+Shift+P").checked(self.pip.is_some()).enabled(self.site_here().is_some()),
             Item::parent("Video", Web::video_menu()),
             Item::parent("Sound of This Tab", self.sound_menu()),
@@ -436,7 +442,11 @@ impl Web {
             Item::new(cmd::SETTINGS, "Settings").key("Ctrl+,").icon("settings"),
             Item::sep(),
             Item::new(cmd::QUIT, "Quit").key("Ctrl+Q"),
-        ]
+        ];
+        // what extensions add stands before "Install This Site"
+        let at = items.iter().position(|i| i.id == cmd::INSTALL).unwrap_or(items.len());
+        items.splice(at..at, self.extension_items());
+        items
     }
 }
 

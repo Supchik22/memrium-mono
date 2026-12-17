@@ -58,6 +58,80 @@
     for (const name of ["availLeft", "availTop"]) answer(Screen.prototype, name, () => 0);
   };
 
+  // What is marked on a page for an extension: colours by name, and the places painted with them
+  const MARK_COLOURS = { yellow: "255,214,10", green: "52,199,89", blue: "10,132,255", pink: "255,55,95", orange: "255,159,10", purple: "175,82,222" };
+  // The page's documents: its own and those of its frames of the same site (a frame of another site cannot be read, and is left alone)
+  const documents = (root = document, out = []) => {
+    out.push(root);
+    for (const f of root.querySelectorAll("iframe, frame")) {
+      try { if (f.contentDocument && f.contentDocument.body) documents(f.contentDocument, out); } catch (e) { /* another site's */ }
+    }
+    return out;
+  };
+  const unmark = () => {
+    for (const d of documents()) {
+      const w = d.defaultView;
+      if (w.CSS && w.CSS.highlights) for (const name of Object.keys(MARK_COLOURS)) w.CSS.highlights.delete("memrium-mark-" + name);
+      const st = d.getElementById("memrium-mark-style");
+      if (st) st.remove();
+      for (const m of [...d.querySelectorAll("mark[data-memrium-mark]")]) m.replaceWith(...m.childNodes);
+    }
+  };
+  // The places of `marks` in one document: the ranges, by colour
+  const places = (d, marks) => {
+    const w = d.defaultView;
+    // every visible letter of the document in reading order, and where it stands
+    const letters = [], where = [];
+    const walker = d.createTreeWalker(d.body, w.NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const p = n.parentElement;
+        if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(p.tagName)) return w.NodeFilter.FILTER_REJECT;
+        const st = w.getComputedStyle(p);
+        return st.display === "none" || st.visibility === "hidden" ? w.NodeFilter.FILTER_REJECT : w.NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n.nodeValue;
+      for (let k = 0; k < t.length; k++) if (!/\s/.test(t[k])) { letters.push(t[k]); where.push([n, k]); }
+    }
+    const flat = letters.join("");
+    const groups = {};
+    for (const m of marks) {
+      const need = String(m.text || "").replace(/\s+/g, "");
+      if (!need || !MARK_COLOURS[m.colour]) continue;
+      for (let from = 0, i; (i = flat.indexOf(need, from)) >= 0; from = i + need.length) {
+        const r = d.createRange();
+        r.setStart(where[i][0], where[i][1]);
+        r.setEnd(where[i + need.length - 1][0], where[i + need.length - 1][1] + 1);
+        (groups[m.colour] = groups[m.colour] || []).push(r);
+      }
+    }
+    return groups;
+  };
+  const paint = (d, groups) => {
+    const w = d.defaultView;
+    if (w.CSS && w.CSS.highlights && w.Highlight) {
+      let css = "";
+      for (const [name, ranges] of Object.entries(groups)) {
+        w.CSS.highlights.set("memrium-mark-" + name, new w.Highlight(...ranges));
+        css += "::highlight(memrium-mark-" + name + ") { background-color: rgba(" + MARK_COLOURS[name] + ", .5); }";
+      }
+      const st = d.createElement("style");
+      st.id = "memrium-mark-style";
+      st.textContent = css;
+      (d.head || d.documentElement).appendChild(st);
+    } else {
+      // no highlight API: the places inside one piece of text are wrapped
+      for (const [name, ranges] of Object.entries(groups)) for (const r of ranges.reverse()) {
+        if (r.startContainer !== r.endContainer) continue;
+        const mark = d.createElement("mark");
+        mark.dataset.memriumAi = "1";
+        mark.style.cssText = "background-color: rgba(" + MARK_COLOURS[name] + ", .5); color: inherit;";
+        r.surroundContents(mark);
+      }
+    }
+  };
+
   switch (feature) {
     case "listen":
       window.addEventListener("message", e => { if (e.data && typeof e.data.memriumVideo === "string") drive(e.data.memriumVideo); });
@@ -146,6 +220,32 @@
       return "";
     }
 
+    // the text of the page and of its frames of the same site, for Claude to read beside the picture
+    case "pagetext": {
+      const t = documents().map(d => (d.body && d.body.innerText) || "").filter(x => x.trim()).join("\n\n");
+      return t.length > 120000 ? t.slice(0, 120000) : t;
+    }
+
+    case "unmark":
+      unmark();
+      return "";
+
+    // `arg`: [{colour, text}]: the places where the text stands (whitespace aside) are painted, in the frames too; the first is
+    // shown. Answers how many places there were.
+    case "mark": {
+      unmark();
+      let total = 0, first = null;
+      for (const d of documents()) {
+        if (total >= 400) break;
+        const groups = places(d, Array.isArray(arg) ? arg : []);
+        for (const name of Object.keys(groups)) groups[name] = groups[name].slice(0, 400 - total), total += groups[name].length;
+        paint(d, groups);
+        first = first || Object.values(groups).flat().map(r => r.startContainer.parentElement).find(e => e);
+      }
+      if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+      return String(total);
+    }
+
     case "dark": {
       const shade = e => {
         const m = e && getComputedStyle(e).backgroundColor.match(/[\d.]+/g);
@@ -157,6 +257,149 @@
       style("html { " + back + " background: #fff !important; }" +
         "img, video, canvas, iframe, embed, object, svg image, [style*='background-image'] { " + back + " }" +
         "video:fullscreen, :fullscreen video { filter: none !important; }");
+      return "";
+    }
+
+    // `arg`: [background, ink, accent] of the desktop's theme, each [r, g, b]. The page's own colours are written over
+    // with them: light and dark become the theme's ground and ink by how far they stood from each other, pictures are
+    // left as they are. Run again (another palette) it repaints.
+    case "theme": {
+      if (window.memriumTheme) { window.memriumTheme(arg); return ""; }
+      let [ground, ink, accent] = arg;
+      const root = document.documentElement;
+      if (!root) return "";
+      const sheet = document.createElement("style");
+      (document.head || root).appendChild(sheet);
+      const still = document.createElement("style");
+      still.textContent = "*, *::before, *::after { transition: none !important; }";
+
+      const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const known = new Map();
+      // any colour the engine can paint, as [r, g, b, a]
+      const read = text => {
+        let c = known.get(text);
+        if (!c) {
+          pen.clearRect(0, 0, 1, 1);
+          pen.fillStyle = "#000";
+          pen.fillStyle = text;
+          pen.fillRect(0, 0, 1, 1);
+          const d = pen.getImageData(0, 0, 1, 1).data;
+          known.set(text, c = [d[0], d[1], d[2], d[3] / 255]);
+        }
+        return c;
+      };
+      const luma = c => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+      const colourful = c => Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) > 60;
+      const mix = (a, b, t) => [0, 1, 2].map(i => Math.round(a[i] + (b[i] - a[i]) * t));
+      const css = (c, a) => "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")";
+
+      // the lightness of the page's own ground: every ground is told from it, every letter from the ground under it
+      let page = 1;
+      const grounds = new WeakMap();
+      const under = e => {
+        for (; e; e = e.parentElement || (e.getRootNode() || {}).host) {
+          const g = grounds.get(e);
+          if (g !== undefined) return g;
+        }
+        return page;
+      };
+
+      const rules = new Map();
+      const rule = body => {
+        let n = rules.get(body);
+        if (n === undefined) {
+          rules.set(body, n = rules.size);
+          sheet.sheet.insertRule('[data-memrium-theme="' + n + '"] {' + body + "}", sheet.sheet.cssRules.length);
+        }
+        return String(n);
+      };
+      const SKIP = new Set(["IMG", "VIDEO", "CANVAS", "IFRAME", "EMBED", "OBJECT", "STYLE", "SCRIPT", "META", "LINK", "HEAD", "TITLE", "BR"]);
+
+      // the page's own colours of `e`, turned into the theme's (read while our sheet is off)
+      const dress = e => {
+        if (SKIP.has(e.tagName) || e.tagName.startsWith("MEMRIUM-")) return null;
+        const s = getComputedStyle(e);
+        let body = "";
+        const back = read(s.backgroundColor);
+        if (back[3] > 0.05) {
+          const l = luma(back);
+          // a coloured thing (a button, a badge) keeps its colour, a little closer to the ground
+          const to = colourful(back) ? mix(back, ground, 0.2) : mix(ground, ink, Math.min(0.3, Math.abs(l - page) * 0.3));
+          body += "background-color:" + css(to, back[3]) + " !important;";
+          // (what is written on a coloured thing was chosen for that colour: -1)
+          if (back[3] > 0.5) grounds.set(e, colourful(back) ? -1 : l);
+        }
+        // (a painted fade would stay light under light letters)
+        if (s.backgroundImage.includes("gradient(") && !s.backgroundImage.includes("url(")) body += "background-image:none !important;";
+        const low = under(e);
+        const text = read(s.color);
+        const far = Math.abs(luma(text) - low);
+        const to = low < 0 ? text
+          : e.closest("a[href]") ? accent
+          : colourful(text) ? mix(text, ink, 0.35)
+          : mix(ground, ink, Math.min(1, Math.max(0.45, 0.2 + far)));
+        body += "color:" + css(to, text[3]) + " !important;";
+        for (const side of ["Top", "Right", "Bottom", "Left"]) {
+          if (parseFloat(s["border" + side + "Width"]) === 0) continue;
+          const c = read(s["border" + side + "Color"]);
+          if (c[3] > 0.05) body += "border-" + side.toLowerCase() + "-color:" + css(colourful(c) ? c : mix(ground, ink, 0.22), c[3]) + " !important;";
+        }
+        return body;
+      };
+
+      const paint = list => {
+        sheet.disabled = true;
+        (document.head || root).appendChild(still);
+        const found = [];
+        for (const e of list) {
+          if (!e.isConnected) continue;
+          const body = dress(e);
+          if (body !== null) found.push([e, body]);
+        }
+        sheet.disabled = false;
+        for (const [e, body] of found) e.setAttribute("data-memrium-theme", rule(body));
+        // (a repaint of the same frame: nothing is seen of the page's own colours)
+        getComputedStyle(root).color;
+        still.remove();
+      };
+
+      const whole = () => {
+        sheet.disabled = true;
+        const of = e => e && read(getComputedStyle(e).backgroundColor);
+        const own = [of(document.body), of(root)].find(c => c && c[3] > 0.5);
+        page = own ? luma(own) : 1;
+        sheet.disabled = false;
+        rules.clear();
+        while (sheet.sheet.cssRules.length) sheet.sheet.deleteRule(0);
+        const dark = luma(ground) < 0.5;
+        sheet.sheet.insertRule("html { background-color:" + css(ground, 1) + " !important; color-scheme:" + (dark ? "dark" : "light") + " !important; }", 0);
+        sheet.sheet.insertRule("a:hover, button:hover, [role=button]:hover, [role=menuitem]:hover { filter: brightness(" + (dark ? 1.25 : 0.92) + "); }", 1);
+        paint([root, ...root.querySelectorAll("*")]);
+      };
+
+      let waiting = new Set(), timer = 0;
+      const later = (e, deep) => {
+        if (e.nodeType !== 1 || e === sheet || e === still) return;
+        waiting.add(e);
+        if (deep) for (const c of e.querySelectorAll("*")) waiting.add(c);
+        timer = timer || setTimeout(() => {
+          const now = waiting;
+          waiting = new Set();
+          timer = 0;
+          paint(now);
+        }, 120);
+      };
+      new MutationObserver(changes => {
+        for (const c of changes) {
+          if (c.type === "attributes") later(c.target, c.target === root || c.target === document.body);
+          else for (const n of c.addedNodes) later(n, true);
+        }
+      }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+
+      window.memriumTheme = palette => { [ground, ink, accent] = palette; whole(); };
+      whole();
+      // sheets that come late change what was read
+      if (document.readyState !== "complete") window.addEventListener("load", whole, { once: true });
       return "";
     }
 

@@ -10,20 +10,21 @@
  *         load URL | back | forward | reload | stop | size W H SCALE | ack
  *         move X Y MODS | button DOWN X Y BUTTON MODS | scroll X Y DX DY PRECISE MODS | key DOWN CODE KEYVAL MODS
  *         clip TEXT (what the system's clipboard holds, told before a paste)
- *         accent R G B (the desktop's accent, 0..255: the colour of selected text)
+ *         palette GROUND(r g b) INK(r g b) ACCENT(r g b) (the theme's, for pages painted with it) | accent R G B (the desktop's accent, 0..255: the colour of selected text)
  *         marks ROUND MOVE (0/1: selected text drawn rounded, and its shape moving)
  *         release N (a buffer is the engine's again) | share 1 FORMAT:MODIFIER … | share 0 (see buffers.h)
  *         sites HOST|FLAGS|AGENT|LAT|LON|ZONE … (what is turned on per site; FLAGS: c copy, p paste, a awake, h not held,
- *         d dark, f full screen stays in the tab, s screen size hidden; AGENT: - chrome android iphone; LAT LON ZONE: - for one's own place) | video WHAT | unclutter
+ *         d dark, t the theme's colours, f full screen stays in the tab, s screen size hidden; AGENT: - chrome android iphone; LAT LON ZONE: - for one's own place) | video WHAT | unclutter
  *         pip ID W H (the video of page ID fills a picture of this size, sent apart from the pages') | pip 0 | pipack
  *         pipdo toggle|back|forward | lang TAG… (what sites are asked for, the first most)
- *         apply FEATURE (copy paste awake nohold dark hidescreen: turned on for the page in front, at once) | hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
+ *         pagetext (the page in front says its text) | mark JSON (colours and words painted on the page) | unmark
+ *         apply FEATURE (copy paste awake nohold dark theme hidescreen: turned on for the page in front, at once) | hardreload | zoom FACTOR | find TEXT | findnext | findprev | findend | edit COMMAND | unfullscreen
  *   out:  frame ID SLOT W H | title ID TEXT | uri ID URL | progress ID 0..1 | loading ID 0|1 | history ID BACK FORWARD
  *         pointer ID link|text|default | status ID URL | opened ID BACKGROUND | closed ID
  *         icon ID W H HEX (the site's icon, premultiplied BGRA) | copy ID TEXT (a page put text on the clipboard)
  *
  *         link ID URL, image ID URL, then menu ID FLAGS (1 a text field, 2 text is selected): a context menu is wanted
- *         found ID COUNT | fullscreen ID 0|1 | pipframe ID W H (in FRAMES_FILE.pip) | pipplays ID 0|1 [W H of the video] | pipend ID
+ *         pagetext ID TEXT (escaped) | aimarked ID COUNT | found ID COUNT | fullscreen ID 0|1 | pipframe ID W H (in FRAMES_FILE.pip) | pipplays ID 0|1 [W H of the video] | pipend ID
  *         dialogdefault N TEXT, then dialog ID N alert|confirm|prompt|leave TEXT: the page's script waits for `answer`
  *         choose ID MULTIPLE TYPES (MIME types, with commas): files are wanted for the page, `chosen` gives them
  *         download N PATH | downloading N 0..1 BYTES | downloaded N | downloadfail N WHY (files go to the downloads
@@ -623,9 +624,12 @@ static void add_feature(Page *page, const char *call, char **hosts, WebKitUserCo
     g_free(source);
 }
 
+/* the theme's ground, ink and accent as sites.js takes them; empty until the browser has said */
+static char palette[96];
+
 static void equip(Page *page)
 {
-    static const struct { char flag; const char *name; } features[] = { { 'c', "copy" }, { 'p', "paste" }, { 'a', "awake" }, { 'h', "nohold" }, { 'd', "dark" }, { 'f', "tabfull" }, { 's', "hidescreen" } };
+    static const struct { char flag; const char *name; } features[] = { { 'c', "copy" }, { 'p', "paste" }, { 'a', "awake" }, { 'h', "nohold" }, { 'd', "dark" }, { 't', "theme" }, { 'f', "tabfull" }, { 's', "hidescreen" } };
     webkit_user_content_manager_remove_all_scripts(page->content);
     webkit_user_content_manager_add_script(page->content, selection);
     add_feature(page, "(\"listen\");", NULL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
@@ -634,13 +638,14 @@ static void equip(Page *page)
         for (int i = 0; i < site_count; i++)
             if (strchr(sites[i].flags, features[f].flag))
                 g_ptr_array_add(hosts, g_strdup_printf("*://*.%s/*", sites[i].host));
-        if (hosts->len) {
+        int themed = features[f].flag == 't';
+        if (hosts->len && !(themed && !*palette)) {
             g_ptr_array_add(hosts, NULL);
-            char *call = g_strdup_printf("(\"%s\");", features[f].name);
+            char *call = themed ? g_strdup_printf("(\"theme\", %s);", palette) : g_strdup_printf("(\"%s\");", features[f].name);
             /* darkness is judged once the page is there, and its frames are turned back by it */
             int dark = features[f].flag == 'd';
-            add_feature(page, call, (char **)hosts->pdata, dark ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-                        dark ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
+            add_feature(page, call, (char **)hosts->pdata, themed ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES : dark ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+                        dark || themed ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START);
             g_free(call);
         }
         g_ptr_array_free(hosts, TRUE);
@@ -702,6 +707,29 @@ static void pip_filled(GObject *source, GAsyncResult *result, gpointer id)
         say("pipend", GPOINTER_TO_INT(id), "");
     }
     g_free(told);
+    if (value)
+        g_object_unref(value);
+}
+
+/* the text of the page in front, for AiInBrowser */
+static void text_filled(GObject *source, GAsyncResult *result, gpointer id)
+{
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, NULL);
+    char *text = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : g_strdup("");
+    printf("pagetext %d ", GPOINTER_TO_INT(id));
+    print_escaped(text);
+    g_free(text);
+    if (value)
+        g_object_unref(value);
+}
+
+/* how many places the marks of AiInBrowser were painted in */
+static void marks_done(GObject *source, GAsyncResult *result, gpointer id)
+{
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, NULL);
+    char *n = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : g_strdup("0");
+    say("marked", GPOINTER_TO_INT(id), n);
+    g_free(n);
     if (value)
         g_object_unref(value);
 }
@@ -874,6 +902,25 @@ static void command(char *line)
         take_sites(line + 5);
         return;
     }
+    int k[9];
+    if (sscanf(line, "palette %d %d %d %d %d %d %d %d %d", &k[0], &k[1], &k[2], &k[3], &k[4], &k[5], &k[6], &k[7], &k[8]) == 9) {
+        for (int i = 0; i < 9; i++)
+            k[i] = CLAMP(k[i], 0, 255);
+        g_snprintf(palette, sizeof palette, "[[%d,%d,%d],[%d,%d,%d],[%d,%d,%d]]", k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8]);
+        GHashTableIter all;
+        gpointer page;
+        g_hash_table_iter_init(&all, pages);
+        while (g_hash_table_iter_next(&all, NULL, &page)) {
+            equip(page);
+            /* pages open now are painted anew */
+            if (site_has(page, 't')) {
+                char *source = g_strdup_printf("%s(\"theme\", %s);", sites_js, palette);
+                webkit_web_view_evaluate_javascript(((Page *)page)->web, source, -1, NULL, NULL, NULL, NULL, NULL);
+                g_free(source);
+            }
+        }
+        return;
+    }
     if (g_str_has_prefix(line, "rules ")) {
         take_rules(line + 6);
         return;
@@ -1012,6 +1059,25 @@ static void command(char *line)
         webkit_web_view_go_forward(web);
     } else if (!strcmp(line, "reload")) {
         webkit_web_view_reload(web);
+    } else if (!strcmp(line, "pagetext")) {
+        char *script = g_strconcat(sites_js, "(\"pagetext\");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, text_filled, GINT_TO_POINTER(shown->id));
+        g_free(script);
+    } else if (!strcmp(line, "unmark")) {
+        char *script = g_strconcat(sites_js, "(\"unmark\");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, NULL, NULL);
+        g_free(script);
+    } else if (g_str_has_prefix(line, "mark ")) {
+        /* JSON the browser made itself from a checked list; a script takes it as it stands */
+        char *script = g_strconcat(sites_js, "(\"mark\", ", line + 5, ");", NULL);
+        webkit_web_view_evaluate_javascript(web, script, -1, NULL, NULL, NULL, marks_done, GINT_TO_POINTER(shown->id));
+        g_free(script);
+    } else if (!strcmp(line, "apply theme")) {
+        if (*palette) {
+            char *source = g_strdup_printf("%s(\"theme\", %s);", sites_js, palette);
+            webkit_web_view_evaluate_javascript(web, source, -1, NULL, NULL, NULL, NULL, NULL);
+            g_free(source);
+        }
     } else if (g_str_has_prefix(line, "apply ")) {
         /* a feature turned on for the site in front takes hold in the page already open (the main frame; a frame inside
            has it at the next load) */

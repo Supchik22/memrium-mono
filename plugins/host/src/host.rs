@@ -3,7 +3,7 @@
 use crate::manifest::{self, Manifest};
 use crate::run::{Loaded, Runner};
 use crate::store::Store;
-use memrium_core::plugins::{Action, Answer, Ask};
+use memrium_core::plugins::{Action, Answer, Ask, Command};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -90,6 +90,20 @@ impl Host {
         }
     }
 
+    fn switch(&self, id: &str) -> PathBuf {
+        self.data.join(format!("{id}.commands"))
+    }
+
+    /// Whether this question may be asked, and whether with commands.
+    pub fn may_assist(&self, id: &str) -> Result<bool, String> {
+        let m = self.installed().into_iter().find(|m| m.id == id).ok_or_else(|| format!("{id} is not installed"))?;
+        let has = |name: &str| m.permissions.iter().any(|p| p.name == name);
+        if !has("assistant") {
+            return Err(format!("{id} may not ask the assistant"));
+        }
+        Ok(has("assistant.commands") && self.switch(id).exists())
+    }
+
     /// What the person typed, as this launcher source may see it: all of it with `launcher.all`, else what follows
     /// its keyword.
     fn typed_for(m: &Manifest, query: &str) -> Option<String> {
@@ -130,6 +144,29 @@ impl Host {
             Ask::Run { plugin, action, selection } if selection.len() <= TEXT => self.with(&plugin, |r, x| Ok(r.run(x, &action, &selection)?.map(Answer::Block))),
             Ask::Show { plugin, block } if block.len() <= TEXT => self.with(&plugin, |r, x| Ok(r.show(x, &block)?.map(|view| Answer::Shown { block: None, view, copied: None }))),
             Ask::Handle { plugin, block, event } if block.len() <= TEXT => self.with(&plugin, |r, x| Ok(r.handle(x, &block, &event)?.map(|(block, view, copied)| Answer::Shown { block, view, copied }))),
+            Ask::Commands => {
+                let mut out = Vec::new();
+                for m in self.installed().into_iter().filter(|m| m.extends.iter().any(|e| e == "browser")) {
+                    let may = m.permissions.iter().any(|p| p.name == "assistant.commands");
+                    let on = may && self.switch(&m.id).exists();
+                    let (id, name) = (m.id.clone(), m.name.clone());
+                    if let Answer::Commands(mine) = self.with_kind(&m.id, "browser", |r, x| Ok(Ok(Answer::Commands(r.commands(x)?.into_iter().map(|(c, label, key, needs_card)| Command { plugin: id.clone(), name: name.clone(), id: c, label, key, needs_card, may_command: may, commands_on: on }).collect())))) {
+                        out.extend(mine);
+                    }
+                }
+                Answer::Commands(out)
+            }
+            Ask::Browser { plugin, state, input } if state.len() <= 256 * 1024 => self.with_kind(&plugin, "browser", |r, x| Ok(r.turn(x, &state, &input)?.map(Answer::Turn))),
+            Ask::AllowCommands { plugin, on } if manifest::good_id(&plugin) => {
+                let file = self.switch(&plugin);
+                let done = if on { std::fs::create_dir_all(&self.data).and_then(|()| std::fs::write(&file, "")) } else { std::fs::remove_file(&file) };
+                match done {
+                    Err(e) if on => Answer::Failed(e.to_string()),
+                    _ => Answer::Done,
+                }
+            }
+            // (answered beside the others, it takes long: main.rs)
+            Ask::Assist { .. } => Answer::Failed("not here".into()),
             _ => Answer::Failed("too much text".into()),
         }
     }

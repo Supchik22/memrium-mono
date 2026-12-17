@@ -36,14 +36,19 @@ That this was the only reason is not proven. A control in Brave: driven over Dev
 it played on, so test YouTube without automation of that kind.
 
 ## Per-site switches and picture-in-picture (2026-12-14)
-- ⋮ → This Site: allow copy and right click, allow paste, "always in front of the screen", don't hold me, dark colours,
+- ⋮ → This Site: allow copy and right click, allow paste, "always in front of the screen", don't hold me, dark colours or the theme's,
   hide screen size (the page is always told the screen is as big as its window and the window sits in the corner, and the
   pointer's place on the screen is its place in the page, as Firefox's "resist fingerprinting" does; the same for everyone, so
   a site cannot tell one person's screen from another's; not a way to hide being in a window: it can still be noticed),
   full screen stays in tab (the page also finds the screen and the window as big as itself while it has the screen: `screen.width` and `outerWidth` answer with the page's own size, so a player does not lay itself out for a bigger screen), say the browser is Chrome / a phone, say we are in another city (with its time zone). Kept
   in `web.toml` (`[sites]`), told to the engine in one line (`sites …`), done by `engine/sites.js`. Frames of other
-  sites inside a page are not reached by the switches. The dark colours are an inversion.
+  sites inside a page are not reached by the switches. Dark Colours are an inversion. Theme Colours (instead of it) write the page's
+  own colours over with the theme's ground, ink and accent, light theme or dark; pictures are left alone, so is what is inside
+  shadow trees, and hover effects of the page are replaced by a plain brightening.
 - ⋮ → Video (speed, 10 s, controls), Clear What Covers the Page (Ctrl+Shift+X).
+- **Ask Claude About an Area** is not part of the browser: it is the extension `plugins/ask-claude` (see PLUGINS.md).
+  The browser only offers extensions their commands (⋮ menu and shortcuts), an area of the page, a card and marks on
+  the page (`apps/web/src/extensions.rs`). Install it with `memrium_plugins install plugins/ask-claude/target/package`.
 - Picture in Picture (Ctrl+Shift+P): the page's video fills a small second view of the engine's (`pip …`), its frames
   go through `FRAMES_FILE.pip` to chebrium's picture-in-picture window.
 
@@ -232,3 +237,12 @@ errors, a crashed page process, WebRTC, DRM video, extensions.
    zram/swap; after long play freeze background tabs (cgroup freezer) or drop wallpapers. Never touch what plays
    sound, calls, screen sharing, camera, downloads, or a tab the user pinned awake. Later possibly a game mode for
    any background program.
+
+## Buttons of your own (2026-12-17)
+
+A right click on an entry of the ⋮ menu puts it beside the button (again: takes it off); submenus too, their button
+opens them. A right click on a button takes it off, a drag moves it. Kept as `tools` in `web.toml`
+(`apps/web/src/pinned.rs`). Checked by the window test with a made-up pointer; not used with a real mouse yet.
+
+"This Site" left the ⋮ menu for the card under the shield (switches, browser disguise, place); a right click on a
+switch there pins it.

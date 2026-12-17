@@ -29,7 +29,7 @@ pub fn good_id(id: &str) -> bool {
 }
 
 fn known(name: &str) -> bool {
-    matches!(name, "storage.sync" | "models.syntax" | "notify" | "net.added" | "launcher.all")
+    matches!(name, "storage.sync" | "models.syntax" | "notify" | "net.added" | "launcher.all" | "assistant" | "assistant.commands" | "page.text" | "page.mark")
         || name.strip_prefix("net:").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') && h.contains('.'))
         || name.strip_prefix("data.read:").or_else(|| name.strip_prefix("data.write:")).is_some_and(good_id)
 }

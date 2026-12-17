@@ -4,6 +4,7 @@
 //! memrium_plugins install <dir>    take a package (plugin.toml and plugin.wasm) in
 //! memrium_plugins list             what is installed
 
+mod assistant;
 mod host;
 mod manifest;
 mod run;
@@ -30,12 +31,29 @@ fn now() -> u64 {
 }
 
 static LAST: AtomicU64 = AtomicU64::new(0);
+/// questions still with the assistant
+static BUSY: AtomicU64 = AtomicU64::new(0);
 
 fn one(host: &mut Host, stream: UnixStream) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut line = String::new();
     BufReader::new((&stream).take(1 << 20)).read_line(&mut line)?;
     let answer = match serde_json::from_str::<Ask>(&line) {
+        // the assistant takes minutes: it answers from a thread of its own, the others go on being served
+        Ok(Ask::Assist { plugin, question, picture, page }) => match host.may_assist(&plugin) {
+            Ok(commands) => {
+                std::thread::spawn(move || {
+                    BUSY.fetch_add(1, Ordering::Relaxed);
+                    let said = assistant::answer(&question, &picture, page.as_deref(), commands);
+                    BUSY.fetch_sub(1, Ordering::Relaxed);
+                    LAST.store(now(), Ordering::Relaxed);
+                    let mut out = &stream;
+                    let _ = writeln!(out, "{}", serde_json::to_string(&Answer::Said(said)).unwrap_or_default());
+                });
+                return Ok(());
+            }
+            Err(e) => Answer::Said(Err(e)),
+        },
         Ok(ask) => host.answer(ask),
         Err(e) => Answer::Failed(e.to_string()),
     };
@@ -55,7 +73,7 @@ fn serve() -> Result<(), String> {
     let at = path.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
-        if now().saturating_sub(LAST.load(Ordering::Relaxed)) > IDLE {
+        if BUSY.load(Ordering::Relaxed) == 0 && now().saturating_sub(LAST.load(Ordering::Relaxed)) > IDLE {
             let _ = std::fs::remove_file(&at);
             std::process::exit(0);
         }

@@ -106,6 +106,69 @@ pub enum Outcome {
     Open(String),
 }
 
+/// A command a browser extension puts in the menu.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Command {
+    pub plugin: String,
+    /// the extension's name
+    pub name: String,
+    pub id: String,
+    pub label: String,
+    pub key: Option<String>,
+    pub needs_card: bool,
+    /// it may ask to let the assistant run commands; whether the person let it
+    pub may_command: bool,
+    pub commands_on: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub colour: String,
+    pub text: String,
+}
+
+/// What happened in the browser, for an extension.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Input {
+    Command(String),
+    Area { title: String, url: String },
+    AreaFailed(String),
+    Answer(Result<String, String>),
+    Marked(u32),
+    Event(Event),
+    Closed,
+}
+
+/// A question for the person's assistant.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Question {
+    pub instructions: String,
+    pub message: String,
+    pub with_page: bool,
+}
+
+/// What an extension has the browser do (only what its permissions cover gets through).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Effect {
+    TakeArea,
+    RetakeArea,
+    Ask(Question),
+    Mark(Vec<Mark>),
+    ClearMarks,
+    Close,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Turn {
+    pub state: String,
+    pub view: Option<View>,
+    pub effects: Vec<Effect>,
+    pub copied: Option<String>,
+}
+
+/// How long the assistant may take, seconds.
+pub const PATIENCE: u64 = 240;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Ask {
     /// what the launcher sources offer for what was typed
@@ -116,6 +179,13 @@ pub enum Ask {
     Run { plugin: String, action: String, selection: String },
     Show { plugin: String, block: String },
     Handle { plugin: String, block: String, event: Event },
+    /// what browser extensions put in the menu
+    Commands,
+    Browser { plugin: String, state: String, input: Input },
+    /// the question of a `Effect::Ask`, with the picture and the page's text the browser kept
+    Assist { plugin: String, question: Question, picture: PathBuf, page: Option<PathBuf> },
+    /// the person's switch: may this extension's assistant run commands
+    AllowCommands { plugin: String, on: bool },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -127,6 +197,10 @@ pub enum Answer {
     Block(String),
     /// `block`: the whole new text of the block; none: the note stays as it is
     Shown { block: Option<String>, view: View, copied: Option<String> },
+    Commands(Vec<Command>),
+    Turn(Turn),
+    Said(Result<String, String>),
+    Done,
     /// there is no such extension, or it is switched off
     Absent(String),
     Failed(String),
@@ -138,7 +212,8 @@ pub fn socket() -> Option<PathBuf> {
 
 fn exchange(stream: UnixStream, ask: &Ask) -> Result<Answer, String> {
     let said = |e: std::io::Error| e.to_string();
-    stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(said)?;
+    let patience = if matches!(ask, Ask::Assist { .. }) { PATIENCE + 20 } else { 20 };
+    stream.set_read_timeout(Some(Duration::from_secs(patience))).map_err(said)?;
     let mut out = &stream;
     let line = serde_json::to_string(ask).map_err(|e| e.to_string())?;
     writeln!(out, "{line}").map_err(said)?;

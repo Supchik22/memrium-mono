@@ -14,6 +14,8 @@ pub enum Kind {
     Object,
     /// read the rectangle
     Text,
+    /// take the rectangle as a picture, for an extension
+    Area,
 }
 
 /// The pointer's part: what is wanted, and where it was pressed and is now (window logical px).
@@ -27,6 +29,8 @@ pub struct Aim {
 pub enum Got {
     Text(String),
     Picture { png: Vec<u8>, saved: Option<PathBuf> },
+    /// the rectangle as a file, for an extension
+    Area(PathBuf),
     Nothing(String),
 }
 
@@ -90,6 +94,22 @@ fn keep(png: &[u8]) -> Option<PathBuf> {
     Some(file)
 }
 
+/// The area as a picture in the runtime folder, for an extension that asked.
+fn keep_area(rgba: Vec<u8>, w: usize, h: usize) -> Got {
+    let dir = crate::extensions::folder();
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let file = dir.join(format!("area-{at}.png"));
+    let made = std::fs::create_dir_all(&dir).ok().and_then(|()| {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        image::RgbaImage::from_raw(w as u32, h as u32, rgba)?.save(&file).ok()
+    });
+    match made {
+        Some(()) => Got::Area(file),
+        None => Got::Nothing(chebrium::i18n::tr("The area's picture could not be saved").into_owned()),
+    }
+}
+
 fn cut_out(rgba: &[u8], w: usize, h: usize, at: [f32; 2]) -> Got {
     let found = helper().and_then(|mut v| {
         v.picture(rgba, w, h)?;
@@ -119,8 +139,10 @@ impl Web {
 
     pub(crate) fn aim(&mut self, kind: Kind) {
         self.capture.aim = Some(Aim { kind, from: None, to: [0.0; 2] });
-        if kind == Kind::Text {
-            self.said_of_capture(chebrium::i18n::tr("Drag over the text or the code").into_owned());
+        match kind {
+            Kind::Text => self.said_of_capture(chebrium::i18n::tr("Drag over the text or the code").into_owned()),
+            Kind::Area => self.said_of_capture(chebrium::i18n::tr("Drag over the area").into_owned()),
+            Kind::Object => {}
         }
     }
 
@@ -139,12 +161,21 @@ impl Web {
         let r = match kind {
             // the point, and how much picture there is around it is the whole of it
             Kind::Object => [px(from[0], page[0]), px(from[1], page[1]), 0.0, 0.0],
-            Kind::Text => [px(from[0].min(p[0]), page[0]), px(from[1].min(p[1]), page[1]), (p[0] - from[0]).abs() * scale, (p[1] - from[1]).abs() * scale],
+            Kind::Text | Kind::Area => [px(from[0].min(p[0]), page[0]), px(from[1].min(p[1]), page[1]), (p[0] - from[0]).abs() * scale, (p[1] - from[1]).abs() * scale],
         };
-        if kind == Kind::Text && (r[2] < 8.0 || r[3] < 8.0) {
+        if kind != Kind::Object && (r[2] < 8.0 || r[3] < 8.0) {
             return;
         }
         self.capture.asked = Some((kind, r));
+        if kind == Kind::Area {
+            self.extensions.last_area = Some(r);
+        }
+        self.tell(format_args!("snap"));
+    }
+
+    /// The same rectangle of the page, taken again (the page may be another by now).
+    pub(crate) fn retake(&mut self, r: [f32; 4]) {
+        self.capture.asked = Some((Kind::Area, r));
         self.tell(format_args!("snap"));
     }
 
@@ -153,7 +184,9 @@ impl Web {
         let Some((kind, r)) = self.capture.asked.take() else { return };
         let (w, h) = (w as usize, h as usize);
         let Some(bgra) = bgra.filter(|b| w > 0 && b.len() == w * h * 4) else {
-            return self.said_of_capture(chebrium::i18n::tr("The page's picture could not be taken").into_owned());
+            let why = chebrium::i18n::tr("The page's picture could not be taken").into_owned();
+            self.extension_area_failed(&why);
+            return self.said_of_capture(why);
         };
         self.said_of_capture(chebrium::i18n::tr("Looking…").into_owned());
         let (say, got) = channel();
@@ -163,6 +196,10 @@ impl Web {
             let found = match kind {
                 Kind::Text => match crop(&bgra, w, h, r) {
                     Some((rgba, cw, ch)) => read(&rgba, cw, ch),
+                    None => Got::Nothing(String::new()),
+                },
+                Kind::Area => match crop(&bgra, w, h, r) {
+                    Some((rgba, cw, ch)) => keep_area(rgba, cw, ch),
                     None => Got::Nothing(String::new()),
                 },
                 Kind::Object => match crop(&bgra, w, h, [0.0, 0.0, w as f32, h as f32]) {
@@ -191,14 +228,18 @@ impl Web {
                 let place = saved.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
                 self.said_of_capture(chebrium::i18n::trf("The cut-out is copied {}", &[place]));
             }
-            Got::Nothing(why) => self.said_of_capture(why),
+            Got::Area(file) => self.extension_area(file),
+            Got::Nothing(why) => {
+                self.extension_area_failed(&why);
+                self.said_of_capture(why);
+            }
         }
         host.redraw = true;
     }
 
     /// The rectangle being drawn.
     pub(crate) fn draw_aim(&self, ui: &mut Ui<'_>) {
-        let Some(Aim { kind: Kind::Text, from: Some(a), to: b }) = self.capture.aim else { return };
+        let Some(Aim { kind: Kind::Text | Kind::Area, from: Some(a), to: b }) = self.capture.aim else { return };
         let r = [a[0].min(b[0]), a[1].min(b[1]), (b[0] - a[0]).abs(), (b[1] - a[1]).abs()];
         ui.fill(r, 3.0, ui.accent, 0.22);
         for edge in [[r[0], r[1], r[2], 1.5], [r[0], r[1] + r[3] - 1.5, r[2], 1.5], [r[0], r[1], 1.5, r[3]], [r[0] + r[2] - 1.5, r[1], 1.5, r[3]]] {
@@ -221,7 +262,7 @@ mod tests {
         match read(&rgba, w, h) {
             Got::Text(t) => println!("read: {t:?}"),
             Got::Nothing(why) => println!("read nothing: {why}"),
-            Got::Picture { .. } => {}
+            _ => {}
         }
         let cut = helper().and_then(|mut v| {
             v.picture(&rgba, w, h)?;

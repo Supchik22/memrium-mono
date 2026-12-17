@@ -1,6 +1,13 @@
 # Memrium extensions
 
-**Status, 2026-12-15:** a second extension point works: **launcher sources** (`plugins/emoji`: type `emoji cat`, pick the
+**Status, 2026-12-16:** a third extension point works: **the browser** (`plugins/ask-claude`, what used to be built
+into it). A browser extension declares `extends = ["browser"]` and exports `commands` and `handle`; it gets no page by
+itself: the person runs its command and drags over an area, the program keeps the picture, and the extension may have it
+handed to the person's assistant (`claude -p`, run by the host), mark words on the page, and draw a card (a field,
+text, buttons). The switch that lets the assistant run commands is the person's, kept by the host; the extension cannot
+turn it on. Build with `plugins/ask-claude/build.sh`, then `memrium_plugins install plugins/ask-claude/target/package`.
+
+**Before that, 2026-12-15:** a second extension point works: **launcher sources** (`plugins/emoji`: type `emoji cat`, pick the
 result, the picture is copied). A source declares `extends = ["launcher"]` and a `keyword`; without `launcher.all` the
 host passes it only what follows its keyword, and an `open` outcome is honoured only for an https host named in a
 `net:` permission. The launcher asks in the background (`shell/src/plugsearch.rs`) and shows the rows as
@@ -86,6 +93,10 @@ itself**. The host enforces all of it: an extension has no way to reach anything
 | `net:<host>` | HTTPS requests to that host, named by the author (the person may add others, below) |
 | `storage.sync` | its storage is carried between the computer and the phone |
 | `models.syntax` | the host parses sentences for it with a model |
+| `assistant` | what the person hands it (an area of a page) goes to their assistant, which answers |
+| `assistant.commands` | the card gets a switch, off at first, letting that assistant run commands |
+| `page.text` | the text of the whole page goes to the assistant beside the area |
+| `page.mark` | it highlights words on the page |
 | `notify` | notifications, a few an hour at most |
 
 ### Asked at the moment of first use: once, always or never
@@ -128,7 +139,7 @@ device.
 - A grant is per device: what is allowed on the computer can be switched off on the phone.
 
 Not in version 1: files (later only as "the file the person picked"), reading the clipboard, reading a whole note,
-anything in the browser.
+anything in the browser beyond the area a person drags over (and `page.text`, `page.mark`).
 
 ```toml
 [[permission]]

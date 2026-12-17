@@ -20,6 +20,15 @@ mod launch {
     });
 }
 
+mod browse {
+    wasmtime::component::bindgen!({
+        path: "../wit",
+        world: "browser-extension",
+        with: { "memrium:plugin/host": super::memrium::plugin::host, "memrium:plugin/types": super::memrium::plugin::types },
+    });
+}
+
+use browse::exports::memrium::plugin::browser as b;
 use exports::memrium::plugin::notes::Shown;
 use memrium::plugin::types as w;
 
@@ -136,12 +145,16 @@ fn content(c: w::Content) -> p::Content {
 
 /// What the extension returned, as a program takes it; a tree that points outside itself is refused.
 fn view(shown: Shown) -> std::result::Result<p::View, String> {
-    let n = shown.view.nodes.len() as u32;
+    tree(shown.view, shown.read_only)
+}
+
+fn tree(shown: w::View, read_only: bool) -> std::result::Result<p::View, String> {
+    let n = shown.nodes.len() as u32;
     // (children come after their parent: no loops)
-    if n == 0 || n > 2000 || shown.view.nodes.iter().enumerate().any(|(i, x)| x.children.iter().any(|c| *c <= i as u32 || *c >= n)) {
+    if n == 0 || n > 2000 || shown.nodes.iter().enumerate().any(|(i, x)| x.children.iter().any(|c| *c <= i as u32 || *c >= n)) {
         return Err("the extension drew a broken tree".into());
     }
-    Ok(p::View { nodes: shown.view.nodes.into_iter().map(|x| p::Node { id: x.id, content: content(x.content), children: x.children }).collect(), read_only: shown.read_only })
+    Ok(p::View { nodes: shown.nodes.into_iter().map(|x| p::Node { id: x.id, content: content(x.content), children: x.children }).collect(), read_only })
 }
 
 fn event(e: &p::Event) -> w::Event {
@@ -210,6 +223,58 @@ impl Runner {
             .take(MAX_HITS)
             .map(|h| p::Hit { plugin: plugin.to_string(), id: cut(h.id, 200), title: cut(h.title, 200), subtitle: h.subtitle.map(|t| cut(t, 200)), icon: h.icon.map(|t| cut(t, 60)) })
             .collect())
+    }
+
+    fn start_browser(&self, x: &Loaded, pressing: bool) -> Result<(Wasm<Reach>, browse::BrowserExtension)> {
+        let mut store = self.wasm(x, pressing);
+        let mut linker = Linker::new(&self.engine);
+        browse::BrowserExtension::add_to_linker::<_, HasSelf<Reach>>(&mut linker, |r| r)?;
+        let guest = browse::BrowserExtension::instantiate(&mut store, &x.component, &linker)?;
+        Ok((store, guest))
+    }
+
+    /// The commands of a browser extension: (id, label, key, only with its card).
+    pub fn commands(&self, x: &Loaded) -> Result<Vec<(String, String, Option<String>, bool)>> {
+        let (mut s, g) = self.start_browser(x, false)?;
+        let cut = |t: String| t.chars().take(80).collect::<String>();
+        Ok(g.memrium_plugin_browser().call_commands(&mut s)?.into_iter().take(MAX_HITS).map(|c| (cut(c.id), cut(c.label), c.key.map(cut), c.needs_card)).collect())
+    }
+
+    /// One turn of a browser extension. Effects it has no permission for are dropped.
+    pub fn turn(&self, x: &Loaded, state: &str, input: &p::Input) -> Result<std::result::Result<p::Turn, String>> {
+        let has = |name: &str| x.granted.iter().any(|g| g == name);
+        let pressing = matches!(input, p::Input::Event(p::Event::Pressed(_)));
+        let input = match input.clone() {
+            p::Input::Command(c) => b::Input::Command(c),
+            p::Input::Area { title, url } => b::Input::Area(b::Page { title, url }),
+            p::Input::AreaFailed(e) => b::Input::AreaFailed(e),
+            p::Input::Answer(a) => b::Input::Answer(a),
+            p::Input::Marked(n) => b::Input::Marked(n),
+            p::Input::Event(e) => b::Input::Event(event(&e)),
+            p::Input::Closed => b::Input::Closed,
+        };
+        let (mut s, g) = self.start_browser(x, pressing)?;
+        let t = g.memrium_plugin_browser().call_handle(&mut s, state, &input)?;
+        let copied = s.data_mut().copied.take();
+        let cut = |t: String, n: usize| t.chars().take(n).collect::<String>();
+        let effects = t
+            .effects
+            .into_iter()
+            .take(8)
+            .filter_map(|e| match e {
+                b::Effect::TakeArea => Some(p::Effect::TakeArea),
+                b::Effect::RetakeArea => Some(p::Effect::RetakeArea),
+                b::Effect::Ask(q) => has("assistant").then(|| p::Effect::Ask(p::Question { instructions: cut(q.instructions, 4000), message: cut(q.message, 4000), with_page: q.with_page && has("page.text") })),
+                b::Effect::Mark(m) => has("page.mark").then(|| p::Effect::Mark(m.into_iter().take(60).map(|m| p::Mark { colour: cut(m.colour, 20), text: cut(m.text, 300) }).collect())),
+                b::Effect::ClearMarks => has("page.mark").then_some(p::Effect::ClearMarks),
+                b::Effect::Close => Some(p::Effect::Close),
+            })
+            .collect();
+        Ok(match t.view.map(|v| tree(v, false)).transpose() {
+            Ok(view) if t.state.len() <= 256 * 1024 => Ok(p::Turn { state: t.state, view, effects, copied }),
+            Ok(_) => Err("the extension keeps too much".into()),
+            Err(e) => Err(e),
+        })
     }
 
     /// An `open` of an address the extension has no right to reach becomes nothing.

@@ -179,3 +179,69 @@ world launcher-extension {
     import host;
     export launcher;
 }
+
+/// Exported by an extension of the browser. It holds nothing between calls: the program keeps `state` for it. It sees
+/// no page by itself: the person runs a command, drags over an area, and the program keeps the picture; the extension
+/// only asks for it to be handed to the assistant.
+interface browser {
+    use types.{view, event};
+
+    record command {
+        id: string,
+        label: string,
+        /// such as `Ctrl+Shift+A`
+        key: option<string>,
+        /// offered only while the extension's card is open
+        needs-card: bool,
+    }
+
+    record page { title: string, url: string }
+
+    record mark { colour: string, text: string }
+
+    record question {
+        instructions: string,
+        message: string,
+        /// the page's text goes along with the picture (permission `page.text`)
+        with-page: bool,
+    }
+
+    variant input {
+        command(string),
+        area(page),
+        area-failed(string),
+        answer(result<string, string>),
+        /// in how many places the marks were painted
+        marked(u32),
+        event(event),
+        closed,
+    }
+
+    variant effect {
+        /// the person drags over an area; `area` comes when its picture is kept
+        take-area,
+        /// the same rectangle anew
+        retake-area,
+        /// permission `assistant`; `answer` comes
+        ask(question),
+        /// permission `page.mark`
+        mark(list<mark>),
+        clear-marks,
+        close,
+    }
+
+    record turn {
+        state: string,
+        /// the card; none: there is no card
+        view: option<view>,
+        effects: list<effect>,
+    }
+
+    commands: func() -> list<command>;
+    handle: func(state: string, input: input) -> turn;
+}
+
+world browser-extension {
+    import host;
+    export browser;
+}

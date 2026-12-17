@@ -1,5 +1,6 @@
 //! Memrium Web (prototype): pages of WPE WebKit in a chebrium window. See `web/WEB.md`.
 
+mod extensions;
 mod capture;
 mod desks;
 mod phonecode;
@@ -22,6 +23,7 @@ mod sound;
 mod store;
 mod sync;
 mod tabs;
+mod pinned;
 mod toolbar;
 mod watch;
 mod zoom;
@@ -74,6 +76,7 @@ mod cmd {
     pub const WATCH: u32 = 54;
     pub const READ_AREA: u32 = 55;
     pub const CUT_OBJECT: u32 = 56;
+    pub const EXTENSION: u32 = 300;
     pub const WATCH_OPEN: u32 = 30_000;
     pub const WATCH_STOP: u32 = 40_000;
     pub const INSTALL: u32 = 53;
@@ -200,6 +203,8 @@ struct Web {
     closed: Vec<String>,
     /// the menu of the button with three dots, while open
     menu: Option<PopMenu>,
+    /// the button of the toolbar's own that is held
+    tool_held: Option<pinned::Held>,
     show_marks: bool,
     icons: icons::Icons,
     /// text a page put on the clipboard, to be handed to the system
@@ -218,6 +223,8 @@ struct Web {
     pip_asked: Option<u32>,
     watches: watch::Watches,
     capture: capture::Capture,
+    /// what browser extensions add: commands, their card, what they have the browser do
+    extensions: extensions::Extensions,
     phone_code: phonecode::PhoneCode,
     /// the desktop shown, and the tab that was in front on each
     desk: u8,
@@ -239,6 +246,8 @@ struct Web {
     pasted: Option<u32>,
     /// the accent the engine was told, for selected text
     accent: Option<[u8; 3]>,
+    /// the theme's ground, ink and accent, as the engine was last told
+    palette: Option<[u8; 9]>,
     zooms: zoom::Zooms,
     /// wheel turned with Ctrl, not yet a step of zoom
     wheel: f32,
@@ -272,7 +281,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -620,7 +629,7 @@ impl Web {
         let mut weighed = false;
         let mut snapped = None;
         let (mut picks, mut checks) = (Vec::new(), Vec::new());
-        let (mut fulls, mut pips, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut fulls, mut pips, mut sounds, mut page_texts, mut marked) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         while let Ok(s) = e.said.try_recv() {
             heard = true;
             match s {
@@ -697,6 +706,8 @@ impl Web {
                     }
                 }
                 Said::Fullscreen(tab, on) => fulls.push((tab, on)),
+                Said::PageText(_, text) => page_texts.push(text),
+                Said::Marked(_, n) => marked.push(n),
                 Said::PipFrame { tab, w, h } => {
                     let data = e.take_pip_frame(w, h);
                     if let (Some(data), Some(p)) = (data, self.pip.as_mut().filter(|p| p.tab == tab)) {
@@ -734,6 +745,12 @@ impl Web {
         }
         for (n, text) in checks {
             self.watch_read(n, &text);
+        }
+        for text in page_texts {
+            self.extension_page_text(text);
+        }
+        for n in marked {
+            self.extension_marked(n);
         }
         if let Some((data, w, h)) = snapped {
             self.snapped(data, w, h);
@@ -836,6 +853,7 @@ impl Web {
             id if self.watch_command(id) => {}
             cmd::READ_AREA => self.aim(capture::Kind::Text),
             cmd::CUT_OBJECT => self.aim(capture::Kind::Object),
+            id if (cmd::EXTENSION..cmd::EXTENSION + 100).contains(&id) => self.extension_command((id - cmd::EXTENSION) as usize),
             id if self.site_command(id) => {}
             cmd::OPEN_LINK | cmd::OPEN_IMAGE => {
                 let url = if id == cmd::OPEN_LINK { self.target.link.clone() } else { self.target.image.clone() };
@@ -1009,6 +1027,8 @@ impl App for Web {
         self.speak();
         self.desk = memrium_core::webtabs::desk();
         self.capture.waker = Some(waker.clone());
+        self.extensions.waker = Some(waker.clone());
+        self.extensions.load();
         // (nothing else may wake the program when a watched page's time comes)
         let minute = waker.clone();
         std::thread::spawn(move || loop {
@@ -1191,6 +1211,11 @@ impl App for Web {
             (false, true, _, Keysym::Right) => Some(cmd::FORWARD),
             _ => None,
         };
+        let chosen = chosen.or_else(|| {
+            let enter = matches!(event.keysym, Keysym::Return | Keysym::KP_Enter);
+            let n = self.extensions.commands.iter().position(|c| c.key.as_deref().is_some_and(|k| extensions::key_is(k, m.ctrl, m.shift, m.alt, event.raw_code, enter)))?;
+            Some(cmd::EXTENSION + n as u32)
+        });
         if let Some(c) = chosen {
             self.command(c, host);
             return true;
@@ -1226,6 +1251,22 @@ impl App for Web {
                 self.close_find();
                 host.redraw = true;
                 return true;
+            }
+        }
+        // an extension's card: Enter sends what was typed, Esc puts it away
+        if self.extensions.typing() {
+            match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    self.extension_submit();
+                    host.redraw = true;
+                    return true;
+                }
+                Keysym::Escape => {
+                    self.extension_close();
+                    host.redraw = true;
+                    return true;
+                }
+                _ => {}
             }
         }
         if self.typing && m.alt && matches!(event.keysym, Keysym::Return | Keysym::KP_Enter) {
@@ -1265,7 +1306,7 @@ impl App for Web {
             host.redraw = true;
             return true;
         }
-        if self.typing || self.in_own_page() || self.want_address || self.find.as_ref().is_some_and(|f| f.typing || f.focus) {
+        if self.typing || self.in_own_page() || self.want_address || self.find.as_ref().is_some_and(|f| f.typing || f.focus) || self.extensions.typing() {
             return false;
         }
         // the engine has a clipboard of its own: before a paste it is given what the system's holds
@@ -1297,7 +1338,7 @@ impl App for Web {
         if self.ask.is_some() {
         } else if self.pasted == Some(event.raw_code + 8) {
             self.pasted = None;
-        } else if !self.typing && !self.in_own_page() && !self.find.as_ref().is_some_and(|f| f.typing) {
+        } else if !self.typing && !self.in_own_page() && !self.find.as_ref().is_some_and(|f| f.typing) && !self.extensions.typing() {
             self.tell(format_args!("key 0 {} {} {}", event.raw_code + 8, page_symbol(event, m), mods(m)));
         }
     }
@@ -1326,6 +1367,11 @@ impl App for Web {
             return false;
         }
         if let Some(r) = self.find.as_ref().map(|f| f.rect) {
+            if !matches!(ev.kind, PointerKind::Release { .. }) && ev.pos[0] >= r[0] && ev.pos[0] < r[0] + r[2] && ev.pos[1] >= r[1] && ev.pos[1] < r[1] + r[3] {
+                return false;
+            }
+        }
+        if let Some(r) = self.extensions.panel.as_ref().map(|p| p.rect) {
             if !matches!(ev.kind, PointerKind::Release { .. }) && ev.pos[0] >= r[0] && ev.pos[0] < r[0] + r[2] && ev.pos[1] >= r[1] && ev.pos[1] < r[1] + r[3] {
                 return false;
             }
@@ -1467,6 +1513,16 @@ impl App for Web {
             self.accent = Some(accent);
             self.tell(format_args!("accent {} {} {}", accent[0], accent[1], accent[2]));
         }
+        // (the theme's own, not the header's tint)
+        let mut palette = [0u8; 9];
+        for (to, v) in palette.iter_mut().zip([usual.bar, ui.ink, ui.accent].iter().flatten()) {
+            *to = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        if self.palette != Some(palette) && self.engine.is_some() {
+            self.palette = Some(palette);
+            let p = palette;
+            self.tell(format_args!("palette {} {} {} {} {} {} {} {} {}", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]));
+        }
 
         // the page
         self.page = [0.0, top, w, (h - top).max(1.0)];
@@ -1541,7 +1597,7 @@ impl App for Web {
             ui.text_raw(10.0, h - 7.0, &t, 12.5, false, ink, 0.8, Align::Left);
         }
         self.offered_list(ui);
-        if self.menu.is_none() && self.inside(ui.mouse).is_some() && !ui.hit(self.list) && !self.find.as_ref().is_some_and(|f| ui.hit(f.rect)) {
+        if self.menu.is_none() && self.inside(ui.mouse).is_some() && !ui.hit(self.list) && !self.find.as_ref().is_some_and(|f| ui.hit(f.rect)) && !self.extensions.panel.as_ref().is_some_and(|p| ui.hit(p.rect)) {
             host.cursor = Some(match t.over.as_str() {
                 "link" => Cursor::Pointer,
                 "text" => Cursor::Text,
@@ -1551,6 +1607,7 @@ impl App for Web {
         self.find_bar(ui, w, top);
         self.noted_card(ui, size, host);
         self.code_card(ui, size, host);
+        self.extension_panel(ui, size, host);
         self.draw_aim(ui);
         self.draw_notice(ui, size, host);
         if let Some((at, said)) = self.hint.take() {
@@ -1568,8 +1625,14 @@ impl App for Web {
             menu.solid = covered;
             let out = menu.draw(ui, held, size);
             host.redraw = true;
+            let marked = menu.marked.take();
             if out != Outcome::Open {
                 self.menu = None;
+            }
+            if let Some(item) = marked {
+                if self.pin(&item) {
+                    self.menu = None;
+                }
             }
             if let Outcome::Chosen(id) = out {
                 self.command(id, host);
@@ -1722,6 +1785,74 @@ mod window_tests {
         assert!(r.app.page_full);
         r.app.page_says_full(id, false);
         assert!(!r.app.page_full && !r.app.tabs.current().full);
+    }
+
+    /// Entries of the menu go beside its button by the right button, are pressed there, move by a drag and come off.
+    #[test]
+    fn menu_entries_are_pinned_pressed_moved_and_taken_off() {
+        for (panel, dark) in [(false, false), (true, true)] {
+            let mut r = Rig::new(dark, Sheet::memrium());
+            r.app.prefs.layout = if panel { "panel" } else { "rows" }.into();
+            r.app.apply_prefs();
+            for id in [cmd::NEW_TAB, cmd::BOOKMARK, cmd::FIND] {
+                assert!(r.app.pin(&Item::new(id, "x")));
+            }
+            assert!(!r.app.pin(&Item::new(cmd::QUIT, "Quit")), "not one for the toolbar");
+            r.app.notice = None;
+            r.settle();
+            r.shot(&format!("pins-{panel}.png"));
+            // where the three are: beside the menu's button
+            let (dots, cy) = if panel { (1076.0, r.app.tabs.panel.height / 2.0) } else { (1076.0, tabs::STRIP + 21.0) };
+            let step = if panel { 22.0 } else { 34.0 };
+            let at = |i: usize| [dots - step - (2 - i) as f32 * 34.0, cy];
+            r.click(at(0));
+            assert_eq!(r.app.tabs.list.len(), 2, "New Tab pressed");
+            // a drag moves it, and is no press
+            r.state.pointer_move(at(0));
+            r.frame();
+            r.state.pointer_down(at(0));
+            r.frame();
+            r.state.pointer_move(at(2));
+            r.frame();
+            r.frame();
+            r.state.pointer_up();
+            r.frame();
+            assert_eq!(r.app.prefs.tools, ["bookmark", "find", "new-tab"]);
+            assert_eq!(r.app.tabs.list.len(), 2, "a drag opens nothing");
+            r.state.pointer_move(at(1));
+            r.frame();
+            r.state.pointer_right_down(at(1));
+            r.frame();
+            r.settle();
+            assert_eq!(r.app.prefs.tools, ["bookmark", "new-tab"]);
+            // a submenu's button opens it
+            assert!(r.app.pin(&Item::parent("Zoom", vec![Item::new(cmd::ZOOM_IN, "Zoom In")])));
+            r.app.notice = None;
+            r.settle();
+            r.click(at(2));
+            r.settle();
+            assert!(r.app.menu.is_some(), "Zoom opened");
+            r.shot(&format!("pins-open-{panel}.png"));
+            // and in the menu itself, the right button on an entry pins it
+            r.app.menu = Some(PopMenu::new([700.0, 90.0], r.app.main_menu()));
+            r.settle();
+            let new_tab = [730.0, 90.0 + popmenu::PAD + popmenu::ROW / 2.0];
+            r.state.pointer_move(new_tab);
+            r.frame();
+            r.state.pointer_right_down(new_tab);
+            r.frame();
+            assert!(r.app.menu.is_none());
+            assert_eq!(r.app.prefs.tools, ["bookmark", "zoom"], "New Tab was there: taken off");
+        }
+    }
+
+    #[test]
+    fn the_sites_switches_are_under_the_shield() {
+        let mut r = Rig::new(true, Sheet::memrium());
+        r.app.prefs_file = None;
+        r.app.shield.open = true;
+        r.settle();
+        r.shot("shield.png");
     }
 
     #[test]

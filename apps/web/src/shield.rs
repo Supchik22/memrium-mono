@@ -1,6 +1,11 @@
 //! The shield: ads and trackers blocked by WebKit's content rules, made here from the public filter lists with Brave's
 //! parser (`adblock`); the button in the address pill, its panel, and switching it off for a site.
 
+use chebrium::draw::Align;
+use crate::sites::{AGENTS, PLACES, SWITCHES};
+use chebrium::appmenu::Item;
+use chebrium::popmenu::PopMenu;
+use chebrium::widgets;
 use crate::Web;
 use adblock::lists::{FilterSet, ParseOptions};
 use chebrium::app::{Host, Waker};
@@ -275,12 +280,20 @@ impl Web {
             here: bool,
             everywhere: bool,
             update: bool,
+            /// the site's switches, the one the right button was on, and the list asked for (which, where)
+            site: [bool; SWITCHES.len()],
+            pin: Option<usize>,
+            list: Option<(usize, [f32; 2])>,
         }
-        let width = 340.0f32.min(w - 16.0);
+        let width = 360.0f32.min(w - 16.0);
         let x = (self.shield.button[0] + self.shield.button[2] / 2.0 - width + 40.0).clamp(8.0, (w - width - 8.0).max(8.0));
         let everywhere = self.prefs.block_ads;
         let on_here = everywhere && !left_alone(&self.prefs.unblocked, &here);
-        let mut edit = Edit { here: on_here, everywhere, update: false };
+        let mut rules = self.rules_here();
+        let site: [bool; SWITCHES.len()] = std::array::from_fn(|n| *rules.switch(n));
+        let mut edit = Edit { here: on_here, everywhere, update: false, site, pin: None, list: None };
+        let agent = AGENTS.iter().find(|a| a.0 == rules.agent).map_or(AGENTS[0].1, |a| a.1);
+        let place = PLACES.iter().find(|p| p.0 == rules.place).map_or("As It Is", |p| p.0);
         let icon = layout::custom(26.0, 34.0, move |ui, r, _: &mut Edit| {
             let (ink, accent) = (ui.ink, ui.accent);
             ui.glyph(r[0] + 12.0, r[1] + 17.0, 22.0, if on_here { "shield-check" } else { "shield-off" }, if on_here { accent } else { ink }, if on_here { 1.0 } else { 0.55 });
@@ -290,10 +303,38 @@ impl Web {
         if !self.shield.busy() {
             last.push(layout::button("Update", |e: &mut Edit| e.update = true));
         }
+        // a switch of the site; the right button on its line puts it on the toolbar
+        let switches = SWITCHES.iter().enumerate().map(|(n, title)| {
+            let words = layout::custom(0.0, 28.0, move |ui, r, e: &mut Edit| {
+                let ink = ui.ink;
+                ui.text(r[0], r[1] + r[3] / 2.0 + 4.7, title, 13.0, false, ink, 0.95, Align::Left);
+                if ui.right_click && ui.hit([r[0], r[1], width - 28.0, r[3]]) {
+                    e.pin = Some(n);
+                }
+            });
+            layout::row(vec![words.fill(), layout::toggle(move |e: &mut Edit| &mut e.site[n])]).height(28.0)
+        });
+        // a line that opens a list of choices
+        let lists = [("Say the Browser Is", agent), ("Say We Are In", place)].into_iter().enumerate().map(|(n, (title, now))| {
+            layout::custom(0.0, 28.0, move |ui, r, e: &mut Edit| {
+                let (ink, over) = (ui.ink, ui.hit(r));
+                widgets::list_row(ui, r, ui.corner(8.0), 0x7eb0_51e0 + n as u64, over, false);
+                let y = r[1] + r[3] / 2.0 + 4.7;
+                ui.text(r[0], y, title, 13.0, false, ink, 0.95, Align::Left);
+                ui.text(r[0] + r[2] - 20.0, y, now, 12.5, false, ink, 0.55, Align::Right);
+                ui.glyph(r[0] + r[2] - 8.0, r[1] + r[3] / 2.0, 13.0, "chevron-right", ink, 0.55);
+                if over && ui.click {
+                    e.list = Some((n, [r[0] + r[2] - 190.0, r[1] + r[3] + 2.0]));
+                }
+            })
+        });
+        let site_lines = layout::column(switches.chain(lists).collect()).gap(1.0);
         let mut page = layout::column(vec![
             layout::row(vec![icon, words.fill()]),
             layout::switch_row("Block on this site", |e: &mut Edit| &mut e.here),
             layout::switch_row("Block on all sites", |e: &mut Edit| &mut e.everywhere),
+            layout::separator(),
+            site_lines,
             layout::separator(),
             layout::row(last),
         ])
@@ -311,6 +352,21 @@ impl Web {
         drop(page);
         if edit.update {
             self.shield.refresh(true);
+        }
+        if let Some(n) = edit.pin {
+            self.pin(&Item::new(crate::cmd::SWITCH + n as u32, SWITCHES[n]));
+            host.redraw = true;
+        }
+        if let Some((n, at)) = edit.list {
+            // (the lists of the site's menu: the two submenus at its end)
+            if let Some(list) = self.site_menu().into_iter().filter(|i| i.nests()).nth(n) {
+                self.menu = Some(PopMenu::new(at, list.sub));
+                host.redraw = true;
+            }
+        }
+        if let Some(n) = (0..SWITCHES.len()).find(|&n| edit.site[n] != site[n]) {
+            self.flip_switch(n);
+            host.redraw = true;
         }
         if edit.everywhere != everywhere {
             self.set_shield(None, edit.everywhere);

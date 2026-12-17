@@ -18,6 +18,7 @@
 //! }
 //! ```
 //! Keys go to [`PopMenu::key`] first while it is open (Esc, arrows, Enter).
+//! A right press on an entry leaves the menu open and is told in [`PopMenu::marked`] (the browser pins entries so).
 
 use crate::appmenu::Item;
 use crate::draw::Align;
@@ -129,6 +130,9 @@ pub struct PopMenu {
     /// where it was opened (the top-left corner, moved in when it would leave the window)
     pub at: [f32; 2],
     pub items: Vec<Item>,
+    /// the entry the right button went down on in the last `draw` (the menu stays open): for a program that does
+    /// something of its own with it, as putting it on a toolbar
+    pub marked: Option<Item>,
     /// the submenu open at each depth: an index into that level's entries
     open: Vec<usize>,
     /// the keyboard's row in the deepest panel
@@ -150,7 +154,7 @@ impl PopMenu {
     pub fn new(at: [f32; 2], items: Vec<Item>) -> PopMenu {
         let mut pop = Spring::new(0.0, 1100.0, 0.85);
         pop.target = 1.0;
-        PopMenu { solid: false, at, items, open: Vec::new(), cursor: None, strip: 0, pop, sub_pop: Spring::new(1.0, 1500.0, 0.8), glides: Vec::new(), rects: Vec::new(), keyed: None, fresh: true }
+        PopMenu { solid: false, at, items, marked: None, open: Vec::new(), cursor: None, strip: 0, pop, sub_pop: Spring::new(1.0, 1500.0, 0.8), glides: Vec::new(), rects: Vec::new(), keyed: None, fresh: true }
     }
 
     /// Something in it still moves: ask for another frame.
@@ -275,6 +279,7 @@ impl PopMenu {
         ui.double = held.double;
         ui.scroll = held.scroll;
         self.fresh = false;
+        self.marked = None;
         let dt = ui.dt();
         self.pop.update(dt);
         self.sub_pop.update(dt);
@@ -376,6 +381,9 @@ impl PopMenu {
             }
             let hov = mouse_here && inside(ui.mouse, row);
             if hov {
+                if ui.right_click && !it.inline {
+                    self.marked = Some(it.clone());
+                }
                 // the pointer decides which submenu is open from this panel
                 if self.open.len() > depth && self.open[depth] != i || self.open.len() > depth + 1 {
                     self.open.truncate(depth);

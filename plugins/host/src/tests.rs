@@ -84,3 +84,43 @@ fn emoji_answers_only_to_its_keyword_and_copies() {
     assert!(matches!(host.answer(Ask::Actions), Answer::Actions(a) if a.is_empty()));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn ask_claude_takes_an_area_asks_and_marks() {
+    use memrium_core::plugins::{Effect, Input, Turn};
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ask-claude/target/package");
+    if !built.join("plugin.wasm").exists() {
+        eprintln!("skipped: plugins/ask-claude is not built");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("memrium-plugins-claude-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let to = root.join("plugins/ask-claude");
+    std::fs::create_dir_all(&to).unwrap();
+    for name in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(built.join(name), to.join(name)).unwrap();
+    }
+    let mut host = Host::new(root.join("plugins"), root.join("data")).unwrap();
+    let id = || "ask-claude".to_string();
+    let Answer::Commands(commands) = host.answer(Ask::Commands) else { panic!() };
+    assert_eq!(commands.iter().map(|c| (c.id.as_str(), c.commands_on)).collect::<Vec<_>>(), [("ask", false), ("again", false)]);
+
+    let mut state = String::new();
+    let mut turn = |host: &mut Host, input: Input| -> Turn {
+        let Answer::Turn(t) = host.answer(Ask::Browser { plugin: id(), state: state.clone(), input }) else { panic!() };
+        state = t.state.clone();
+        t
+    };
+    assert_eq!(turn(&mut host, Input::Command("ask".into())).effects, [Effect::TakeArea]);
+    assert!(turn(&mut host, Input::Area { title: "T".into(), url: "https://e.org/".into() }).view.is_some());
+    let asked = turn(&mut host, Input::Event(Event::Typed { node: 1, value: "Mark it".into() }));
+    assert!(matches!(&asked.effects[1], Effect::Ask(q) if q.with_page && q.message.contains("Mark it")));
+    let answered = turn(&mut host, Input::Answer(Ok("Yes.\n```marks\n[{\"colour\":\"green\",\"text\":\"a\"}]\n```".into())));
+    assert!(matches!(&answered.effects[0], Effect::Mark(m) if m.len() == 1));
+    assert_eq!(turn(&mut host, Input::Event(Event::Pressed(10))).copied.as_deref(), Some("Yes."));
+
+    assert_eq!(host.may_assist("ask-claude"), Ok(false));
+    host.answer(Ask::AllowCommands { plugin: id(), on: true });
+    assert_eq!(host.may_assist("ask-claude"), Ok(true));
+    let _ = std::fs::remove_dir_all(&root);
+}

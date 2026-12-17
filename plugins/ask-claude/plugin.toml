@@ -1,0 +1,21 @@
+id = "ask-claude"
+name = "Ask Claude"
+version = "0.1.0"
+api = "1"
+extends = ["browser"]
+
+[[permission]]
+name = "assistant"
+why = "To ask your Claude Code about the area you drag over."
+
+[[permission]]
+name = "assistant.commands"
+why = "So that Claude may run commands, when you switch that on in the card."
+
+[[permission]]
+name = "page.text"
+why = "So that Claude can read the whole page beside the picture."
+
+[[permission]]
+name = "page.mark"
+why = "To highlight words on the page when you ask for it."
