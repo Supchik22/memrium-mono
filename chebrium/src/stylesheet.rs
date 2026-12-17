@@ -796,13 +796,15 @@ mod tests {
     fn a_theme_says_how_much_of_the_accent_is_in_the_text() {
         let pink = [0.95, 0.30, 0.60];
         let chroma = |c: [f32; 3]| (c[0].max(c[1]).max(c[2])) - (c[0].min(c[1]).min(c[2]));
-        let (plain, warnings) = Sheet::parse("* { ink-tint: 0%; }");
+        let (tinted, warnings) = Sheet::parse("* { ink-tint: 100%; }");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!((plain.rules(true).ink_tint, Sheet::parse("").0.rules(true).ink_tint), (0.0, 1.0));
-        let neutral = crate::style::Style::new(true, pink).with_controls(crate::style::Controls::default());
-        let plain: &'static Sheet = Box::leak(Box::new(plain));
-        let tinted = crate::style::Style::new(true, pink).with_controls(plain.apply(crate::style::Controls::default()));
-        assert!(chroma(tinted.ink) < 0.01 && chroma(neutral.ink) > 0.03, "{:?} {:?}", tinted.ink, neutral.ink);
+        // Memrium Design, and what builds on it, writes in neutral ink
+        assert_eq!((tinted.rules(true).ink_tint, Sheet::parse("").0.rules(true).ink_tint), (1.0, 0.0));
+        let plain: &'static Sheet = Box::leak(Box::new(Sheet::parse("").0));
+        let neutral = crate::style::Style::new(true, pink).with_controls(plain.apply(crate::style::Controls::default()));
+        let tinted: &'static Sheet = Box::leak(Box::new(tinted));
+        let tinted = crate::style::Style::new(true, pink).with_controls(tinted.apply(crate::style::Controls::default()));
+        assert!(chroma(neutral.ink) < 0.01 && chroma(tinted.ink) > 0.03, "{:?} {:?}", neutral.ink, tinted.ink);
         crate::design::set_ink_tint(1.0);
     }
 

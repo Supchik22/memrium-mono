@@ -119,8 +119,16 @@ impl App for SettingsApp {
         let dark = ui.dark;
         // both beds are tinted by the accent, as the tabs' pill is: the rail's side a little deeper than the page
         let tone = chebrium::design::Tonal::new(ui.accent, dark);
-        ui.fill([0.0, 0.0, w, h], 0.0, tone.container, 1.0);
-        ui.fill([SIDEBAR, 0.0, w - SIDEBAR, h], 0.0, tone.surface, 1.0);
+        // (a style that names its window's colour, as Breeze does, has it: no accent in the beds then)
+        let (page, rail) = match &ui.style_rules().window_bg {
+            Some(c) => {
+                let page = ui.style_colour(c).0;
+                (page, page.map(|v| if dark { v + (1.0 - v) * 0.035 } else { v * 0.965 }))
+            }
+            None => (tone.surface, tone.container),
+        };
+        ui.fill([0.0, 0.0, w, h], 0.0, rail, 1.0);
+        ui.fill([SIDEBAR, 0.0, w - SIDEBAR, h], 0.0, page, 1.0);
         self.settings.chrome = Some(chrome::button_room(host));
         let (mut want_icons, mut actions) = (Vec::new(), Vec::new());
         let no_icon = |_: &str| None;

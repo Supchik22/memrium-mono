@@ -16,7 +16,7 @@
 }
 
 /* how round every control is: 0% nearly square, 100% pills */
-* { roundness: 75%; motion: 100%; ink-tint: 100%; }
+* { roundness: 75%; motion: 100%; ink-tint: 0%; }
 
 button               { background: alpha(text, 8%); color: text; }
 button:hover         { background: alpha(text, 14%); }

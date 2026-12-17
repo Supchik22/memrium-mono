@@ -48,6 +48,7 @@ mod boxes;
 pub mod find;
 pub mod fonts;
 pub mod form;
+#[cfg(feature = "app")]
 pub mod games;
 pub mod glide;
 pub mod glyphs;
