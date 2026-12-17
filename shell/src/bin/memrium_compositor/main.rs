@@ -8,6 +8,7 @@ mod damage;
 mod dock;
 mod dock_pin;
 mod tiles;
+mod tabs;
 mod disk_watch;
 mod pointer;
 mod pointer_hold;

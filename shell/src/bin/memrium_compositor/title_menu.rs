@@ -20,7 +20,7 @@ impl State {
             return Vec::new();
         }
         let Some(w) = self.wins.get(i) else { return Vec::new() };
-        if !w.mapped || w.or || w.deco != Deco::Server || w.fs.is_some() || w.ins[1] <= 0.0 {
+        if !w.mapped || w.or || w.grouped || w.deco != Deco::Server || w.fs.is_some() || w.ins[1] <= 0.0 {
             return Vec::new();
         }
         let menus = self.menus_at(self.menu_target_of(w));

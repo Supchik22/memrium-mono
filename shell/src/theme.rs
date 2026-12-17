@@ -1599,6 +1599,8 @@ pub struct Config {
     pub keys: crate::keys::KeyBinds,
     /// which desktops tile their windows by themselves
     pub tiling: crate::tiling::TilingPrefs,
+    /// a new window of a program that is already open joins it as a tab
+    pub window_tabs: bool,
     /// city for the weather in the widgets panel (empty = no weather, nothing is fetched)
     pub weather_city: String,
     /// monitors: which is the main one, where the others sit, scale, modes
@@ -1619,7 +1621,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { theme: "macos".into(), look: String::new(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), tiling: Default::default(), weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
+        Config { theme: "macos".into(), look: String::new(), overrides: toml::Table::new(), pinned: Vec::new(), desktop: Default::default(), input: Default::default(), screenshots: Default::default(), power: Default::default(), keys: Default::default(), tiling: Default::default(), window_tabs: false, weather_city: String::new(), display: Default::default(), desk_widgets: Vec::new(), language: "auto".into(), cc_tiles: Vec::new(), notifications: NotifyPrefs::default(), osd: OsdPrefs::default(), privacy: Default::default() }
     }
 }
 

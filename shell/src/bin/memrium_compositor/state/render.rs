@@ -208,7 +208,12 @@ impl State {
         };
         for (i, w) in self.wins.iter().enumerate() {
             // (in the overview the minimized have cards, with their titles)
-            if !w.mapped || (w.min_k.x > 0.985 && self.ov.x <= 0.001) || w.deco != Deco::Server {
+            if !w.mapped || (w.min_k.x > 0.985 && self.ov.x <= 0.001) || (w.deco != Deco::Server && !w.grouped) {
+                continue;
+            }
+            // tabs stand where the title would (a fullscreen window shows neither)
+            // (drawn after the loop: their lettering needs the renderer to itself)
+            if w.grouped || w.deco != Deco::Server {
                 continue;
             }
             let f = Self::frame_rect(w);
@@ -275,6 +280,14 @@ impl State {
             }
             panels.extend(self.renderer.label_panels(&labels));
             title_panels.insert(i, panels);
+        }
+
+        for i in 0..self.wins.len() {
+            let w = &self.wins[i];
+            if w.grouped && !w.tabbed && w.mapped && w.ins[1] > 0.0 {
+                let panels = self.tab_panels(i, Some(i) == focus);
+                title_panels.insert(i, panels);
+            }
         }
 
         let mut shells = Vec::new();

@@ -2144,12 +2144,13 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
         corners: &'s mut f32,
         shadow: f32,
         start: Option<DecoKind>,
+        tabs: &'s mut bool,
     }
     let before = ctx.theme.window.decoration;
     let custom = before == DecoKind::Custom;
     let (hides, max_controls, title_icon) = (ctx.theme.window.hide_title_max, ctx.theme.window.max_controls, ctx.theme.window.title_icon);
     let shadow = ctx.theme.window.shadow[0];
-    let mut st = S { w: &mut ctx.theme.window, corners: &mut ctx.theme.ui.corners, shadow, start: None };
+    let mut st = S { w: &mut ctx.theme.window, corners: &mut ctx.theme.ui.corners, shadow, start: None, tabs: &mut ctx.cfg.window_tabs };
     let decos = [(DecoKind::Mac, "Mac"), (DecoKind::Win11, "Win 11"), (DecoKind::Aero, "Aero"), (DecoKind::Minimal, "None"), (DecoKind::Custom, "Custom")];
     let sides = [(ButtonSide::Left, "Left"), (ButtonSide::Right, "Right")];
     let shapes = [(ButtonShape::Circle, "Circle"), (ButtonShape::Rounded, "Rounded"), (ButtonShape::Square, "Square"), (ButtonShape::Pill, "Pill"), (ButtonShape::Dot, "Dot"), (ButtonShape::Flat, "Flat"), (ButtonShape::Bar, "Bar")];
@@ -2231,6 +2232,13 @@ fn page_windows(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
         icon.push(slide("App icon size", 12.0..=26.0, " px", |s: &mut S| &mut s.w.title_icon_size));
     }
     groups.push(layout::group("APP ICON", icon));
+    groups.push(layout::group(
+        "TABS",
+        vec![
+            layout::switch_row("Open new windows of a program as tabs", |s: &mut S| &mut *s.tabs),
+            layout::note("Drop a window on the title bar of another one of the same program to join them; pull a tab out to part them."),
+        ],
+    ));
     groups.push(layout::note("Windows already open keep their frame until the next theme change."));
     show_page(ui, x, y, cw, "Windows", groups, &mut st);
 

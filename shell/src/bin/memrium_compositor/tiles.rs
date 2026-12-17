@@ -54,6 +54,7 @@ impl State {
         let w = &self.wins[idx];
         w.mapped
             && !w.or
+            && !w.tabbed
             && w.geo[2] > 0.0
             && self.config.tiling.on(w.ws)
             && !self.tiles.floating.contains(&w.id)
@@ -139,6 +140,31 @@ impl State {
             }
         }
         (hidden, least)
+    }
+
+    /// Window `new` is shown where `old` was (tabs): it takes over its tile.
+    pub fn tile_rename(&mut self, old: u64, new: u64) {
+        for t in self.tiles.trees.values_mut() {
+            t.rename(old, new);
+        }
+        if let Some(r) = self.tiles.given.remove(&old) {
+            self.tiles.given.insert(new, r);
+        }
+        if let Some(r) = self.tiles.home.remove(&old) {
+            self.tiles.home.insert(new, r);
+        }
+        if self.tiles.floating.remove(&old) {
+            self.tiles.floating.insert(new);
+        }
+        if self.tiles.last == Some(old) {
+            self.tiles.last = Some(new);
+        }
+    }
+
+    /// Window `id` went behind a tab: its tile is not its own any more.
+    pub fn tile_forget(&mut self, id: u64) {
+        self.tiles.given.remove(&id);
+        self.tiles.home.remove(&id);
     }
 
     /// Something else changed window `id` (a theme with other frames): the next sync places it anew.

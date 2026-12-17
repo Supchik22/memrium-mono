@@ -169,6 +169,9 @@ impl State {
             ins: [0.0; 4],
             mapped: false,
             content_dark: None,
+            grouped: false,
+            tabbed: false,
+            drop_hint: false,
             stamp,
         };
         win.x.target = x;

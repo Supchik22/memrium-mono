@@ -96,7 +96,7 @@ impl State {
     /// The cursor the shell wants at the pointer, if it has an opinion (`None`: leave it to the client under it).
     fn shell_cursor(&self) -> Option<Shape> {
         match &self.grab {
-            Some(Grab::Move { .. }) | Some(Grab::ShellMove { .. }) => return Some(Shape::Grabbing),
+            Some(Grab::Move { .. }) | Some(Grab::ShellMove { .. }) | Some(Grab::Tab { .. }) => return Some(Shape::Grabbing),
             Some(Grab::Resize { edges, .. }) | Some(Grab::ShellResize { edges, .. }) => return Some(Shape::for_edges(*edges)),
             None => {}
         }

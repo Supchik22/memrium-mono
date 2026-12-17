@@ -92,6 +92,7 @@ impl State {
         // the desktop widgets that are programs of their own: what is installed (read again at the next start)
         memrium_de::deskwidgets::set_ext(memrium_de::deskwidgets::discover());
         State {
+            tabs: Default::default(),
             dh: dh.clone(),
             renderer,
             compositor_state: CompositorState::new::<State>(dh),

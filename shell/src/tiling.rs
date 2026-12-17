@@ -302,6 +302,15 @@ impl Tree {
         self.root = self.root.take().and_then(|n| n.without(id));
     }
 
+    /// Another window takes the place of `old`.
+    pub fn rename(&mut self, old: u64, new: u64) {
+        if let Some(root) = &mut self.root {
+            if root.has(old) && !root.has(new) {
+                root.rename(old, new);
+            }
+        }
+    }
+
     /// Two windows trade places.
     pub fn swap(&mut self, a: u64, b: u64) {
         if let Some(root) = &mut self.root {

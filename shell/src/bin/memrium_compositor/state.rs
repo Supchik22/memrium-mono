@@ -252,6 +252,11 @@ pub struct Win {
     /// decoration insets around the client area: left, top, right, bottom
     pub ins: [f32; 4],
     pub mapped: bool,
+    /// one of several windows that share a place (`tabs.rs`), and whether it is hidden behind the one shown
+    pub grouped: bool,
+    pub tabbed: bool,
+    /// a window dragged over this one would join it
+    pub drop_hint: bool,
     /// the program's picture is dark along its top edge (None: not known, e.g. a GPU buffer we cannot read)
     pub content_dark: Option<bool>,
 }
@@ -270,7 +275,7 @@ impl Win {
             Placed::Tiled { titled } => !titled,
             _ => theme.window.hide_title_max,
         };
-        let bare = wants && self.restore.is_some() && self.deco == Deco::Server;
+        let bare = wants && self.restore.is_some() && self.deco == Deco::Server && !self.grouped;
         if dark.is_none() && !bare {
             return std::borrow::Cow::Borrowed(theme);
         }
@@ -514,12 +519,17 @@ pub enum Grab {
     /// resizing a shell window from an edge or corner (bits as in `Resize`); `start` is the frame when it began
     ShellResize { win: Sw, edges: u8, start_mouse: [f32; 2], start: [f32; 4] },
     Move { surf: WlSurface, off: [f32; 2], start: [f32; 2] },
+    /// a tab is held (`tabs.rs`)
+    Tab { id: u64, start: [f32; 2] },
     /// edges bitmask: 1 left, 2 right, 4 top, 8 bottom; `start` = frame (x, y, w, h)
     Resize { surf: WlSurface, edges: u8, start_mouse: [f32; 2], start: [f32; 4] },
 }
 
 pub enum Hit {
     Button(Btn),
+    /// a tab of window `.0`, and the close mark in it
+    Tab(u64),
+    TabClose(u64),
     Titlebar,
     Edge(u8),
     Content,
@@ -551,6 +561,8 @@ pub struct ShotSel {
 }
 
 pub struct State {
+    /// windows of one program as tabs (`tabs.rs`)
+    pub tabs: crate::tabs::Tabs,
     /// automatic tiling (`tiles.rs`)
     pub tiles: crate::tiles::Tiles,
     pub dh: DisplayHandle,
@@ -1420,6 +1432,10 @@ impl State {
             return idx;
         }
         self.wake_window(self.wins[idx].id);
+        // a window behind a tab comes out in front of it
+        if self.wins[idx].tabbed {
+            self.tab_show(self.wins[idx].id);
+        }
         // a window on another desktop brings its desktop along
         if self.wins[idx].ws != self.workspace {
             let ws = self.wins[idx].ws;
@@ -2115,12 +2131,13 @@ impl State {
                     }
                 }
             }
-            Some(Grab::ShellResize { .. }) => {}
+            Some(Grab::ShellResize { .. }) | Some(Grab::Tab { .. }) => {}
             Some(Grab::Move { surf, .. }) => {
                 if let Some(i) = self.win_index(&surf) {
                     self.wins[i].scale.target = 1.0;
-                    // dropped on a tiled desktop it takes a tile again, trading with the one it was dropped on
-                    if self.config.tiling.on(self.wins[i].ws) {
+                    // dropped on another window of its program it becomes a tab there
+                    if self.tab_drop(i) {
+                    } else if self.config.tiling.on(self.wins[i].ws) {
                         self.tile_drop(i);
                     } else if let (Some(side), true) = (snap, self.wins[i].restore.is_none()) {
                         if side == 0 { self.toggle_maximize(i) } else { self.tile_window(i, side) }
@@ -2220,7 +2237,7 @@ impl State {
     /// The button of the corner or the strip of client window `w` (frame `f`) at `p`.
     fn mark_at(&self, w: &Win, f: [f32; 4], p: [f32; 2]) -> Option<Btn> {
         let ws = &self.theme.window;
-        if !ws.hide_title_max || w.restore.is_none() || w.deco != Deco::Server || w.fs.is_some() {
+        if !ws.hide_title_max || w.restore.is_none() || w.deco != Deco::Server || w.fs.is_some() || w.grouped {
             return None;
         }
         let k = match ws.max_controls {
@@ -2278,7 +2295,7 @@ impl State {
             let e = if w.fs.is_some() || !active || w.role.fixed_size() { 0 } else { self.edges_at(w, p) };
             let f = Self::frame_rect(w);
             let inside = p[0] >= f[0] && p[0] <= f[0] + f[2] && p[1] >= f[1] && p[1] <= f[1] + f[3];
-            let in_title = w.deco == Deco::Server && w.ins[1] > 0.0 && p[1] < f[1] + w.ins[1];
+            let in_title = (w.deco == Deco::Server || w.grouped) && w.ins[1] > 0.0 && p[1] < f[1] + w.ins[1];
             if e != 0 && !(inside && in_title && e & 4 == 0) {
                 return Some((i, Hit::Edge(e)));
             }
@@ -2290,7 +2307,11 @@ impl State {
                 return Some((i, Hit::Button(b)));
             }
             if in_title {
-                for (b, r) in decor::buttons(&w.chrome_theme(&self.theme), f) {
+                if let Some(hit) = self.tab_at(i, p) {
+                    return Some((i, hit));
+                }
+                let ours = w.deco == Deco::Server && decor::insets(&self.theme)[1] > 0.0;
+                for (b, r) in decor::buttons(&w.chrome_theme(&self.theme), f).into_iter().filter(|_| ours) {
                     if p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3] {
                         return Some((i, Hit::Button(b)));
                     }
@@ -2404,6 +2425,10 @@ impl State {
                 self.snap_side = s;
             }
         }
+        if let Some(Grab::Tab { id, start }) = &self.grab {
+            let (id, start) = (*id, *start);
+            self.tab_drag(id, start);
+        }
         match &self.grab {
             Some(Grab::ShellMove { win, off, start }) => {
                 let (win, mut off, start) = (*win, *off, *start);
@@ -2455,7 +2480,7 @@ impl State {
                 let (surf, edges, sm, st) = (surf.clone(), *edges, *start_mouse, *start);
                 self.apply_resize(&surf, edges, sm, st);
             }
-            None => {}
+            Some(Grab::Tab { .. }) | None => {}
         }
         // files carried out of the shell over a program's window: the program is offered them as a drag
         let offering = dragging_files && self.pointer.is_grabbed() && !self.file_dnd.is_empty();
@@ -2803,6 +2828,19 @@ impl State {
                     }
                     Some((i, Hit::Button(Btn::Maximize))) => {
                         self.toggle_maximize(i);
+                        return;
+                    }
+                    Some((i, Hit::Tab(id))) => {
+                        self.focus_window(i);
+                        self.tab_show(id);
+                        self.apply_focus();
+                        self.grab = Some(Grab::Tab { id, start: self.mouse });
+                        return;
+                    }
+                    Some((_, Hit::TabClose(id))) => {
+                        if let Some(j) = self.wins.iter().position(|w| w.id == id) {
+                            self.close_window(j);
+                        }
                         return;
                     }
                     Some((i, Hit::Titlebar)) if self.title_menu_at(i, self.mouse).is_some() => {
@@ -5586,12 +5624,13 @@ impl State {
         tidy(&mut cfg.keys);
         let mut had = self.config.keys.clone();
         tidy(&mut had);
-        if cfg.screenshots != self.config.screenshots || cfg.power != self.config.power || cfg.keys != had || cfg.weather_city != self.config.weather_city || cfg.display != self.config.display || cfg.input != self.config.input || cfg.notifications != self.config.notifications || cfg.desktop != self.config.desktop || cfg.osd != self.config.osd || cfg.privacy != self.config.privacy || cfg.tiling != self.config.tiling {
+        if cfg.screenshots != self.config.screenshots || cfg.power != self.config.power || cfg.keys != had || cfg.weather_city != self.config.weather_city || cfg.display != self.config.display || cfg.input != self.config.input || cfg.notifications != self.config.notifications || cfg.desktop != self.config.desktop || cfg.osd != self.config.osd || cfg.privacy != self.config.privacy || cfg.tiling != self.config.tiling || cfg.window_tabs != self.config.window_tabs {
             self.desktop.prefs = cfg.desktop.clone();
             self.config.desktop = cfg.desktop;
             self.config.screenshots = cfg.screenshots;
             self.config.power = cfg.power;
             self.config.tiling = cfg.tiling;
+            self.config.window_tabs = cfg.window_tabs;
             memrium_de::keys::set_style(&cfg.keys.style);
             self.config.keys = cfg.keys;
             self.config.weather_city = cfg.weather_city;
@@ -5808,7 +5847,7 @@ impl State {
             return;
         }
         let w = &self.wins[i];
-        if !w.mapped || w.min_k.x > 0.3 {
+        if !w.mapped || w.tabbed || w.min_k.x > 0.3 {
             return;
         }
         let f = Self::frame_rect(w);
@@ -5982,6 +6021,8 @@ impl State {
         self.ghosts.retain(|g| g.k.x > 0.02);
         self.process_settings();
         self.tile_sync();
+        self.tab_sync();
+        self.tab_drag_hint();
         if self.ws_drag.is_none() {
             an.step("workspace_slide", &mut self.ws_pos, dt);
         }
@@ -6721,6 +6762,9 @@ fn build_items<'a>(
             let round = theme.window.radius.min(18.0);
             panels.push(Panel::ring([f[0] - 2.0, f[1] - 2.0, f[2] + 4.0, f[3] + 4.0], round + 2.0, 2.0, theme.accent));
         }
+        if w.drop_hint {
+            panels.push(Panel::ring([f[0] - 3.0, f[1] - 3.0, f[2] + 6.0, f[3] + 6.0], theme.window.radius.min(18.0) + 3.0, 3.0, theme.accent));
+        }
         for p in panels.iter_mut() {
             *p = xf.panel(*p);
         }
@@ -6741,11 +6785,12 @@ fn build_items<'a>(
         let client_rect = [f[0] + w.ins[0], f[1] + w.ins[1], f[2] - w.ins[0] - w.ins[2], f[3] - w.ins[1] - w.ins[3]];
         let clip = match (w.deco, theme.window.decoration) {
             _ if fs || w.desk => None,
-            (Deco::Legacy, _) => None,
+            // (a tab's own shadow would lie over the strip: cut it off like the others)
+            (Deco::Legacy, _) if !w.grouped => None,
             // Aero: the glass frame supplies the rounded outline, the client is a plain rectangle
             (Deco::Server, _) if decor::glass_frame(theme) => Some((xf.rect(client_rect), 0.0)),
             (Deco::Server, _) => Some((xf.rect(f), if maximized && theme.window.max_gap < 0.5 { 0.0 } else { theme.window.radius * xf.s })),
-            (Deco::Client, _) => Some((xf.rect(f), if maximized && theme.window.max_gap < 0.5 { 0.0 } else { theme.window.radius.min(18.0) * xf.s })),
+            (Deco::Client | Deco::Legacy, _) => Some((xf.rect(f), if maximized && theme.window.max_gap < 0.5 { 0.0 } else { theme.window.radius.min(18.0) * xf.s })),
         };
         let tree = surface_tree(root);
         // a surface placed under the window (a picture the program draws on the GPU) shows through the window's
@@ -6799,7 +6844,7 @@ fn build_items<'a>(
             out.push(Item::Frame { panels: veil.into_iter().map(|p| xf.panel(p)).collect(), bbox: [b[0], b[1], b[0] + b[2], b[1] + b[3]], fade: xf.fade });
         }
         // the buttons of the corner or the strip of a maximized window without its title bar: over the program's picture
-        if server && maximized && theme.window.hide_title_max && card.is_none() {
+        if server && maximized && !w.grouped && theme.window.hide_title_max && card.is_none() {
             let k = match theme.window.max_controls {
                 memrium_de::theme::MaxControls::Strip => 1.0,
                 memrium_de::theme::MaxControls::Corner if corner.0 == Some(CornerOwner::Win(w.id)) => corner.1,
