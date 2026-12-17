@@ -2,7 +2,7 @@
 # that are loaded at run time (wayland, GL/Vulkan, xkb, libmpv, onnxruntime) are found on any NixOS.
 { lib, rustPlatform, pkg-config, makeWrapper, pipewire
 , wayland, libxkbcommon, libinput, libGL, mesa, libdrm, libgbm, udev, systemd, seatd, pixman, fontconfig, freetype
-, xorg, vulkan-loader, mpv-unwrapped, xkeyboard_config, onnxruntime
+, xorg, vulkan-loader, mpv-unwrapped, xkeyboard_config, onnxruntime, rnnoise-plugin
 , xwayland, wl-clipboard, ffmpeg, curl, glib, xdg-utils, wireplumber, networkmanager, bluez, dbus, whisper-cpp, util-linux
 }:
 let
@@ -75,7 +75,8 @@ rustPlatform.buildRustPackage {
         --suffix PATH : ${lib.makeBinPath tools} \
         --set-default XKB_CONFIG_ROOT ${xkeyboard_config}/etc/X11/xkb \
         --set-default MEMRIUM_LIBMPV ${mpv-unwrapped}/lib/libmpv.so.2 \
-        --set-default MEMRIUM_ONNXRUNTIME ${onnxruntime}/lib/libonnxruntime.so
+        --set-default MEMRIUM_ONNXRUNTIME ${onnxruntime}/lib/libonnxruntime.so \
+        --set-default MEMRIUM_RNNOISE ${lib.getOutput "ladspa" rnnoise-plugin}/lib/ladspa/librnnoise_ladspa.so
     done
   '';
 

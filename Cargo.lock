@@ -3429,6 +3429,7 @@ version = "0.1.0"
 dependencies = [
  "chebrium",
  "image",
+ "libc",
  "memrium-core",
  "serde_json",
  "zbus",
