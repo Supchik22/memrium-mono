@@ -55,6 +55,18 @@ final class Prefs {
         kept.edit().putBoolean("block", on).apply();
     }
 
+    /** Sites that are not told when the user goes away from them. */
+    boolean awake(String host) {
+        return kept.getStringSet("awake", new HashSet<>()).contains(host);
+    }
+
+    void awake(String host, boolean on) {
+        Set<String> all = new HashSet<>(kept.getStringSet("awake", new HashSet<>()));
+        if (on) all.add(host);
+        else all.remove(host);
+        kept.edit().putStringSet("awake", all).apply();
+    }
+
     Set<String> unblocked() {
         return new HashSet<>(kept.getStringSet("unblocked", new HashSet<>()));
     }

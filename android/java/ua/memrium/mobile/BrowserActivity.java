@@ -339,7 +339,7 @@ public class BrowserActivity extends Activity {
         FrameLayout.LayoutParams low = (FrameLayout.LayoutParams) suggestions.getLayoutParams();
         low.bottomMargin = room + look.dp(4);
         suggestions.setLayoutParams(low);
-        View shown = content.getChildCount() == 0 ? null : content.getChildAt(0);
+        View shown = content.getChildCount() == 0 ? null : content.getChildAt(content.getChildCount() - 1);
         if (shown instanceof WebView) makeRoom((WebView) shown);
         else if (shown instanceof ViewGroup) {
             ((ViewGroup) shown).setClipToPadding(false);
@@ -445,19 +445,36 @@ public class BrowserActivity extends Activity {
         BrowserTab t = tab();
         t.used = ++clock;
         if (before != null && before != t.web) before.onPause();
-        content.removeAllViews();
+        clearContent(t);
         if (t.isNew()) {
             content.addView(newTabPage());
         } else {
             if (t.web == null) wake(t);
-            detach(t.web);
-            content.addView(t.web);
+            t.web.setTranslationX(0);
+            // (one kept in the window comes to the front without being taken out of it)
+            if (t.web.getParent() == content) t.web.bringToFront();
+            else {
+                detach(t.web);
+                content.addView(t.web);
+            }
             t.web.onResume();
         }
         letGo();
         if (room > 0) makeRoom();
         updateBar();
         keepSoon();
+    }
+
+    /**
+     * Takes away what was shown. A page that must not know it was left stays in the window, pushed aside and under
+     * what comes next: taken out of it, it would be told it is hidden.
+     */
+    private void clearContent(BrowserTab next) {
+        for (int i = content.getChildCount() - 1; i >= 0; i--) {
+            View v = content.getChildAt(i);
+            if (v != next.web && v instanceof PageView && ((PageView) v).awake()) v.setTranslationX(100000);
+            else content.removeViewAt(i);
+        }
     }
 
     private static void detach(View v) {
@@ -743,7 +760,7 @@ public class BrowserActivity extends Activity {
 
     @SuppressWarnings("SetJavaScriptEnabled")
     private WebView newWebView(BrowserTab t) {
-        WebView web = new WebView(this);
+        WebView web = new PageView(this);
         web.setBackgroundColor(0xFFFFFFFF);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -807,6 +824,7 @@ public class BrowserActivity extends Activity {
             t.loading = true;
             t.progress = 0;
             t.icon = null;
+            ((PageView) view).awake(prefs.awake(Shield.site(url)));
             changed();
         }
 
@@ -1322,6 +1340,14 @@ public class BrowserActivity extends Activity {
             prefs.block(!prefs.block());
             shieldChanged();
         }).toggle(prefs.block()));
+        boolean awake = prefs.awake(host);
+        rows.add(Sheet.Row.of("globe", "Always in front of the screen", "The page is not told that you left it", () -> {
+            prefs.awake(host, !awake);
+            for (BrowserTab t : tabs) {
+                if (t.web != null && Shield.site(t.url).equals(host)) ((PageView) t.web).awake(!awake);
+            }
+            closeSheet();
+        }).toggle(awake));
         low(rows);
     }
 
