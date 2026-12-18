@@ -446,6 +446,7 @@ impl Web {
         // what extensions add stands before "Install This Site"
         let at = items.iter().position(|i| i.id == cmd::INSTALL).unwrap_or(items.len());
         items.splice(at..at, self.extension_items());
+        self.dress(&mut items);
         items
     }
 }

@@ -1920,6 +1920,27 @@ mod window_tests {
     }
 
     #[test]
+    fn every_entry_of_the_menu_has_an_icon() {
+        let mut r = Rig::new(true, Sheet::memrium());
+        r.app.prefs_file = None;
+        let items = r.app.main_menu();
+        fn bare<'a>(items: &'a [Item], out: &mut Vec<&'a str>) {
+            for i in items.iter().filter(|i| !i.separator) {
+                if i.icon.is_empty() && i.pic.is_none() {
+                    out.push(&i.label);
+                }
+                bare(&i.sub, out);
+            }
+        }
+        let mut without = Vec::new();
+        bare(&items, &mut without);
+        assert!(without.is_empty(), "{without:?}");
+        r.app.menu = Some(PopMenu::new([820.0, 90.0], items));
+        r.settle();
+        r.shot("menu.png");
+    }
+
+    #[test]
     fn the_sites_switches_are_under_the_shield() {
         let mut r = Rig::new(true, Sheet::memrium());
         r.app.prefs_file = None;

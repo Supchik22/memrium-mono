@@ -84,6 +84,58 @@ impl Web {
         Some((format!("ext:{}/{}", c.plugin, c.id), "sparkles"))
     }
 
+    /// Gives every entry of a menu its icon: a site's own where it is about a page, else the one its button on the
+    /// toolbar would have.
+    pub(crate) fn dress(&self, items: &mut [Item]) {
+        for item in items.iter_mut().filter(|i| !i.separator) {
+            self.dress(&mut item.sub);
+            if !item.icon.is_empty() || item.pic.is_some() {
+                continue;
+            }
+            let id = item.id;
+            let page = if (cmd::VISITED..cmd::SEND_TO_PHONE).contains(&id) {
+                self.store.history.get((id - cmd::VISITED) as usize).map(|v| (v.url.as_str(), "globe"))
+            } else if (cmd::BOOKMARKS..cmd::WATCH_OPEN).contains(&id) {
+                self.store.bookmarks.get((id - cmd::BOOKMARKS) as usize).map(|b| (b.url.as_str(), "star"))
+            } else {
+                None
+            };
+            if let Some((url, plain)) = page {
+                item.pic = self.icons.get(url);
+                item.icon = plain.into();
+                continue;
+            }
+            let icon = match self.tool_of(item) {
+                Some((_, icon)) => icon,
+                None => match id {
+                    cmd::QUIT => "power",
+                    cmd::CLEAR_HISTORY => "trash-2",
+                    cmd::MIXER => "sliders-horizontal",
+                    cmd::OPEN_LINK => "external-link",
+                    cmd::COPY_LINK | cmd::COPY_ADDRESS => "link",
+                    cmd::LINK_TO_NOTES => "sticky-note",
+                    cmd::OPEN_IMAGE => "image",
+                    cmd::COPY_IMAGE | cmd::COPY => "copy",
+                    cmd::CUT => "scissors",
+                    cmd::PASTE => "clipboard-paste",
+                    cmd::UNDO => "undo-2",
+                    cmd::SELECT_ALL => "square-dashed",
+                    cmd::PHONE_SETTINGS => "smartphone",
+                    n if (cmd::OUTPUT..cmd::OUTPUT + 100).contains(&n) => "speaker",
+                    n if (cmd::SEND_TO_PHONE..cmd::PHONE_TABS).contains(&n) => "upload",
+                    n if (cmd::PHONE_TABS..cmd::PHONE_TABS + 1000).contains(&n) => "smartphone",
+                    n if (cmd::WATCH_OPEN..cmd::WATCH_STOP).contains(&n) => "external-link",
+                    n if (cmd::WATCH_STOP..cmd::VISITED).contains(&n) => "x",
+                    // (a parent of pages watched, or of the phone's tabs)
+                    _ if item.label == "Phone" => "smartphone",
+                    _ if !item.sub.is_empty() => "eye",
+                    _ => "",
+                },
+            };
+            item.icon = icon.into();
+        }
+    }
+
     /// Puts an entry of the menu on the toolbar, or takes it off; false: it is none that can be there.
     pub(crate) fn pin(&mut self, item: &Item) -> bool {
         let Some((name, _)) = self.tool_of(item) else { return false };

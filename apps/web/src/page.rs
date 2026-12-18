@@ -61,6 +61,7 @@ impl Web {
         if out.last().is_some_and(|i| i.separator) {
             out.pop();
         }
+        self.dress(&mut out);
         out
     }
 
