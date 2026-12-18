@@ -127,3 +127,19 @@ with binder rings):
   stroke 9 for small caps like "DEC", 36 for a big "6"); a stroke gradient needs `gradientUnits="userSpaceOnUse"`.
 - Keep the app's own colour for the plate, a white plate for white objects (the calendar), graphite for the gold one.
 - Not yet done: a neat hand-drawn "6", other digits, today's real date.
+
+## 3D reference icon (the user's standard, 2026-12-18): Vinegar's wine glass
+
+`shell/examples/vinegar_3d.rs` (`N=1024 SINGLE=<dir> VARS=B vinegar_3d x.png` writes a 1024 px picture per look; variant B, burgundy
+plate, is the one chosen). Copy its way for every 3D icon:
+- **Turned objects are `Form::Model` solids made by a lathe**: a (radius, height) profile run through a Catmull-Rom `spline`
+  (8 steps between points, or the silhouette is faceted) and revolved in 72 steps. A hollow thing is one line: the outside
+  down and the inside back up. All layers share one space (the unit is fixed), so separate solids line up.
+- **One solid per material, one layer each**, back to front: stem/foot (glass), bowl (glass), wine (Plastic, deep colour) drawn
+  OVER the bowl. Wine drawn under frosted glass turns pale pink and pearly. Same turn/tilt for all (tilt 14 shows the surface).
+- **`rough: 0`** on glass: frosted blur is traced with random rays and makes grain. Samples per pixel are 3 up to 1024 px
+  (`draw_solid` in `iconrender.rs`), 2 above.
+- **The plate always has its own glass**: `Background { glass: Glass { enabled: true, specular: 0.8, shadow_amount: 0.4, .. }, .. }`.
+  Without it the light look is a flat gradient (the dark look looked right only because of the black plate). Chromatic rim light
+  and a soft shadow round the edge on every plate, in every look.
+- Dark look: `darken` is not needed for solids; the same object on the automatic black plate reads well.

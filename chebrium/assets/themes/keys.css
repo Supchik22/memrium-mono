@@ -52,10 +52,11 @@ container {
 }
 
 @dark {
+    /* the same key as in the light style, in slate: a dome, a ring a shade brighter than its body, a hard drop under it */
     button {
-        background: gradient(rgb(88, 88, 89), rgb(68, 68, 69));
-        border: 2px gradient(rgb(128, 128, 128), rgb(46, 46, 46));
-        shadow: 0px 3px 0px alpha(black, 33%);
+        background: gradient(rgb(76, 82, 94), rgb(56, 61, 71));
+        border: 2.5px rgb(112, 120, 135);
+        shadow: 0px 3px 0px alpha(black, 48%);
     }
     button.primary {
         background: gradient(mix(accent, white, 11%), mix(accent, white, 4%));
@@ -65,9 +66,9 @@ container {
     field { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
     bed   { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
     knob {
-        background: gradient(rgb(190, 196, 208), rgb(180, 188, 202));
-        border: 2.5px rgb(224, 232, 242);
-        shadow: 0px 3px 0px alpha(black, 42%);
+        background: gradient(rgb(232, 236, 244), rgb(206, 212, 224));
+        border: 2.5px rgb(246, 248, 252);
+        shadow: 0px 3px 0px alpha(black, 50%);
     }
     check { background: gradient(alpha(rgb(140, 140, 140), 13%), alpha(white, 13%)); }
     container {

@@ -750,7 +750,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let accent = [0.23, 0.55, 1.0];
         for dark in [false, true] {
-            let t = crate::design::Tonal::new(accent, dark);
+            let t = crate::design::Tonal::tinted(accent, dark, 0.0);
             let r = sheet.rules(dark);
             let near = |c: &Colour, to: [f32; 3]| c.resolve(accent, t.on_surface).0.iter().zip(to).all(|(a, b)| (a - b).abs() < 1e-5);
             assert!(near(&r.container, t.container) && near(&r.border, t.outline_variant));

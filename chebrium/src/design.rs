@@ -63,7 +63,8 @@ pub const DOT: f32 = 16.0;
 /// The smallest a thing that is pressed may be (px).
 pub const TARGET: f32 = 40.0;
 
-/// The colours of one look (light or dark), all leaning towards the hue of the accent.
+/// The colours of one look (light or dark). The grounds, text and lines lean towards the hue of the accent as much as
+/// the theme's `ink-tint` says (none in Memrium Design: they are grey); the primary colours always do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tonal {
     /// the page
@@ -89,9 +90,15 @@ pub struct Tonal {
 impl Tonal {
     /// The palette of `accent`, for the light or the dark look.
     pub fn new(accent: [f32; 3], dark: bool) -> Tonal {
+        Tonal::tinted(accent, dark, f32::from_bits(INK_TINT.load(std::sync::atomic::Ordering::Relaxed)))
+    }
+
+    /// [`Tonal::new`] with the share of the accent in the grounds given: 1 as designed, 0 grey.
+    pub fn tinted(accent: [f32; 3], dark: bool, tint: f32) -> Tonal {
         let [_, c, hue] = oklch(accent);
-        // a vivid accent tints the surfaces a little; a grey one leaves them neutral
-        let tone = |l: f32, chroma: f32| from_oklch([l, (c * 0.35).min(chroma), hue]);
+        let leaning = |l: f32, chroma: f32| from_oklch([l, (c * 0.35).min(chroma), hue]);
+        // a vivid accent tints the surfaces a little where the theme lets it; a grey one leaves them neutral
+        let tone = |l: f32, chroma: f32| leaning(l, chroma * tint);
         let on_primary = if 0.3 * accent[0] + 0.59 * accent[1] + 0.11 * accent[2] > 0.62 { [0.08, 0.09, 0.12] } else { [1.0; 3] };
         if dark {
             Tonal {
@@ -104,8 +111,8 @@ impl Tonal {
                 outline_variant: tone(0.32, 0.016),
                 primary: accent,
                 on_primary,
-                primary_container: tone(0.33, 0.07),
-                on_primary_container: tone(0.90, 0.04),
+                primary_container: leaning(0.33, 0.07),
+                on_primary_container: leaning(0.90, 0.04),
             }
         } else {
             Tonal {
@@ -118,8 +125,8 @@ impl Tonal {
                 outline_variant: tone(0.88, 0.014),
                 primary: accent,
                 on_primary,
-                primary_container: tone(0.90, 0.06),
-                on_primary_container: tone(0.28, 0.06),
+                primary_container: leaning(0.90, 0.06),
+                on_primary_container: leaning(0.28, 0.06),
             }
         }
     }

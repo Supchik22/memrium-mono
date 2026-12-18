@@ -1,18 +1,19 @@
 /* Memrium Design, the reference style (chebrium/docs/DESIGN.md). Copy to ~/.config/memrium/style.css to change it.
    A small part of CSS: see "Style files" in DESIGN.md for everything that is understood. */
 
-/* tone(colour, lightness, most chroma): the colour's hue at another lightness */
+/* tone(colour, lightness, most chroma): the colour's hue at another lightness. Grounds here have none of it: they are
+   grey, and the accent shows only in what is chosen or pressed. */
 @define-color primary   accent;
-@define-color container tone(accent, 95.7%, 0.012);
-@define-color outline   tone(accent, 88%, 0.014);
-@define-color bed       rgb(219, 222, 232);
-@define-color surface   tone(accent, 98.5%, 0.006);
+@define-color container tone(accent, 95.7%, 0);
+@define-color outline   tone(accent, 88%, 0);
+@define-color bed       rgb(222, 222, 222);
+@define-color surface   tone(accent, 98.5%, 0);
 
 @dark {
-    @define-color container tone(accent, 21%, 0.016);
-    @define-color outline   tone(accent, 32%, 0.016);
-    @define-color bed       rgb(61, 64, 79);
-    @define-color surface   tone(accent, 17%, 0.016);
+    @define-color container tone(accent, 21%, 0);
+    @define-color outline   tone(accent, 32%, 0);
+    @define-color bed       rgb(65, 65, 65);
+    @define-color surface   tone(accent, 17%, 0);
 }
 
 /* how round every control is: 0% nearly square, 100% pills */

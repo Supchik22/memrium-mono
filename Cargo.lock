@@ -3350,6 +3350,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-diple"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "memrium-endorphin"
 version = "0.1.0"
 dependencies = [
@@ -3528,6 +3538,7 @@ dependencies = [
  "chebrium",
  "image",
  "libc",
+ "polling",
  "serde",
  "smithay-client-toolkit",
  "toml 0.8.23",

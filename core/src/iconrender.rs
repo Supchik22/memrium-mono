@@ -1299,7 +1299,7 @@ impl Renderer {
         let nf = n as f32;
         let k = p.scale * place.scale;
         let centre = [nf / 2.0 + p.offset[0] * nf * place.scale + place.off[0], nf / 2.0 + p.offset[1] * nf * place.scale + place.off[1]];
-        let samples = if self.draft { 0 } else if n <= 128 { 3 } else { 2 };
+        let samples = if self.draft { 0 } else if n <= 1024 { 3 } else { 2 };
         let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)] };
         let ground = solid::Image { n, pixels: (0..n * n).map(|i| [accum.c[0][i], accum.c[1][i], accum.c[2][i], accum.c[3][i]]).collect() };
         // (the same object on the same ground is the same picture: the editor draws the icon again for every change)

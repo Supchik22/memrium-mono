@@ -73,6 +73,7 @@ pub mod retro;
 pub mod soft;
 pub mod spring;
 pub mod style;
+pub mod tabs;
 pub mod sysicons;
 pub mod text;
 pub mod theme;

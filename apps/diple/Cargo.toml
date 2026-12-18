@@ -1,0 +1,16 @@
+[package]
+name = "memrium-diple"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium Diple: a text editor, text first and code second, drawn with chebrium."
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "memrium_diple"
+path = "src/main.rs"
+
+[dependencies]
+chebrium = { path = "../../chebrium" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -41,6 +41,12 @@ pub fn menu_names_width(ui: &mut Ui<'_>, menus: &[Menu]) -> f32 {
 /// press on a name is the program's own, so count the returned width as "used" for [`integrated`]. The open menu and what
 /// it does are the runtime's: the program only implements `App::menus` and `App::menu_action`, as for the desktop's bar.
 pub fn header_menus(ui: &mut Ui<'_>, host: &mut Host, menus: &[Menu], x: f32, cy: f32, max_w: f32) -> f32 {
+    header_menus_icon(ui, host, menus, x, cy, max_w, "menu")
+}
+
+/// [`header_menus`] with the icon of the single button the menus fold into when they do not fit in `max_w` (`0.0` always
+/// folds them): "menu" is the three lines, "ellipsis-vertical" the three dots of a browser's toolbar.
+pub fn header_menus_icon(ui: &mut Ui<'_>, host: &mut Host, menus: &[Menu], x: f32, cy: f32, max_w: f32, icon: &str) -> f32 {
     host.strip.rects.clear();
     if host.menu_bar || menus.is_empty() {
         host.strip.open = None;
@@ -64,7 +70,7 @@ pub fn header_menus(ui: &mut Ui<'_>, host: &mut Host, menus: &[Menu], x: f32, cy
         if wash > 0.01 {
             ui.fill(r, 15.0, ink, 0.10 * wash);
         }
-        ui.glyph(r[0] + 15.0, cy, 16.0, "menu", ink, 0.85);
+        ui.glyph(r[0] + 15.0, cy, 16.0, icon, ink, 0.85);
         if hov && ui.click {
             open = Some((usize::MAX, [x, cy + 19.0]));
         }

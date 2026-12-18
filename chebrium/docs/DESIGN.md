@@ -99,7 +99,7 @@ The rest of what is understood:
 
 | selector | declarations |
 |---|---|
-| `*` | `roundness`, `ink-tint` (0%..100%: how much of the accent is in the colour of text and lines; 0% neutral, as Memrium Design has it), `motion` (40%..250% of the designed speed), `font` (read when a program starts) |
+| `*` | `roundness`, `ink-tint` (0%..100%: how much of the accent is in the colour of text, lines and grounds; 0% neutral, as Memrium Design has it), `motion` (40%..250% of the designed speed), `font` (read when a program starts) |
 | `check`, `check:checked` | `background`, `border`, `radius`; `background`, `color` (radio buttons too) |
 | `field`, `field:hover`, `field:focus` | `background`, `radius`; `background`; `border` |
 | `menu`, `menu:selected` | `background`, `border`, `radius`; `background` |
