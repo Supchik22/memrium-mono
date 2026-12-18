@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 chebrium = { path = "../../chebrium" }
+# the engine: starting it and speaking to it
+plumule = { path = "../../crates/plumule" }
 # Memrium Web's records, their merging and the exchange folder the Link daemon shares with the browser
 memrium-web-core = { path = "../../web/core" }
 libc = "0.2"
