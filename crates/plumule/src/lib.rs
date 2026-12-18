@@ -6,3 +6,4 @@
 //! wallpaper, widgets as snapshots) are to use the same code.
 
 pub mod engine;
+pub mod snapshot;

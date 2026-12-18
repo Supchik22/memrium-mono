@@ -8,3 +8,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 chebrium = { path = "../../chebrium" }
 libc = "0.2"
+
+[dev-dependencies]
+# the example that saves a snapshot
+image = { version = "0.25", default-features = false, features = ["png"] }

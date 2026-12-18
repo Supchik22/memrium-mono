@@ -4685,6 +4685,7 @@ name = "plumule"
 version = "0.1.0"
 dependencies = [
  "chebrium",
+ "image",
  "libc",
 ]
 
