@@ -90,14 +90,14 @@ impl State {
     }
 
     fn open_window_count(&self) -> usize {
-        self.wins.iter().filter(|w| w.mapped && !w.or).count() + self.settings.open as usize
+        self.wins.iter().filter(|w| w.mapped && !w.or).count()
     }
 
     /// The cursor the shell wants at the pointer, if it has an opinion (`None`: leave it to the client under it).
     fn shell_cursor(&self) -> Option<Shape> {
         match &self.grab {
-            Some(Grab::Move { .. }) | Some(Grab::ShellMove { .. }) | Some(Grab::Tab { .. }) => return Some(Shape::Grabbing),
-            Some(Grab::Resize { edges, .. }) | Some(Grab::ShellResize { edges, .. }) => return Some(Shape::for_edges(*edges)),
+            Some(Grab::Move { .. }) | Some(Grab::Tab { .. }) => return Some(Shape::Grabbing),
+            Some(Grab::Resize { edges, .. }) => return Some(Shape::for_edges(*edges)),
             None => {}
         }
         if self.file_drag.as_ref().is_some_and(|d| d.active) {
@@ -113,9 +113,6 @@ impl State {
             return Some(if self.launcher.over_app(self.mouse) { Shape::Pointer } else { Shape::Default });
         }
         let m = self.mouse;
-        if let Some((_, e)) = self.shell_edge_hit(m) {
-            return Some(Shape::for_edges(e));
-        }
         match self.chrome_at(m) {
             Some((_, Hit::Edge(e))) => return Some(Shape::for_edges(e)),
             Some((_, Hit::Button(_))) => return Some(Shape::Pointer),
@@ -123,17 +120,6 @@ impl State {
         }
         if self.preview_hit(m) || self.dock_item_at().is_some() || self.bar_hit(m).is_some() {
             return Some(Shape::Pointer);
-        }
-        // a control of the Settings window under the pointer
-        if self.focused_shell() == Some(crate::state::Sw::Settings) || self.shell_covers(m) == Some(crate::state::Sw::Settings) {
-            if self.shell_covers(m) == Some(crate::state::Sw::Settings) {
-                use chebrium::ui::Cursor;
-                match self.settings.cursor_hint() {
-                    Cursor::Text => return Some(Shape::Text),
-                    Cursor::Pointer => return Some(Shape::Pointer),
-                    _ => {}
-                }
-            }
         }
         let busy = self.busy_until.is_some_and(|t| t > Instant::now());
         if busy && !self.pointer_on_client() {

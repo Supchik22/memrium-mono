@@ -2,7 +2,7 @@
 //! small bar to draw on it (pen, rectangle), to blur parts of it, to take back the last stroke and to save it or drop it.
 //! Also the shot of one window with a see-through background (Alt+Print).
 
-use crate::state::{State, Sw, Win, BTN_LEFT};
+use crate::state::{State, Win, BTN_LEFT};
 use image::RgbaImage;
 use memrium_de::renderer::{Panel, SurfaceTex};
 
@@ -485,14 +485,10 @@ impl State {
     /// see-through everywhere else. Made from two pictures of the window alone, one over black and one over white: what
     /// a pixel shows of the background is how much it differs between them.
     pub fn shot_window_alpha(&mut self) -> Option<(u32, u32, Vec<u8>)> {
-        // which window: a shell window in front, else the front client window
-        let shell = self.focused_shell();
-        let client = if shell.is_some() { None } else { self.wins.iter().rposition(|w| !w.minimized && w.mapped && !w.or) };
-        let frame = match (shell, client) {
-            (Some(k), _) => self.sw_frame(k),
-            (None, Some(i)) => Self::frame_rect(&self.wins[i]),
-            _ => return None,
-        };
+        // which window: the front one
+        let client = self.wins.iter().rposition(|w| !w.minimized && w.mapped && !w.or);
+        let Some(i) = client else { return None };
+        let frame = Self::frame_rect(&self.wins[i]);
         // the shadow reaches a little beyond the frame
         let m = 48.0;
         let [wx0, wy0, wx1, wy1] = self.world;
@@ -502,7 +498,6 @@ impl State {
 
         // show only that window: the others are put aside for the two pictures
         let saved_wins: Vec<Win> = std::mem::take(&mut self.wins);
-        let saved_z: Vec<Sw> = std::mem::take(&mut self.z);
         let mut kept: Vec<Win> = Vec::new();
         let mut rest: Vec<(usize, Win)> = Vec::new();
         for (i, w) in saved_wins.into_iter().enumerate() {
@@ -513,9 +508,6 @@ impl State {
             }
         }
         self.wins = kept;
-        if let Some(k) = shell {
-            self.z = vec![k];
-        }
         self.capture_alone = true;
         self.renderer.solid_bg = Some([0.0; 3]);
         let on_black = self.capture_rgba_hi(Some(region), true);
@@ -530,7 +522,6 @@ impl State {
             all.insert(at, w);
         }
         self.wins = all;
-        self.z = saved_z;
         self.invalidate();
 
         let (w, h, black) = on_black;

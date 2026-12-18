@@ -179,11 +179,8 @@ fn to_item(i: &chebrium::appmenu::Item) -> memrium_de::menu::MenuItem {
 }
 
 impl crate::state::State {
-    /// The window in front when it is a program (not one of the shell's own windows).
+    /// The window in front.
     fn front_window(&self) -> Option<&crate::state::Win> {
-        if self.focused_shell().is_some() {
-            return None;
-        }
         self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or)
     }
 
@@ -247,18 +244,9 @@ impl crate::state::State {
     pub fn menu_search(&mut self) {
         use memrium_de::figlet::MenuCmd;
         use memrium_de::menu::MenuItem;
-        let shell = self.focused_shell();
         let target = self.menu_target();
-        let name = match shell {
-            Some(crate::state::Sw::Settings) => Some("Settings".to_string()),
-            None => self.front_window().map(|w| w.title.clone()).filter(|t| !t.is_empty()),
-        };
-        let mut menus: Vec<(String, Vec<MenuItem>)> = if shell.is_some() {
-            // a window of the shell itself: the menus of the bar are its menus (the same entries, the same commands)
-            self.bar_menus().into_iter().filter_map(|t| self.bar_menu_items(&t, None).map(|items| (t, items))).filter(|(t, _)| t != "Window").collect()
-        } else {
-            self.menus_at(target.clone()).iter().map(|m| (m.title.clone(), m.items.iter().map(to_item).collect())).collect()
-        };
+        let name = self.front_window().map(|w| w.title.clone()).filter(|t| !t.is_empty());
+        let mut menus: Vec<(String, Vec<MenuItem>)> = self.menus_at(target.clone()).iter().map(|m| (m.title.clone(), m.items.iter().map(to_item).collect())).collect();
         if menus.is_empty() {
             // nothing to search: say so rather than show an empty box
             self.shot_notice = Some((memrium_de::i18n::tr("No menus to search in this program").into_owned(), 1.8));

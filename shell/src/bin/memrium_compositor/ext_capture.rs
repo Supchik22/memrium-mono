@@ -5,7 +5,7 @@
 //! A window's picture is cut out of the finished frame, so it shows what is on screen at its place (a window above it
 //! is in it too). Frames are delivered through shared memory, and only when something on screen changed.
 
-use crate::state::{State, Sw};
+use crate::state::State;
 use smithay::{
     reexports::{
         wayland_protocols::ext::{
@@ -40,8 +40,6 @@ pub enum Target {
     Screen,
     /// a Wayland / X11 window, by `Win::id`
     Win(u64),
-    /// one of the shell's own windows (Settings, Files)
-    Shell(Sw),
     /// a window that is gone
     Gone,
 }
@@ -90,10 +88,16 @@ struct Listed {
 pub struct ExtCapture {
     pub list: ForeignToplevelListState,
     windows: HashMap<u64, Listed>,
-    shell: HashMap<u8, Listed>,
     /// toplevel identifier -> what it stands for
     targets: HashMap<String, Target>,
     pending: Vec<PendingFrame>,
+}
+
+impl ExtCapture {
+    /// Somebody is waiting for a picture of the screen.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
 }
 
 impl ExtCapture {
@@ -101,7 +105,7 @@ impl ExtCapture {
         dh.create_global::<State, ExtOutputImageCaptureSourceManagerV1, _>(1, ());
         dh.create_global::<State, ExtForeignToplevelImageCaptureSourceManagerV1, _>(1, ());
         dh.create_global::<State, ExtImageCopyCaptureManagerV1, _>(1, ());
-        ExtCapture { list: ForeignToplevelListState::new::<State>(dh), windows: HashMap::new(), shell: HashMap::new(), targets: HashMap::new(), pending: Vec::new() }
+        ExtCapture { list: ForeignToplevelListState::new::<State>(dh), windows: HashMap::new(), targets: HashMap::new(), pending: Vec::new() }
     }
 }
 
@@ -111,12 +115,6 @@ impl ForeignToplevelListHandler for State {
     }
 }
 smithay::delegate_foreign_toplevel_list!(State);
-
-fn shell_key(k: Sw) -> u8 {
-    match k {
-        Sw::Settings => 0,
-    }
-}
 
 impl State {
     /// Keep the list of windows the programs see in step with the windows there are. Called every tick.
@@ -152,25 +150,6 @@ impl State {
                 }
             }
         }
-        for (k, title, app_id) in [(Sw::Settings, "Settings", "memrium_settings")] {
-            let open = self.is_open(k);
-            let key = shell_key(k);
-            match (open, self.ext.shell.contains_key(&key)) {
-                (true, false) => {
-                    let handle = self.ext.list.new_toplevel::<State>(title, app_id);
-                    handle.send_done();
-                    self.ext.targets.insert(handle.identifier(), Target::Shell(k));
-                    self.ext.shell.insert(key, Listed { handle, title: title.into(), app_id: app_id.into() });
-                }
-                (false, true) => {
-                    if let Some(l) = self.ext.shell.remove(&key) {
-                        self.ext.targets.remove(&l.handle.identifier());
-                        l.handle.send_closed();
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 
     /// Where a target is on screen (logical, `None` for the whole screen). `Err` when it cannot be seen now: it is
@@ -179,15 +158,6 @@ impl State {
         match t {
             Target::Screen => Ok(None),
             Target::Gone => Err(true),
-            Target::Shell(k) => {
-                if !self.is_open(k) {
-                    Err(true)
-                } else if !self.sw_visible(k) {
-                    Err(false)
-                } else {
-                    Ok(Some(self.sw_frame(k)))
-                }
-            }
             Target::Win(id) => match self.wins.iter().find(|w| w.id == id) {
                 None => Err(true),
                 Some(w) if !w.mapped || w.minimized => Err(false),

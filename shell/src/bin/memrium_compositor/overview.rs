@@ -13,7 +13,6 @@
 use super::*;
 use memrium_de::cursor::Shape;
 
-const SHELLS: [Sw; 1] = [Sw::Settings];
 /// A press becomes a drag after this much travel (logical px).
 const SLOP: f32 = 7.0;
 /// Below a card: its icon and title.
@@ -28,7 +27,6 @@ const WHEEL_REST: std::time::Duration = std::time::Duration::from_millis(260);
 pub enum OvId {
     /// a client window, by `Win::id`
     Win(u64),
-    Shell(Sw),
 }
 
 /// A window as the overview sees it.
@@ -384,13 +382,10 @@ impl State {
     /// For the headless test step `windows`: the desktops, the windows, and what the overview holds.
     pub fn ov_dump(&self) -> String {
         let mut out = format!("desk={} ov={:.3} frames={} cursor={:?} ptr_focus={} loose={} |", self.workspace, self.ov.x, self.frames_drawn, self.cursor_shape, self.pointer.current_focus().is_some(), self.overview.loose.len());
-        let front = self.wins.iter().rposition(|w| !w.minimized && !w.or).filter(|_| self.focused_shell().is_none());
+        let front = self.wins.iter().rposition(|w| !w.minimized && !w.or);
         for (i, w) in self.wins.iter().enumerate().filter(|(_, w)| w.mapped) {
             let f = Self::frame_rect(w).map(|v| v.round() as i32);
             out += &format!(" {}:{}:ws={}{}{}{}:{f:?}", w.id, w.app_id, w.ws, if w.ws_hidden { ":hidden" } else if w.minimized { ":min" } else { "" }, if w.or { ":or" } else { "" }, if front == Some(i) { ":front" } else { "" });
-        }
-        for k in SHELLS.into_iter().filter(|&k| self.is_open(k)) {
-            out += &format!(" {k:?}:ws={}{}", self.shell_win(k).ws, if self.shell_win(k).minimized { ":min" } else { "" });
         }
         if self.overview.open {
             let all = self.ov_entries();
@@ -413,12 +408,6 @@ impl State {
             .filter(|w| w.mapped && !w.or && !w.desk)
             .map(|w| Entry { id: OvId::Win(w.id), ws: w.ws, frame: Self::frame_rect(w), minimized: w.minimized && !w.ws_hidden, stamp: w.stamp })
             .collect();
-        for k in SHELLS {
-            if self.is_open(k) {
-                let w = self.shell_win(k);
-                out.push(Entry { id: OvId::Shell(k), ws: w.ws, frame: self.sw_frame(k), minimized: w.minimized, stamp: w.stamp });
-            }
-        }
         out.sort_by_key(|e| e.stamp);
         out
     }
@@ -436,7 +425,6 @@ impl State {
             let mut mine: Vec<&Entry> = all.iter().filter(|e| e.ws == ws).collect();
             mine.sort_by_key(|e| match e.id {
                 OvId::Win(id) => id,
-                OvId::Shell(_) => SHELL_SETTINGS,
             });
             let (away, shown): (Vec<&Entry>, Vec<&Entry>) = mine.into_iter().partition(|e| e.minimized);
             let mut end = bottom;
@@ -508,9 +496,7 @@ impl State {
         let places = self.ov_places(&all);
         let an = self.theme.animations.clone();
         let closing = !self.ov_active();
-        // a shell window that was closed keeps its card while it fades away
-        let fading: Vec<OvId> = SHELLS.into_iter().filter(|&k| self.shell_win(k).k.x > 0.01).map(OvId::Shell).collect();
-        self.overview.poses.retain(|id, _| fading.contains(id) || all.iter().any(|e| e.id == *id));
+        self.overview.poses.retain(|id, _| all.iter().any(|e| e.id == *id));
         self.overview.loose.retain(|l| all.iter().any(|e| e.id == l.id));
         if self.overview.sel.is_some_and(|id| !all.iter().any(|e| e.id == id && e.ws == self.workspace)) {
             self.overview.sel = None;
@@ -1044,14 +1030,12 @@ impl State {
     pub(super) fn ov_index(&self, id: OvId) -> Option<usize> {
         match id {
             OvId::Win(wid) => self.wins.iter().position(|w| w.id == wid && !w.or),
-            OvId::Shell(_) => None,
         }
     }
 
     fn ov_ws(&self, id: OvId) -> Option<usize> {
         match id {
             OvId::Win(_) => self.ov_index(id).map(|i| self.wins[i].ws),
-            OvId::Shell(k) => self.is_open(k).then(|| self.shell_win(k).ws),
         }
     }
 
@@ -1065,13 +1049,6 @@ impl State {
                 self.wins[i].min_k.snap();
                 self.focus_window(i);
             }
-            OvId::Shell(k) => {
-                self.open_shell(k);
-                let w = self.shell_win_mut(k);
-                w.genie = false;
-                w.k.target = 1.0;
-                w.k.snap();
-            }
         }
         self.ov_set(false);
     }
@@ -1082,10 +1059,6 @@ impl State {
                 if let Some(i) = self.ov_index(id) {
                     self.close_window(i);
                 }
-            }
-            OvId::Shell(Sw::Settings) => {
-                self.swin.genie = false;
-                self.settings.close();
             }
         }
     }
@@ -1107,7 +1080,6 @@ impl State {
     /// Put a window on desktop `to`, with the dialogs of its program's window (a dialog takes its parent along).
     fn ov_move_to(&mut self, id: OvId, to: usize) {
         match id {
-            OvId::Shell(k) => self.shell_win_mut(k).ws = to,
             OvId::Win(_) => {
                 let Some(i) = self.ov_index(id) else { return };
                 let top = |mut at: usize| {
@@ -1140,10 +1112,6 @@ impl State {
         let strip = self.ov_strip();
         for w in self.wins.iter_mut().filter(|w| !w.or) {
             w.ws = map(w.ws);
-        }
-        for k in SHELLS {
-            let ws = self.shell_win(k).ws;
-            self.shell_win_mut(k).ws = map(ws);
         }
         self.overview.poses.values_mut().for_each(|p| p.ws = map(p.ws));
         for l in &mut self.overview.loose {

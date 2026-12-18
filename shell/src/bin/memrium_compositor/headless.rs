@@ -328,12 +328,9 @@ pub fn run(mut args: Args) {
         }
         if let (Some(at), false) = (settings_at, settings_opened) {
             if now_ms > at {
-                state.open_shell(crate::state::Sw::Settings);
+                state.open_settings(&std::env::var("MEMRIUM_TEST_PAGE").unwrap_or_default());
                 settings_opened = true;
-                // test hooks: a page by its position in the sidebar list, and made-up fingers for the touchpad test
-                if let Some(i) = std::env::var("MEMRIUM_TEST_PAGE").ok().and_then(|v| v.parse().ok()) {
-                    state.settings.set_page(i);
-                }
+                // (`MEMRIUM_TEST_PAGE`: a page by its position in the sidebar list) and made-up fingers for the touchpad test
                 if std::env::var_os("MEMRIUM_FAKE_TOUCH").is_some() {
                     use memrium_de::touchpad::{Finger, SNAP};
                     if let Ok(mut sn) = SNAP.lock() {

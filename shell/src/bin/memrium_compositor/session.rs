@@ -110,6 +110,10 @@ struct Output {
     back: usize,
     /// `back` holds a finished frame that waits for the pending flip to end before it is flipped to
     ready: bool,
+    /// variable refresh: the CRTC's switch (`Some(None)`: the screen or the driver has none; `None`: not looked yet) and
+    /// what it was last set to (`None`: unknown, after a mode set)
+    vrr_switch: Option<Option<drm::control::property::Handle>>,
+    vrr_on: Option<bool>,
     cursor_on: bool,
     /// the cursor picture's hot spot, device px
     cursor_hot: (i32, i32),
@@ -161,7 +165,39 @@ impl Output {
         self.ready = false;
         self.back = self.front;
         self.queued = self.front;
+        self.vrr_on = None;
     }
+
+    /// Variable refresh (FreeSync, G-Sync compatible) on or off, where the screen can; true when it is on now.
+    fn vrr(&mut self, on: bool) -> bool {
+        let switch = *self.vrr_switch.get_or_insert_with(|| {
+            let capable = property(&self.card, self.conn, "vrr_capable").is_some_and(|(_, value)| value != 0);
+            let switch = property(&self.card, self.crtc, "VRR_ENABLED").map(|(handle, _)| handle).filter(|_| capable);
+            if switch.is_some() {
+                eprintln!("{}: variable refresh available (used under a fullscreen window)", self.name);
+            }
+            switch
+        });
+        let Some(switch) = switch else { return false };
+        if self.vrr_on != Some(on) {
+            match self.card.set_property(self.crtc, switch, u64::from(on)) {
+                Ok(()) => self.vrr_on = Some(on),
+                Err(e) => {
+                    eprintln!("{}: variable refresh not switched: {e}", self.name);
+                    self.vrr_switch = Some(None);
+                    return false;
+                }
+            }
+        }
+        on
+    }
+}
+
+/// The property called `name` of a connector or CRTC, and its value.
+fn property<T: drm::control::ResourceHandle>(card: &Card, of: T, name: &str) -> Option<(drm::control::property::Handle, u64)> {
+    let all = card.get_properties(of).ok()?;
+    let (handles, values) = all.as_props_and_values();
+    handles.iter().zip(values).find(|(h, _)| card.get_property(**h).is_ok_and(|p| p.name().to_bytes() == name.as_bytes())).map(|(h, v)| (*h, *v))
 }
 
 /// Ask for buffer `idx` of `o` to be shown at the next vblank.
@@ -420,7 +456,7 @@ fn build_screens(gpus: &[Gpu], found: &[Found], prefs: &memrium_de::display::Dis
             let cursor_dim = cursor_plane_dim(&gpu.card);
             let cursor = gpu.card.create_dumb_buffer((cursor_dim, cursor_dim), DrmFourcc::Argb8888, 32).map_err(|e| format!("cursor buffer: {e}"))?;
             used.push((f.gpu, crtc));
-            Ok(Output { card: gpu.card.dup(), gpu: f.gpu, crtc, conn: f.conn.handle(), mode, bufs, maps: [None, None], zc: None, cursor, size: (w, h), name: p.name.clone(), pos: (p.x - x0, p.y - y0), flip_pending: false, front: 0, queued: 0, back: 0, ready: false, cursor_on: false, cursor_hot: (0, 0), cursor_dim, cursor_extent: cursor_dim })
+            Ok(Output { card: gpu.card.dup(), gpu: f.gpu, crtc, conn: f.conn.handle(), mode, bufs, maps: [None, None], zc: None, cursor, size: (w, h), name: p.name.clone(), pos: (p.x - x0, p.y - y0), flip_pending: false, front: 0, queued: 0, back: 0, ready: false, vrr_switch: None, vrr_on: None, cursor_on: false, cursor_hot: (0, 0), cursor_dim, cursor_extent: cursor_dim })
         })();
         match result {
             Ok(o) => {
@@ -851,6 +887,12 @@ pub fn run(args: Args) {
     }
     // when the next frame is begun (see `Pacer`); `MEMRIUM_NO_PACE=1`: at once, as before
     let pace_on = std::env::var_os("MEMRIUM_NO_PACE").is_none();
+    // variable refresh under a fullscreen window (one monitor only); `MEMRIUM_NO_VRR=1`: never
+    let vrr_allowed = std::env::var_os("MEMRIUM_NO_VRR").is_none();
+    let mut vrr_was = false;
+    // a fullscreen window's buffer straight to the screen (one monitor only); off unless asked for
+    let scanout_allowed = std::env::var_os("MEMRIUM_SCANOUT").is_some_and(|v| v != "0");
+    let mut scan = crate::scanout::Scan::default();
     let mut pacer = Pacer::default();
     pacer.reset(screens.outs.first().map_or(0, |o| mode_period_us(&o.mode)));
     // a frame start put off until this moment (µs of CLOCK_MONOTONIC)
@@ -926,7 +968,7 @@ pub fn run(args: Args) {
 
         // nothing of ours in flight on the GPU (every frame so far was waited for): replaced buffers go back at once
         if copying.is_none() && ahead.is_none() && !state.retired.is_empty() {
-            state.take_retired().into_iter().for_each(crate::state::Held::done);
+            scan.give_back(state.take_retired());
         }
 
         // seat: VT switches
@@ -942,13 +984,14 @@ pub fn run(args: Args) {
                     draw_cursor(o, &cursor_picture(&state, scale, 0.0));
                     o.settle();
                 }
+                scan.reset();
                 dumb_prev.clear();
                 cursor_at.clear();
                 due = None;
                 drop_ahead(&mut ahead, &staging);
                 if let Some((.., held)) = copying.take() {
                     let _ = device.poll(wgpu::PollType::Wait);
-                    held.into_iter().for_each(crate::state::Held::done);
+                    scan.give_back(held);
                 }
                 state.invalidate();
                 idle = false;
@@ -984,7 +1027,7 @@ pub fn run(args: Args) {
             }
         }
         if let Some(tp) = touch_probe.as_mut() {
-            tp.poll(memrium_de::touchpad::WANTED.load(std::sync::atomic::Ordering::Relaxed) && state.settings.open);
+            tp.poll(state.settings_service.touchpad_wanted());
         }
         for ev in &mut libinput {
             had_input = true;
@@ -1187,6 +1230,7 @@ pub fn run(args: Args) {
                         if let Some(o) = screens.outs.iter_mut().find(|o| o.gpu == gi && o.crtc == ev.crtc) {
                             o.flip_pending = false;
                             o.front = o.queued;
+                            scan.flipped();
                             // a frame finished meanwhile: on screen at the next vblank
                             if o.ready {
                                 let b = o.back;
@@ -1318,11 +1362,20 @@ pub fn run(args: Args) {
         if active {
             // `MEMRIUM_NO_AHEAD=1`: draw only when no flip is in flight, as before
             // (not while a finished frame still waits for its flip: one more in the queue would only show the input later)
-            let can_draw = !vmon.layout_pending() && ahead.is_none() && !screens.outs.iter().any(|o| o.ready) && !(no_ahead && screens.outs.iter().any(|o| o.flip_pending));
+            // (while a window's own buffer waits for its flip there is nothing to begin)
+            let can_draw = !(scan.active && screens.outs.iter().any(|o| o.flip_pending)) && !vmon.layout_pending() && ahead.is_none() && !screens.outs.iter().any(|o| o.ready) && !(no_ahead && screens.outs.iter().any(|o| o.flip_pending));
+            let want_vrr = vrr_allowed && screens.outs.len() == 1 && state.fullscreen_on_top();
+            let vrr = screens.outs.iter_mut().fold(false, |_, o| o.vrr(want_vrr));
+            if vrr_was && !vrr {
+                // (the vblanks seen meanwhile came at no steady pace)
+                pacer.reset(screens.outs.first().map_or(0, |o| mode_period_us(&o.mode)));
+            }
+            vrr_was = vrr;
             // begun as late as it can be while still in time for the first vblank it can reach, the frame shows the newest
             // input (one monitor only: with more, their vblanks do not line up)
             let start = match screens.outs.as_slice() {
-                [o] if can_draw && pace_on => {
+                // (with variable refresh the screen waits for the frame: nothing to time it against)
+                [o] if can_draw && pace_on && !vrr => {
                     let now_us = mono_us();
                     let next_v = pacer.vblank_from(now_us + 1);
                     let taken = match (&copying, o.flip_pending) {
@@ -1359,15 +1412,45 @@ pub fn run(args: Args) {
                 let (cw, ch) = screens.canvas;
                 let readback = screens.outs.iter().any(|o| o.zc.is_none());
                 let age = screens.outs.iter().map(Output::count).max().unwrap_or(2);
+                // (the whole canvas is the one monitor: no phone's screen beside it)
+                state.direct.allowed = scanout_allowed && copying.is_none() && matches!(screens.outs.as_slice(), [o] if !o.flip_pending && !o.ready && o.pos == (0, 0) && o.size == screens.canvas);
+                if scan.active {
+                    // somebody asks for the picture: it has to be composed, though nothing changed
+                    if !state.screencopies.is_empty() || state.ext.waiting() {
+                        state.invalidate();
+                    }
+                }
+                if let Some(o) = screens.outs.first() {
+                    scan.prune(&o.card, |id| state.dmabuf_tex.contains_key(id));
+                }
                 let drawn = render_ahead(&mut state, &target, &staging, cw, ch, padded, &mut dumb_prev, age, readback);
                 laps.mark("render");
                 match drawn {
                     Some(a) => {
+                        scan.composing();
                         vmon.damage(a.cur);
                         pacer.learn_build(mono_us().saturating_sub(began_us));
                         ahead = Some(a);
                     }
                     None => {
+                        if let (Some(found), Some(o)) = (state.direct.found.take(), screens.outs.first_mut()) {
+                            match scan.show(&o.card, o.crtc, o.size, &found) {
+                                Ok(true) => {
+                                    o.flip_pending = true;
+                                    // (our own buffers are behind now: the next composed frame is drawn whole)
+                                    dumb_prev.clear();
+                                    idle = false;
+                                    idle_streak = 0;
+                                    continue;
+                                }
+                                Ok(false) => {}
+                                Err(why) => {
+                                    state.direct.refuse(&found, &why);
+                                    state.invalidate();
+                                    continue;
+                                }
+                            }
+                        }
                         idle = true;
                         idle_streak = idle_streak.saturating_add(1);
                         state.send_frame_callbacks();
@@ -1415,7 +1498,7 @@ pub fn run(args: Args) {
                     pacer.learn_gpu(now_us.saturating_sub(a.submit_us.max(gpu_free_us)));
                 }
                 gpu_free_us = now_us;
-                held.into_iter().for_each(crate::state::Held::done);
+                scan.give_back(held);
                 if stats_on {
                     let ms = a.started.elapsed().as_secs_f32() * 1000.0;
                     stages[0] += a.built;

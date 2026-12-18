@@ -39,6 +39,11 @@ pub struct Flyout {
 }
 
 impl Flyout {
+    /// Opened by hand and still there: not the indicator of a hardware key.
+    pub(crate) fn is_popup(&self) -> bool {
+        !self.closing && self.osd_until.is_none()
+    }
+
     fn track(&self) -> [f32; 4] {
         [self.pos[0] + 52.0, self.pos[1] + H / 2.0 - 10.0, W - 52.0 - 56.0, 20.0]
     }

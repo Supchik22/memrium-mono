@@ -12,7 +12,7 @@ use memrium_de::theme::{Config, DecoKind, Theme};
 use memrium_de::launcher::{DrawCtx, Launcher, LauncherClick};
 use memrium_de::figlet::{self, Target};
 use memrium_de::live;
-use memrium_de::settings::{live_choices, Settings, SettingsAction, SettingsCtx, WallItem, WIN_H, WIN_W};
+use memrium_de::settings::SettingsAction;
 use memrium_de::theme::{WallKind, WallpaperSpec};
 use memrium_de::wallpapers;
 use memrium_de::widget::{Bar, BarClick, BarCtx, BarHit};
@@ -77,7 +77,6 @@ const B_ZOOM: u32 = 408;
 const B_CC: u32 = 409;
 const B_EDIT: u32 = 410;
 const B_NEW_FILES: u32 = 411;
-const B_SHELL_SETTINGS: u32 = 412;
 const B_SHELL_FILES: u32 = 413;
 const B_SLEEP: u32 = 414;
 const B_RESTART: u32 = 415;
@@ -230,7 +229,7 @@ pub struct Win {
     /// 0 -> 1 when the window appears (pop-in)
     pub open_k: Spring,
     pub minimized: bool,
-    /// when it was last brought to the front (see `ShellWin::stamp`)
+    /// when it was last brought to the front (`stack_clock`)
     pub stamp: u64,
     /// the virtual desktop the window lives on
     pub ws: usize,
@@ -386,13 +385,6 @@ enum SnapOp {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CornerOwner {
     Win(u64),
-    Shell(Sw),
-}
-
-/// Windows the shell draws itself (not Wayland clients): draggable, minimizable, listed in the Dock.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Sw {
-    Settings,
 }
 
 /// A closed window fading out: its last pixels and chrome, kept for a moment.
@@ -401,37 +393,6 @@ pub struct Ghost {
     frame: [f32; 4],
     surf: Option<(Rc<SurfaceTex>, [f32; 4], Option<([f32; 4], f32)>, bool)>,
     k: Spring,
-}
-
-pub struct ShellWin {
-    pub x: Spring,
-    pub y: Spring,
-    /// 1 while shown, 0 hidden (closed or minimized); animates in between
-    pub k: Spring,
-    /// last drawn panels, replayed while the window animates away
-    pub last: Vec<Panel>,
-    pub minimized: bool,
-    pub hover: Option<Btn>,
-    /// the last transition was a minimise / restore (genie) rather than open / close
-    pub genie: bool,
-    /// maximised: the (x, y) to return to, and the enlarged client size
-    pub restore: Option<[f32; 2]>,
-    /// as for client windows (-1, 1, 2 .. 5 when snapped, 0 when maximized)
-    pub tile: i8,
-    pub size: Option<[f32; 2]>,
-    pub jel: [Spring; 2],
-    pub jprev: [f32; 2],
-    pub jgrab: f32,
-    /// when it was last brought to the front: one clock for shell and client windows, so they stack in one order
-    pub stamp: u64,
-    /// the desktop (workspace) it was opened on
-    pub ws: usize,
-}
-
-impl ShellWin {
-    pub fn new() -> ShellWin {
-        ShellWin { x: Spring::new(0.0, 700.0, 0.8), y: Spring::new(0.0, 700.0, 0.8), k: Spring::new(0.0, 240.0, 0.74), last: Vec::new(), minimized: false, hover: None, genie: false, restore: None, tile: 0, size: None, jel: [jelly_spring(), jelly_spring()], jprev: [0.0; 2], jgrab: 0.5, stamp: 0, ws: 0 }
-    }
 }
 
 /// What a context menu was opened for.
@@ -505,7 +466,6 @@ fn jelly_target(v: f32) -> f32 {
 }
 
 /// Ids the Dock gives the shell's own windows (client windows use `Win::id`).
-pub const SHELL_SETTINGS: u64 = u64::MAX - 1;
 pub const SHELL_FILES: u64 = u64::MAX - 2;
 
 /// The id a window goes by in the Dock's previews and menus.
@@ -515,9 +475,6 @@ pub fn win_id(w: &Win) -> Option<u64> {
 
 pub enum Grab {
     /// `start` is where the button went down: a maximized window only comes loose after the pointer has moved a little
-    ShellMove { win: Sw, off: [f32; 2], start: [f32; 2] },
-    /// resizing a shell window from an edge or corner (bits as in `Resize`); `start` is the frame when it began
-    ShellResize { win: Sw, edges: u8, start_mouse: [f32; 2], start: [f32; 4] },
     Move { surf: WlSurface, off: [f32; 2], start: [f32; 2] },
     /// a tab is held (`tabs.rs`)
     Tab { id: u64, start: [f32; 2] },
@@ -611,15 +568,8 @@ pub struct State {
     pub corner: (Option<CornerOwner>, Spring),
     pub last_title_click: Option<Instant>,
 
-    // ---- settings window
-    pub settings: Settings,
-    pub swin: ShellWin,
-    /// shell windows, back to front
-    pub z: Vec<Sw>,
-    /// the clock of `stamp`s: shell windows and client windows are stacked by when they were last raised
+    /// the clock of `stamp`s: windows are stacked by when they were last raised
     pub stack_clock: u64,
-    /// the shell window that held the focus when the keyboard was last handed over (`update` follows `focused_shell`)
-    pub shell_focus_seen: Option<Sw>,
     pub fm: Fm,
     pub menu: Menu,
     pub menu_for: MenuFor,
@@ -639,10 +589,6 @@ pub struct State {
     /// input preferences changed: the session re-applies them to the devices
     pub input_dirty: bool,
     pub presets: Vec<(String, String)>,
-    pub walls: Vec<WallItem>,
-    pub wall_paths: Vec<std::path::PathBuf>,
-    pub walls_loaded: bool,
-    pub thumb_rx: Option<Receiver<(usize, image::RgbaImage)>>,
     /// a wallpaper being read: the picture (a parallax one: its layers stacked) and how many layers it has
     pub wall_rx: Option<Receiver<(image::RgbaImage, u32)>>,
     /// the start of the session's opening (the desktop slides in), and whether it has played
@@ -671,8 +617,6 @@ pub struct State {
     /// the icons menus show beside their entries (the "actions" folders), indexed off-thread
     pub action_icons: Arc<IconSlot>,
     pub icon_failed: HashSet<String>,
-    /// what the cursor previews of Settings show: the newest key of each place (a place is one cell of the icon atlas)
-    pub cursor_previews: Vec<String>,
     /// set by the thread that rebuilt the icon indexes for a new icon theme: the loaded icons are dropped on the next frame
     pub icons_rebuilt: Arc<std::sync::atomic::AtomicBool>,
     /// when the icon theme the editor writes was last looked at, and the time its marker file had then
@@ -829,6 +773,8 @@ pub struct State {
     pub gestures: crate::gestures::Gestures,
     /// the power card of the battery icon, and whether sleep and screen locking were blocked by hand
     pub card: Option<crate::popup::Popup>,
+    /// what was open at the last frame (see `one_popup.rs`)
+    pub popups_seen: crate::one_popup::Open,
     /// the networks, devices and sound lists Fettle shows, read while it is open
     pub fettle_feed: crate::fettle_feed::FettleFeed,
     /// MEMRIUM_DEBUG_POINTER: how many raw motions were sent to clients
@@ -942,6 +888,8 @@ pub struct State {
     /// their clients only once that work is done (`take_retired`). Off (handed back at once) unless the backend asks.
     pub defer_release: bool,
     pub retired: Vec<Held>,
+    /// a fullscreen window's picture given to the screen as it is (`scanout.rs`)
+    pub direct: crate::scanout::Direct,
 }
 
 pub(crate) fn ellipsize(r: &Renderer, text: &str, px: f32, max_w: f32) -> String {
@@ -1454,23 +1402,10 @@ impl State {
         at
     }
 
-    /// A new place at the front of the stacking order (shell windows and client windows share one clock).
+    /// A new place at the front of the stacking order.
     pub fn next_stamp(&mut self) -> u64 {
         self.stack_clock += 1;
         self.stack_clock
-    }
-
-    /// The stamp of the frontmost client window that is shown.
-    fn top_client_stamp(&self) -> u64 {
-        self.wins.iter().filter(|w| w.mapped && !w.minimized && !w.or && !w.pip()).map(|w| w.stamp).max().unwrap_or(0)
-    }
-
-    /// The stamp of the client window (or popup: always in front) that has a point of its own at `p`, if any does.
-    fn client_stamp_at(&self, p: [f32; 2]) -> Option<u64> {
-        let stamp_of = |w: &Win| if w.desk { 0 } else if w.or || w.pip() { u64::MAX } else { w.stamp };
-        let from_chrome = self.chrome_at(p).map(|(i, _)| stamp_of(&self.wins[i]));
-        let from_surface = self.surface_under(p).map(|(s, _)| self.win_index(&root_of(&s)).map_or(u64::MAX, |i| stamp_of(&self.wins[i])));
-        from_chrome.max(from_surface)
     }
 
     /// Index of the frontmost window that can take the focus.
@@ -1482,16 +1417,13 @@ impl State {
         // override-redirect windows (X11 menus) never take the focus
         let asleep = self.sleeping_windows();
         let last = self.wins.iter().rposition(|w| !w.minimized && !w.or && !w.pip() && !asleep.contains(&w.id));
-        // a shell window in front holds the focus: no client window is active, nor gets the keys
-        let shell = self.focused_shell();
-        self.shell_focus_seen = shell;
         for (i, w) in self.wins.iter().enumerate() {
             if !w.or {
-                w.role.set_active(shell.is_none() && Some(i) == last);
+                w.role.set_active(Some(i) == last);
             }
         }
         // an X11 window is focused as itself, so the X server gives it the input focus too
-        let target = last.filter(|_| shell.is_none()).and_then(|i| match &self.wins[i].role {
+        let target = last.and_then(|i| match &self.wins[i].role {
             Role::X11(x) => x.wl_surface().is_some().then(|| crate::focus::KbFocus::X11(x.clone())),
             r => r.surface().map(crate::focus::KbFocus::Wl),
         });
@@ -1620,20 +1552,6 @@ impl State {
         w.role.configure(Some((((r[2] - ix) as i32).max(1), ((r[3] - iy) as i32).max(1))), ((r[0] + w.ins[0]) as i32, (r[1] + w.ins[1]) as i32), Some(false), None);
     }
 
-    pub fn tile_shell_window(&mut self, k: Sw, side: i8) {
-        let c = self.sw_frame(k);
-        let r = self.snap_rect([c[0] + c[2] / 2.0, c[1] + c[3] / 2.0], side);
-        let ins = if self.theme.window.hide_title_max { decor::max_insets(&self.theme) } else if self.sw_unified() { [0.0; 4] } else { decor::insets(&self.theme) };
-        let w = self.shell_win_mut(k);
-        if w.restore.is_none() {
-            w.restore = Some([w.x.target, w.y.target]);
-        }
-        w.tile = side;
-        w.size = Some([r[2] - ins[0] - ins[2], r[3] - ins[1] - ins[3]]);
-        w.x.target = r[0];
-        w.y.target = r[1];
-    }
-
     /// What an arrow key does to a window (Windows' way): `cur` is how it is now, None floating, Some(0) maximized, Some(tile) snapped.
     fn snap_op(cur: Option<i8>, key: SnapKey) -> SnapOp {
         use SnapKey::*;
@@ -1687,34 +1605,6 @@ impl State {
     /// An arrow key with Super: snap the window in front, or take it back from where an earlier press put it.
     pub fn snap_step(&mut self, key: SnapKey) {
         use SnapOp::*;
-        // a shell window in front (Files, Settings) answers to the keys too; it has no monitors to go to
-        if let Some(k) = self.focused_shell() {
-            let cur = self.shell_win(k).restore.map(|_| self.shell_win(k).tile);
-            match Self::snap_op(cur, key) {
-                Tile(side) => {
-                    // from one snap to another the way back stays the original place
-                    self.tile_shell_window(k, side)
-                }
-                Maximize => {
-                    if self.shell_win(k).restore.is_none() {
-                        self.toggle_shell_maximize(k);
-                    } else {
-                        let keep = self.shell_win(k).restore;
-                        self.toggle_shell_maximize(k);
-                        self.toggle_shell_maximize(k);
-                        self.shell_win_mut(k).restore = keep;
-                    }
-                }
-                Restore => {
-                    if self.shell_win(k).restore.is_some() {
-                        self.toggle_shell_maximize(k);
-                    }
-                }
-                Minimize => self.shell_win_mut(k).minimized = true,
-                Beside(_) => {}
-            }
-            return;
-        }
         let Some(i) = self.wins.iter().rposition(|w| !w.minimized && !w.ws_hidden) else { return };
         if self.wins[i].role.fixed_size() {
             return;
@@ -1806,7 +1696,7 @@ impl State {
 
     /// Is a fullscreen window the one in front? Then the bars stay out of its way.
     pub fn fullscreen_on_top(&self) -> bool {
-        self.focused_shell().is_none() && self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or).is_some_and(|w| w.fs.is_some())
+        self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or).is_some_and(|w| w.fs.is_some())
     }
 
     pub fn minimize(&mut self, idx: usize) {
@@ -2117,21 +2007,12 @@ impl State {
     }
 
     fn end_grab(&mut self) {
-        let snap = if matches!(self.grab, Some(Grab::Move { .. }) | Some(Grab::ShellMove { .. })) { self.wants_snap() } else { None };
+        let snap = if matches!(self.grab, Some(Grab::Move { .. })) { self.wants_snap() } else { None };
         let start = self.move_start.take();
         self.move_samples.clear();
         self.snap_on = false;
         match self.grab.take() {
-            Some(Grab::ShellMove { win, .. }) => {
-                if let (Some(side), true) = (snap, self.shell_win(win).restore.is_none()) {
-                    if side == 0 { self.toggle_shell_maximize(win) } else { self.tile_shell_window(win, side) }
-                    // coming back puts the window where it was picked up
-                    if let (Some(f), Some(_)) = (start, self.shell_win(win).restore) {
-                        self.shell_win_mut(win).restore = Some([f[0], f[1]]);
-                    }
-                }
-            }
-            Some(Grab::ShellResize { .. }) | Some(Grab::Tab { .. }) => {}
+            Some(Grab::Tab { .. }) => {}
             Some(Grab::Move { surf, .. }) => {
                 if let Some(i) = self.win_index(&surf) {
                     self.wins[i].scale.target = 1.0;
@@ -2214,17 +2095,6 @@ impl State {
         None
     }
 
-    /// The buttons of a shell window: its title bar's, or the ones of its corner or strip while it is maximized without one.
-    fn sw_buttons(&self, k: Sw) -> Vec<(Btn, [f32; 4])> {
-        let f = self.sw_frame(k);
-        let mut v = decor::buttons(&self.sw_theme(k), f);
-        let kk = self.corner_k(CornerOwner::Shell(k));
-        if kk >= 0.5 && self.theme.window.hide_title_max && self.shell_win(k).restore.is_some() && self.theme.window.max_controls == memrium_de::theme::MaxControls::Corner {
-            v.extend(decor::mark_buttons(&self.theme, f, kk.min(1.0)));
-        }
-        v
-    }
-
     /// How far the magic corner of a window is open (0: shut, or not this window's).
     pub(crate) fn corner_k(&self, owner: CornerOwner) -> f32 {
         if self.corner.0 == Some(owner) {
@@ -2259,8 +2129,6 @@ impl State {
         let on = self.theme.window.hide_title_max && self.theme.window.max_controls == MaxControls::Corner;
         let under: Option<(CornerOwner, [f32; 4])> = if !on || self.popup_hit(p) {
             None
-        } else if let Some(k) = self.shell_covers(p) {
-            self.shell_win(k).restore.is_some().then(|| (CornerOwner::Shell(k), self.sw_frame(k)))
         } else {
             match self.chrome_at(p) {
                 Some((i, _)) => {
@@ -2291,7 +2159,7 @@ impl State {
                 continue;
             }
             // only the active window can be resized from its edges (the front one, unless a shell window is in front)
-            let active = self.focused_shell().is_none() && self.wins.iter().rposition(|o| !o.minimized && o.mapped && !o.or) == Some(i);
+            let active = self.wins.iter().rposition(|o| !o.minimized && o.mapped && !o.or) == Some(i);
             let e = if w.fs.is_some() || !active || w.role.fixed_size() { 0 } else { self.edges_at(w, p) };
             let f = Self::frame_rect(w);
             let inside = p[0] >= f[0] && p[0] <= f[0] + f[2] && p[1] >= f[1] && p[1] <= f[1] + f[3];
@@ -2356,7 +2224,6 @@ impl State {
         self.desk_widget_motion([x, y]);
         self.scene.set_mouse(x, y);
         self.launcher.set_mouse([x, y]);
-        self.settings.set_mouse([x, y]);
         self.desktop.set_mouse([x, y]);
         self.menu.set_mouse([x, y]);
         let mut dragging_files = false;
@@ -2369,7 +2236,7 @@ impl State {
         let target = if dragging_files { self.drop_target_at([x, y]) } else { None };
         // icons of the desktop carried over its empty part: show the cells they would take
         self.desktop.drag = match &self.file_drag {
-            Some(d) if dragging_files && !self.key_mods().ctrl && self.shell_covers([x, y]).is_none() && target.as_deref() == Some(self.desktop.dir()) && self.desktop.owns(&d.paths) => Some((d.paths.clone(), d.start, [x, y])),
+            Some(d) if dragging_files && !self.key_mods().ctrl && target.as_deref() == Some(self.desktop.dir()) && self.desktop.owns(&d.paths) => Some((d.paths.clone(), d.start, [x, y])),
             _ => None,
         };
         self.desktop.drop_hover = target;
@@ -2382,11 +2249,6 @@ impl State {
             }
         }
         self.title_menu_hover([x, y]);
-        let covering = self.shell_covers([x, y]);
-        for k in [Sw::Settings] {
-            let hover = if covering == Some(k) { self.sw_buttons(k).into_iter().find(|(_, r)| Self::in_rect([x, y], *r)).map(|(b, _)| b) } else { None };
-            self.shell_win_mut(k).hover = hover;
-        }
         self.corner_motion([x, y]);
         self.hover_btn = match self.chrome_at([x, y]) {
             Some((i, Hit::Button(b))) if !self.popup_hit([x, y]) => Some((i, b)),
@@ -2395,7 +2257,6 @@ impl State {
         // dragging a window by its title: remember where it came from and whether the pointer is at the top edge (snap)
         let moving = match &self.grab {
             Some(Grab::Move { surf, .. }) => self.win_index(surf).map(|i| (Self::frame_rect(&self.wins[i]), self.wins[i].restore.is_none())),
-            Some(Grab::ShellMove { win, .. }) => Some((self.sw_frame(*win), self.shell_win(*win).restore.is_none())),
             _ => None,
         };
         if let Some((frame, can_snap)) = moving {
@@ -2430,30 +2291,6 @@ impl State {
             self.tab_drag(id, start);
         }
         match &self.grab {
-            Some(Grab::ShellMove { win, off, start }) => {
-                let (win, mut off, start) = (*win, *off, *start);
-                if self.shell_win(win).restore.is_some() && (x - start[0]).hypot(y - start[1]) > 6.0 {
-                    // dragging a maximized window's title: it restores first and the pointer keeps its place on the bar
-                    let before = self.sw_frame(win);
-                    self.toggle_shell_maximize(win);
-                    let after = self.sw_frame(win);
-                    off = [((start[0] - before[0]) / before[2].max(1.0) * after[2]).clamp(20.0, after[2] - 20.0), off[1]];
-                    self.grab = Some(Grab::ShellMove { win, off, start: [f32::MAX; 2] });
-                    let w = self.shell_win_mut(win);
-                    w.x.x = x - off[0];
-                    w.y.x = y - off[1];
-                }
-                let w = self.shell_win_mut(win);
-                w.x.target = x - off[0];
-                w.y.target = y - off[1];
-                // the window stays under the pointer while it is dragged: the spring only plays on release
-                w.x.snap();
-                w.y.snap();
-            }
-            Some(Grab::ShellResize { win, edges, start_mouse, start }) => {
-                let (win, edges, sm, st) = (*win, *edges, *start_mouse, *start);
-                self.apply_shell_resize(win, edges, sm, st);
-            }
             Some(Grab::Move { surf, off, start }) => {
                 let (surf, mut off, start) = (surf.clone(), *off, *start);
                 if let Some(i) = self.win_index(&surf).filter(|&i| self.wins[i].restore.is_some() && (x - start[0]).hypot(y - start[1]) > 6.0) {
@@ -2484,7 +2321,7 @@ impl State {
         }
         // files carried out of the shell over a program's window: the program is offered them as a drag
         let offering = dragging_files && self.pointer.is_grabbed() && !self.file_dnd.is_empty();
-        let over_client = !(self.launcher_modal() || self.shell_hit() || self.grab.is_some() || self.menu.open || self.shell_covers([x, y]).is_some());
+        let over_client = !(self.launcher_modal() || self.shell_hit() || self.grab.is_some() || self.menu.open);
         if dragging_files && !offering && over_client && !self.key_mods().ctrl && !self.pointer.is_grabbed() && self.surface_under([x, y]).is_some() {
             if let Some(d) = &self.file_drag {
                 self.file_dnd = d.paths.clone();
@@ -2539,7 +2376,7 @@ impl State {
 
     /// The surface of a program that gets the pointer at `p` (and its origin); None where the shell has it.
     pub fn client_focus(&self, p: [f32; 2]) -> Option<(WlSurface, [f32; 2])> {
-        if self.launcher_modal() || self.shell_hit() || self.grab.is_some() || self.menu.open || self.shell_covers(p).is_some() {
+        if self.launcher_modal() || self.shell_hit() || self.grab.is_some() || self.menu.open {
             return None;
         }
         self.surface_under(p).filter(|_| !matches!(self.chrome_at(p), Some((_, Hit::Edge(_)))) || self.popup_hit(p))
@@ -2776,9 +2613,6 @@ impl State {
             if (button == BTN_LEFT || button == BTN_RIGHT) && self.keyboard.modifier_state().logo && self.super_drag(button == BTN_RIGHT) {
                 return;
             }
-            if (button == BTN_LEFT || button == BTN_RIGHT) && self.shell_pointer_down(button == BTN_RIGHT) {
-                return;
-            }
             // a widget that is a program of its own: edit mode (to move it) and the right button (its menu) are the shell's, any
             // other click is the program's, and does not bring it forward or give it the keyboard
             if !self.popup_hit(self.mouse) && self.desk_win_under(self.mouse).is_some() {
@@ -2873,13 +2707,13 @@ impl State {
                         return;
                     }
                     Some((i, Hit::Content)) => {
-                        // also when it is already the top client window: a shell window (Files, Settings) may be in front of it
+                        // also when it is already the top window
                         // the click that wakes a sleeping program only wakes it
                         if self.asleep(self.wins[i].id) {
                             self.focus_window(i);
                             return;
                         }
-                        if Some(i) != self.top_managed() || self.focused_shell().is_some() {
+                        if Some(i) != self.top_managed() {
                             self.focus_window(i);
                         }
                     }
@@ -2901,7 +2735,6 @@ impl State {
                 }
                 self.desk_widget_release();
                 self.desktop.mouse_up();
-                self.settings.mouse_up();
                 self.scene.mouse_up();
             }
             if self.grab.is_some() {
@@ -2928,13 +2761,6 @@ impl State {
         if self.launcher_modal() && !self.menu.open {
             self.launcher.scroll(dy);
             return;
-        }
-        match self.shell_covers(self.mouse) {
-            Some(Sw::Settings) => {
-                self.settings.scroll(dy);
-                return;
-            }
-            None => {}
         }
         if self.menu.open {
             return;
@@ -3002,7 +2828,7 @@ impl State {
         if !typing || self.pointer_locked() {
             return false;
         }
-        let fullscreen = self.focused_shell().is_none() && self.wins.iter().rposition(|w| !w.minimized && !w.or).is_some_and(|i| self.wins[i].fs.is_some());
+        let fullscreen = self.wins.iter().rposition(|w| !w.minimized && !w.or).is_some_and(|i| self.wins[i].fs.is_some());
         !fullscreen
     }
 
@@ -3339,18 +3165,13 @@ impl State {
             }
             return true;
         }
+        if !(ctrl || alt || logo) && self.escape_popup(sym) {
+            return true;
+        }
         // a shortcut of the shell with Ctrl or Alt in it (Ctrl+Space, Alt+Space...) is not for a window of the shell to
         // take as typing: the desktop's icons have the keyboard when nothing else is open
         let global = bound.is_some() && (ctrl || alt);
-        // a Settings text field being edited takes the typing
-        if self.focused_shell() == Some(Sw::Settings) && !logo && !global {
-            if let Some(k) = Self::to_files_key(sym) {
-                if self.settings.key(k, ctrl, alt) {
-                    return true;
-                }
-            }
-        }
-        if self.desktop.focused && self.focused_shell().is_none() && !logo && !global && !(alt && matches!(sym, Keysym::Tab | Keysym::F4)) && !(ctrl && sym == Keysym::comma) {
+        if self.desktop.focused && !logo && !global && !(alt && matches!(sym, Keysym::Tab | Keysym::F4)) && !(ctrl && sym == Keysym::comma) {
             if let Some(k) = Self::to_files_key(sym) {
                 let m = KeyMods { ctrl, alt, shift: mods.shift };
                 let (used, ev) = self.desktop.key(k, m, &mut self.fm);
@@ -3419,7 +3240,6 @@ impl State {
             }
         }
         match sym {
-            Keysym::Escape if self.focused_shell() == Some(Sw::Settings) => self.settings.close(),
             Keysym::Escape if self.panel_edit.is_some() => self.panel_edit = None,
             Keysym::Escape if self.scene.edit_mode() => self.scene.set_edit(false),
             Keysym::Escape if self.scene.cc_open() => self.scene.set_cc_open(false),
@@ -3431,8 +3251,9 @@ impl State {
     // ------------------------------------------------------------ apps, Dock, launching
 
     pub fn launch_app(&mut self, app: &AppEntry) {
-        if app.id == apps::SETTINGS_ID {
-            self.open_shell(Sw::Settings);
+        // one Settings window: a second start brings it forward
+        if app.id == apps::SETTINGS_ID && self.settings_window().is_some() {
+            self.open_settings("");
             return;
         }
         // a program that runs once would hand the request to the sleeping copy
@@ -3519,16 +3340,6 @@ impl State {
         if self.icons_rebuilt.swap(false, std::sync::atomic::Ordering::AcqRel) {
             // every icon is looked up again, in the new theme
             self.renderer.clear_app_icons();
-            // the wallpaper thumbnails sat in the same atlas: their cells now belong to other icons (the Wallpaper page showed
-            // app icons instead of pictures), so they are made again
-            if self.walls_loaded {
-                for w in &mut self.walls {
-                    if w.spec.kind != WallKind::Live {
-                        w.cell = None;
-                    }
-                }
-                self.start_wall_thumbs();
-            }
             memrium_de::theme::reset_live_icons();
             self.icon_failed.clear();
             crate::icon_loader::forget_own_packs();
@@ -3636,9 +3447,6 @@ impl State {
             .filter(|w| w.mapped && !w.or && self.key_of(w) == key)
             .filter_map(|w| Some(DockWin { id: win_id(w)?, title: if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() }, minimized: w.minimized }))
             .collect();
-        if key == apps::SETTINGS_ID && self.settings.open {
-            v.push(DockWin { id: SHELL_SETTINGS, title: "Settings".into(), minimized: self.swin.minimized });
-        }
         v
     }
 
@@ -3647,16 +3455,12 @@ impl State {
         let mut budget = 6u32;
         let mut items: Vec<DockItem> = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        let settings_open = self.settings.open;
         let mut running_keys: HashSet<String> = self
             .wins
             .iter()
             .filter(|w| w.mapped && !w.or)
             .map(|w| self.app_index_for_window(w).map(|i| self.apps[i].id.clone()).unwrap_or_else(|| format!("win:{}", w.app_id)))
             .collect();
-        if settings_open {
-            running_keys.insert(apps::SETTINGS_ID.to_string());
-        }
 
         let pinned = self.pinned.clone();
         let mut entries: Vec<(String, String, Option<usize>, bool, bool)> = Vec::new(); // key, name, app index, running, separator
@@ -3675,12 +3479,6 @@ impl State {
             };
             if shown.insert(key.clone()) {
                 extras.push((key, name, idx));
-            }
-        }
-        if settings_open && !shown.contains(apps::SETTINGS_ID) {
-            if let Some(i) = self.apps.iter().position(|a| a.id == apps::SETTINGS_ID) {
-                shown.insert(apps::SETTINGS_ID.to_string());
-                extras.push((apps::SETTINGS_ID.to_string(), self.apps[i].name.clone(), Some(i)));
             }
         }
         for (key, name, idx) in extras {
@@ -3714,11 +3512,7 @@ impl State {
             let asleep = self.app_asleep(&key);
             items.push(DockItem { key, name, icon, running, separator_before: sep, windows, pinned: is_pinned, badge, gpu, arriving, asleep, progress });
         }
-        let focused = if let Some(k) = self.focused_shell() {
-            Some(match k { Sw::Settings => apps::SETTINGS_ID }.to_string())
-        } else {
-            self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or).map(|w| self.key_of(w))
-        };
+        let focused = self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or).map(|w| self.key_of(w));
         let title = self.bar_title();
         let mb = &self.theme.menubar;
         let light = if mb.bar && mb.opacity > 0.6 { self.theme.dark } else { self.menu_light };
@@ -3785,7 +3579,7 @@ impl State {
                 CcEvent::ToggleDark => self.bar_action("dark-mode"),
                 CcEvent::Screenshot => self.shot_req = Some(ShotReq::Full),
                 CcEvent::Lock => self.lock_screen(),
-                CcEvent::OpenSettings => self.open_shell(Sw::Settings),
+                CcEvent::OpenSettings => self.open_settings(""),
                 CcEvent::Action(name) => self.bar_action(&name),
                 CcEvent::AddWidget(kind) => self.desk_add_widget(&kind),
                 CcEvent::Layout(layout) => {
@@ -3799,8 +3593,7 @@ impl State {
                 CcEvent::Focus(f) => self.set_focus(f),
                 CcEvent::Card(kind) if kind == "notifications" => {
                     self.scene.set_cc_open(false);
-                    self.open_shell(Sw::Settings);
-                    self.settings.set_page(Settings::page_by_name("notifications").unwrap_or(0));
+                    self.open_settings("notifications");
                 }
                 CcEvent::Card(kind) => {
                     let pk = match kind.as_str() {
@@ -3822,15 +3615,6 @@ impl State {
     /// A Dock / taskbar item was clicked: focus its window, or start the app.
     fn dock_click(&mut self, key: String) {
         {
-            if key == apps::SETTINGS_ID {
-                let k = Sw::Settings;
-                if self.is_open(k) && self.focused_shell() == Some(k) {
-                    self.shell_win_mut(k).minimized = true;
-                } else {
-                    self.open_shell(k);
-                }
-                return;
-            }
             let of_app = |s: &State, w: &Win| {
                 w.mapped && !w.or
                     && match key.strip_prefix("win:") {
@@ -3845,7 +3629,7 @@ impl State {
                     // that was in front longest ago), so repeated clicks go round them all
                     let front = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or && w.ws == self.workspace);
                     let count = self.wins.iter().filter(|w| of_app(self, w)).count();
-                    if count > 1 && front == Some(i) && self.focused_shell().is_none() {
+                    if count > 1 && front == Some(i) {
                         if let Some(next) = self.wins.iter().position(|w| of_app(self, w)) {
                             self.focus_window(next);
                             return;
@@ -3854,7 +3638,7 @@ impl State {
                     // a click on the icon of the window that is in front puts it away (as it does for Settings and Files);
                     // otherwise it comes to the front
                     let front = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or && w.ws == self.workspace);
-                    if front == Some(i) && self.focused_shell().is_none() && !self.wins[i].minimized {
+                    if front == Some(i) && !self.wins[i].minimized {
                         self.minimize(i);
                     } else {
                         self.focus_window(i);
@@ -3871,81 +3655,38 @@ impl State {
 
     // ------------------------------------------------------------ settings and theme changes
 
+    /// The window of the Settings program, when it is running.
+    fn settings_window(&self) -> Option<usize> {
+        self.wins.iter().rposition(|w| w.mapped && !w.or && w.app_id == apps::SETTINGS_ID)
+    }
+
+    /// Settings, a program of its own: bring it forward or start it. `page` is a page's name ("wallpaper"), "panels
+    /// <panel> <zone> <widget>" for one widget's settings, or "" for wherever it is.
+    pub fn open_settings(&mut self, page: &str) {
+        if let Some(i) = self.settings_window() {
+            if !page.is_empty() {
+                self.settings_service.show_page(page);
+            }
+            self.focus_window(i);
+            return;
+        }
+        let Some(mut app) = self.apps.iter().find(|a| a.id == apps::SETTINGS_ID).cloned() else {
+            eprintln!("settings: memrium_settings is not installed beside the shell");
+            return;
+        };
+        if !page.is_empty() {
+            app.exec = format!("{} {page}", app.exec);
+        }
+        self.launch_app(&app);
+    }
+
     /// Ctrl+, : close Settings if it is in front, otherwise bring it up.
     pub fn toggle_settings(&mut self) {
-        if self.focused_shell() == Some(Sw::Settings) {
-            self.settings.close();
-        } else {
-            self.open_shell(Sw::Settings);
+        let front = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or && w.ws == self.workspace);
+        match self.settings_window() {
+            Some(i) if front == Some(i) => self.close_window(i),
+            _ => self.open_settings(""),
         }
-    }
-
-    pub fn is_open(&self, k: Sw) -> bool {
-        match k {
-            Sw::Settings => self.settings.open,
-        }
-    }
-
-    fn shell_win(&self, k: Sw) -> &ShellWin {
-        match k {
-            Sw::Settings => &self.swin,
-        }
-    }
-
-    fn shell_win_mut(&mut self, k: Sw) -> &mut ShellWin {
-        match k {
-            Sw::Settings => &mut self.swin,
-        }
-    }
-
-    fn client_size(&self, k: Sw) -> [f32; 2] {
-        self.shell_win(k).size.unwrap_or(match k {
-            Sw::Settings => [WIN_W, WIN_H],
-        })
-    }
-
-    /// Maximise / restore a shell window (Files and Settings both lay themselves out for any size).
-    pub(crate) fn toggle_shell_maximize(&mut self, k: Sw) {
-        let area = self.maximize_area([self.size[0] / 2.0, self.size[1] / 2.0]);
-        // the title bar is left out of a maximized window when the setting says so (and always in the unified look)
-        let ins = if self.theme.window.hide_title_max { decor::max_insets(&self.theme) } else if self.sw_unified() { [0.0; 4] } else { decor::insets(&self.theme) };
-        let w = self.shell_win_mut(k);
-        if let Some(r) = w.restore.take() {
-            w.tile = 0;
-            w.size = None;
-            w.x.target = r[0];
-            w.y.target = r[1];
-        } else {
-            w.restore = Some([w.x.target, w.y.target]);
-            w.size = Some([area[2] - ins[0] - ins[2], area[3] - ins[1] - ins[3]]);
-            w.x.target = area[0];
-            w.y.target = area[1];
-        }
-    }
-
-    /// A shell window's frame (x, y, w, h), including the theme's decoration.
-    pub fn sw_frame(&self, k: Sw) -> [f32; 4] {
-        let ins = self.sw_ins(k);
-        let c = self.client_size(k);
-        let w = self.shell_win(k);
-        [w.x.x, w.y.x, c[0] + ins[0] + ins[2], c[1] + ins[1] + ins[3]]
-    }
-
-    pub(crate) fn sw_visible(&self, k: Sw) -> bool {
-        self.is_open(k) && !self.shell_win(k).minimized && self.shell_win(k).ws == self.workspace
-    }
-
-    /// The shell window that has focus (it is in front of every client window).
-    pub fn focused_shell(&self) -> Option<Sw> {
-        let k = self.z.iter().rev().copied().find(|&k| self.sw_visible(k))?;
-        (self.shell_win(k).stamp > self.top_client_stamp()).then_some(k)
-    }
-
-    fn raise_shell(&mut self, k: Sw) {
-        self.z.retain(|&z| z != k);
-        self.z.push(k);
-        let stamp = self.next_stamp();
-        self.shell_win_mut(k).stamp = stamp;
     }
 
     /// Start the file manager (a program of its own), showing `path` (a file is shown selected in its folder).
@@ -3954,123 +3695,13 @@ impl State {
         fsops::spawn_own("memrium_files", &args, &self.socket);
     }
 
-    /// Open (or restore and raise) a shell window.
-    pub fn open_shell(&mut self, k: Sw) {
-        if !self.is_open(k) {
-            let w = self.shell_win_mut(k);
-            w.restore = None;
-            w.size = None;
-            let ins = decor::insets(&self.theme);
-            let c = self.client_size(k);
-            let (fw, fh) = (c[0] + ins[0] + ins[2], c[1] + ins[1] + ins[3]);
-            let n = self.z.iter().filter(|&&o| o != k && self.is_open(o)).count() as f32;
-            let x = ((self.size[0] - fw) / 2.0 + n * 36.0).max(8.0);
-            let y = ((self.size[1] - fh) / 2.0 - 20.0 + n * 30.0).max(40.0);
-            let w = self.shell_win_mut(k);
-            w.genie = false;
-            w.x = Spring::new(x, 700.0, 0.8);
-            w.y = Spring::new(y, 700.0, 0.8);
-            match k {
-                Sw::Settings => {
-                    self.settings.open();
-                    self.load_walls();
-                }
-            }
-        }
-        // asked for from another desktop, it comes to this one
-        let ws = self.workspace;
-        let w = self.shell_win_mut(k);
-        w.ws = ws;
-        w.minimized = false;
-        self.raise_shell(k);
-    }
-
     pub(crate) fn in_rect(p: [f32; 2], r: [f32; 4]) -> bool {
         p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
-    }
-
-    /// Topmost shell window whose frame contains `p` (ignoring client windows).
-    fn shell_at(&self, p: [f32; 2]) -> Option<Sw> {
-        self.z.iter().rev().copied().find(|&k| self.sw_visible(k) && Self::in_rect(p, self.sw_frame(k)))
-    }
-
-    /// The shell window under `p`, if nothing else is stacked above it there.
-    pub(crate) fn shell_covers(&self, p: [f32; 2]) -> Option<Sw> {
-        let k = self.shell_at(p)?;
-        match self.client_stamp_at(p) {
-            Some(above) if above > self.shell_win(k).stamp => None,
-            _ => Some(k),
-        }
     }
 
     fn key_mods(&self) -> KeyMods {
         let m = self.keyboard.modifier_state();
         KeyMods { ctrl: m.ctrl, alt: m.alt, shift: m.shift }
-    }
-
-    /// The shell window whose edge or corner `p` is on, with the edges (nothing is stacked above it there, and it is not maximised).
-    pub(crate) fn shell_edge_hit(&self, p: [f32; 2]) -> Option<(Sw, u8)> {
-        for &k in self.z.iter().rev() {
-            if !self.sw_visible(k) || self.shell_win(k).restore.is_some() || self.focused_shell() != Some(k) {
-                continue;
-            }
-            let e = Self::edges_of(self.sw_frame(k), p);
-            if e == 0 {
-                continue;
-            }
-            // a client window drawn above this one owns the point
-            if self.client_stamp_at(p).is_some_and(|above| above > self.shell_win(k).stamp) {
-                return None;
-            }
-            return Some((k, e));
-        }
-        None
-    }
-
-    /// Resize a shell window while an edge or corner is dragged.
-    fn apply_shell_resize(&mut self, k: Sw, edges: u8, start_mouse: [f32; 2], start: [f32; 4]) {
-        let ins = decor::insets(&self.theme);
-        let (ix, iy) = (ins[0] + ins[2], ins[1] + ins[3]);
-        let (dx, dy) = (self.mouse[0] - start_mouse[0], self.mouse[1] - start_mouse[1]);
-        let (mut nw, mut nh) = (start[2], start[3]);
-        if edges & 2 != 0 {
-            nw = start[2] + dx;
-        }
-        if edges & 1 != 0 {
-            nw = start[2] - dx;
-        }
-        if edges & 8 != 0 {
-            nh = start[3] + dy;
-        }
-        if edges & 4 != 0 {
-            nh = start[3] - dy;
-        }
-        // a window cannot be pulled out over the menu bar or off the screen
-        {
-            let area = self.work_area();
-            if edges & 4 != 0 {
-                let bottom = start[1] + start[3];
-                nh = bottom - (bottom - nh).max(area[1]);
-            }
-            if edges & 1 != 0 {
-                let right = start[0] + start[2];
-                nw = right - (right - nw).max(area[0]);
-            }
-        }
-        // small enough to be handy, big enough that the window's pages still lay out
-        nw = nw.max(520.0 + ix);
-        nh = nh.max(380.0 + iy);
-        let w = self.shell_win_mut(k);
-        w.size = Some([nw - ix, nh - iy]);
-        // dragging the left or top edge keeps the opposite edge where it was
-        if edges & 1 != 0 {
-            w.x.target = start[0] + (start[2] - nw);
-            w.x.x = w.x.target;
-        }
-        if edges & 4 != 0 {
-            w.y.target = start[1] + (start[3] - nh);
-            w.y.x = w.y.target;
-        }
     }
 
     /// A press on a shell window: chrome buttons, titlebar drag, or content. True when consumed.
@@ -4080,18 +3711,6 @@ impl State {
         let p = self.mouse;
         // the corner of `f` nearest to the pointer, as resize edges (left 1, right 2, top 4, bottom 8)
         let corner = |f: [f32; 4]| (if p[0] < f[0] + f[2] / 2.0 { 1 } else { 2 }) | (if p[1] < f[1] + f[3] / 2.0 { 4 } else { 8 });
-        if let Some(k) = self.shell_covers(p) {
-            self.raise_shell(k);
-            let f = self.sw_frame(k);
-            if resize {
-                if self.shell_win(k).restore.is_none() {
-                    self.grab = Some(Grab::ShellResize { win: k, edges: corner(f), start_mouse: p, start: f });
-                }
-            } else {
-                self.grab = Some(Grab::ShellMove { win: k, off: [p[0] - f[0], p[1] - f[1]], start: p });
-            }
-            return true;
-        }
         let Some((i, _)) = self.chrome_at(p) else { return false };
         if self.wins[i].fs.is_some() || self.wins[i].or {
             return false;
@@ -4108,58 +3727,6 @@ impl State {
         let Some(surface) = self.wins[i].role.surface() else { return false };
         self.wins[i].scale.target = 1.018;
         self.grab = Some(Grab::Move { surf: surface, off: [p[0] - x, p[1] - y], start: p });
-        true
-    }
-
-    fn shell_pointer_down(&mut self, right: bool) -> bool {
-        let p = self.mouse;
-        if !right {
-            if let Some((k, e)) = self.shell_edge_hit(p) {
-                self.raise_shell(k);
-                self.grab = Some(Grab::ShellResize { win: k, edges: e, start_mouse: p, start: self.sw_frame(k) });
-                return true;
-            }
-        }
-        let Some(k) = self.shell_covers(p) else { return false };
-        self.raise_shell(k);
-        let f = self.sw_frame(k);
-        let ins = self.sw_ins(k);
-        if !right {
-            for (b, r) in self.sw_buttons(k) {
-                if Self::in_rect(p, r) {
-                    match b {
-                        Btn::Close => match k {
-                            Sw::Settings => self.settings.close(),
-                        },
-                        Btn::Minimize => self.shell_win_mut(k).minimized = true,
-                        Btn::Maximize => self.toggle_shell_maximize(k),
-                    }
-                    return true;
-                }
-            }
-            // the title bar, or the bare parts of the top row of a window without one, moves the window; a quick
-            // second click there maximizes / restores it
-            if p[1] < f[1] + ins[1] || self.sw_drag_at(k, p) {
-                let now = Instant::now();
-                let double = self.last_title_click.is_some_and(|t| now.duration_since(t).as_millis() < 350);
-                self.last_title_click = if double { None } else { Some(now) };
-                if double {
-                    self.toggle_shell_maximize(k);
-                } else {
-                    self.grab = Some(Grab::ShellMove { win: k, off: [p[0] - f[0], p[1] - f[1]], start: p });
-                }
-                return true;
-            }
-        } else if p[1] < f[1] + ins[1] || self.sw_drag_at(k, p) {
-            return true;
-        }
-        match k {
-            Sw::Settings => {
-                if !right {
-                    self.settings.mouse_down(p);
-                }
-            }
-        }
         true
     }
 
@@ -4233,7 +3800,7 @@ impl State {
 
     /// Is `p` an empty bit of desktop (no window, bar, popup or shell window there)?
     fn desktop_hit(&self, p: [f32; 2]) -> bool {
-        !self.shell_hit() && !self.launcher.visible() && self.shell_covers(p).is_none() && self.chrome_at(p).is_none() && self.surface_under(p).is_none()
+        !self.shell_hit() && !self.launcher.visible() && self.chrome_at(p).is_none() && self.surface_under(p).is_none()
     }
 
     pub fn open_desktop_menu(&mut self) {
@@ -4326,15 +3893,6 @@ impl State {
         let now = Instant::now();
         let double = self.last_title_click.is_some_and(|t| now.duration_since(t).as_millis() < 350);
         self.last_title_click = if double { None } else { Some(now) };
-        if let Some(k) = self.focused_shell() {
-            if double {
-                self.toggle_shell_maximize(k);
-            } else {
-                let w = self.shell_win(k);
-                self.grab = Some(Grab::ShellMove { win: k, off: [self.mouse[0] - w.x.x, self.mouse[1] - w.y.x], start: self.mouse });
-            }
-            return true;
-        }
         let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) else { return false };
         if double {
             self.toggle_maximize(i);
@@ -4356,13 +3914,10 @@ impl State {
         if !self.theme.window.hide_title_max {
             return false;
         }
-        match self.focused_shell() {
-            Some(k) => self.shell_win(k).restore.is_some(),
-            None => self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or).is_some_and(|i| {
-                let w = &self.wins[i];
-                w.restore.is_some() && w.deco == Deco::Server && w.fs.is_none()
-            }),
-        }
+        self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or).is_some_and(|i| {
+            let w = &self.wins[i];
+            w.restore.is_some() && w.deco == Deco::Server && w.fs.is_none()
+        })
     }
 
     /// Insets of a client window's decoration: none while its title bar is left out.
@@ -4374,78 +3929,6 @@ impl State {
         } else {
             decor::insets(&self.theme)
         }
-    }
-
-    /// The same for a shell window (Settings, Files). In the unified look they have no title bar at all.
-    fn sw_ins(&self, k: Sw) -> [f32; 4] {
-        if self.theme.window.hide_title_max && self.shell_win(k).restore.is_some() {
-            decor::max_insets(&self.theme)
-        } else if self.sw_unified() {
-            [0.0; 4]
-        } else {
-            decor::insets(&self.theme)
-        }
-    }
-
-    /// Do the shell's own windows (Files, Settings) leave out the title bar and put the window buttons into their top
-    /// row, as macOS does (Finder, System Settings)? Every frame but a slab of glass around the client (Aero) does.
-    pub(crate) fn sw_unified(&self) -> bool {
-        !decor::glass_frame(&self.theme)
-    }
-
-    /// Height of a shell window's top row, the title bar in the unified look.
-    fn sw_bar_h(k: Sw) -> f32 {
-        match k {
-            Sw::Settings => memrium_de::settings::TOOLBAR_H,
-        }
-    }
-
-    /// The theme to draw and hit-test a shell window with: without a title bar while it is maximized and that is left out.
-    /// In the unified look the "title bar" is the window's top row: the buttons are centred in it, and nothing of a
-    /// coloured bar is drawn under the content.
-    fn sw_theme(&self, k: Sw) -> std::borrow::Cow<'_, Theme> {
-        if self.theme.window.hide_title_max && self.shell_win(k).restore.is_some() {
-            let mut t = self.theme.clone();
-            t.window.decoration = decor::bare_kind(&self.theme);
-            std::borrow::Cow::Owned(t)
-        } else if self.sw_unified() {
-            let mut t = self.theme.clone();
-            t.window.titlebar = Self::sw_bar_h(k);
-            t.window.frame.bar = memrium_de::theme::BarMaterial::Body;
-            std::borrow::Cow::Owned(t)
-        } else {
-            std::borrow::Cow::Borrowed(&self.theme)
-        }
-    }
-
-    /// The room a shell window's buttons take at the left and the right of its top row (unified look only).
-    fn sw_chrome(&self, k: Sw) -> Option<[f32; 2]> {
-        if !self.sw_unified() {
-            return None;
-        }
-        let f = self.sw_frame(k);
-        let mut room = [0.0f32; 2];
-        let th = self.sw_theme(k);
-        // (the strip's marks hang over the content: they take no room in its top row)
-        if th.window.decoration == DecoKind::Strip {
-            return Some(room);
-        }
-        for (_, r) in decor::buttons(&th, f) {
-            if r[0] + r[2] / 2.0 < f[0] + f[2] / 2.0 {
-                room[0] = room[0].max(r[0] + r[2] - f[0] + 12.0);
-            } else {
-                room[1] = room[1].max(f[0] + f[2] - r[0] + 8.0);
-            }
-        }
-        Some(room)
-    }
-
-    /// A press at `p` on a bare part of a unified shell window's top row: it moves the window like a title bar.
-    fn sw_drag_at(&self, k: Sw, p: [f32; 2]) -> bool {
-        self.sw_unified()
-            && match k {
-                Sw::Settings => self.settings.drag_at(p),
-            }
     }
 
     pub(crate) fn with_bar_ctx<R>(&self, f: impl FnOnce(&BarCtx) -> R) -> R {
@@ -4603,16 +4086,13 @@ impl State {
 
     /// Name of the focused app (shown bold after the logo).
     pub fn bar_title(&self) -> String {
-        match self.focused_shell() {
-            Some(Sw::Settings) => "Settings".to_string(),
-            None => match self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or) {
-                Some(w) => match self.app_index_for_window(w) {
-                    Some(i) => self.apps[i].name.clone(),
-                    None if !w.title.is_empty() => w.title.clone(),
-                    None => w.app_id.clone(),
-                },
-                None => "Desktop".to_string(),
+        match self.wins.iter().rev().find(|w| w.mapped && !w.minimized && !w.or) {
+            Some(w) => match self.app_index_for_window(w) {
+                Some(i) => self.apps[i].name.clone(),
+                None if !w.title.is_empty() => w.title.clone(),
+                None => w.app_id.clone(),
             },
+            None => "Desktop".to_string(),
         }
     }
 
@@ -4738,11 +4218,6 @@ impl State {
                 w.min_k.target = if any_up { 1.0 } else { 0.0 };
             }
         }
-        for k in [Sw::Settings] {
-            if self.is_open(k) {
-                self.shell_win_mut(k).minimized = any_up;
-            }
-        }
         self.apply_focus();
     }
 
@@ -4751,14 +4226,11 @@ impl State {
         match name {
             "win-close" => self.bar_command(B_CLOSE),
             "win-minimize" => self.bar_command(B_MINIMIZE),
-            "win-zoom" => match self.focused_shell() {
-                Some(k) => self.toggle_shell_maximize(k),
-                None => {
-                    if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
-                        self.toggle_maximize(i);
-                    }
+            "win-zoom" => {
+                if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
+                    self.toggle_maximize(i);
                 }
-            },
+            }
             "search" => self.launcher.toggle_as(Some(memrium_de::theme::LauncherKind::Figlet)),
             "launcher" | "start" => self.launcher.toggle(),
             // the start button: which menu, where it sits, favourites as a grid ("start:<menu>:<align>:<grid>")
@@ -4791,7 +4263,7 @@ impl State {
             "audio" => self.toggle_card(crate::popup::PopKind::Audio, None, self.mouse[0]),
             "network" => self.toggle_card(crate::popup::PopKind::Network, None, self.mouse[0]),
             "bluetooth" => self.toggle_card(crate::popup::PopKind::Bluetooth, None, self.mouse[0]),
-            "settings" => self.open_shell(Sw::Settings),
+            "settings" => self.open_settings(""),
             "files" => self.open_files(None),
             "terminal" => self.bar_command(B_TERMINAL),
             "screenshot" => self.shot_req = Some(ShotReq::Full),
@@ -4817,8 +4289,7 @@ impl State {
                 self.apply_theme(t);
             }
             "wallpaper" => {
-                self.open_shell(Sw::Settings);
-                self.settings.set_page(Settings::page_by_name("wallpaper").unwrap_or(0));
+                self.open_settings("wallpaper");
             }
             // `exec:program --args`: run any command (from a button or a Quick Settings tile)
             other if other.starts_with("exec:") => {
@@ -4911,7 +4382,7 @@ impl State {
     }
 
     fn open_bar_menu(&mut self, hit: BarHit, name: &str, x: f32) {
-        let client = self.wins.iter().any(|w| w.mapped && !w.minimized && !w.or) && self.focused_shell().is_none();
+        let client = self.wins.iter().any(|w| w.mapped && !w.minimized && !w.or);
         let top_client = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or);
         let _ = (client, top_client);
         let mut from_app = self.app_menu_items(name);
@@ -4958,12 +4429,9 @@ impl State {
             "Window" => {
                 let mut v = vec![
                     MenuItem::new(B_MINIMIZE, "Minimize").icon("minus").key("Super+M").enabled(self.has_window()),
-                    MenuItem::new(B_ZOOM, "Zoom").icon("square").key("Super+↑").enabled(self.has_window() && self.focused_shell().is_none()),
+                    MenuItem::new(B_ZOOM, "Zoom").icon("square").key("Super+↑").enabled(self.has_window()),
                 ];
                 let mut list = Vec::new();
-                if self.settings.open {
-                    list.push(MenuItem::new(B_SHELL_SETTINGS, "Settings").icon("settings"));
-                }
                 for (i, w) in self.wins.iter().enumerate().filter(|(_, w)| w.mapped && !w.or) {
                     let t = if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() };
                     list.push(MenuItem::new(B_WIN_BASE + i as u32, t).icon("app-window"));
@@ -5003,7 +4471,7 @@ impl State {
     }
 
     fn has_window(&self) -> bool {
-        self.focused_shell().is_some() || self.wins.iter().any(|w| w.mapped && !w.minimized && !w.or)
+        self.wins.iter().any(|w| w.mapped && !w.minimized && !w.or)
     }
 
     /// Suspend, restart or shut down the machine through the login manager. Only a real session does it: a nested
@@ -5040,10 +4508,9 @@ impl State {
         }
         match id {
             B_ABOUT => {
-                self.open_shell(Sw::Settings);
-                self.settings.set_page(Settings::page_by_name("about").unwrap_or(0));
+                self.open_settings("about");
             }
-            B_SETTINGS => self.open_shell(Sw::Settings),
+            B_SETTINGS => self.open_settings(""),
             B_FILES | B_NEW_FILES => self.open_files(None),
             B_TERMINAL => {
                 let home = fsops::home();
@@ -5056,22 +4523,16 @@ impl State {
             B_SLEEP => self.power("suspend"),
             B_RESTART => self.power("reboot"),
             B_SHUTDOWN => self.power("poweroff"),
-            B_CLOSE => match self.focused_shell() {
-                Some(Sw::Settings) => self.settings.close(),
-                None => {
-                    if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
-                        self.close_window(i);
-                    }
+            B_CLOSE => {
+                if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
+                    self.close_window(i);
                 }
-            },
-            B_MINIMIZE => match self.focused_shell() {
-                Some(k) => self.shell_win_mut(k).minimized = true,
-                None => {
-                    if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
-                        self.minimize(i);
-                    }
+            }
+            B_MINIMIZE => {
+                if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
+                    self.minimize(i);
                 }
-            },
+            }
             B_ZOOM => {
                 if let Some(i) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) {
                     self.toggle_maximize(i);
@@ -5082,7 +4543,6 @@ impl State {
                 self.scene.set_cc_open(on);
             }
             B_EDIT => self.scene.set_edit(true),
-            B_SHELL_SETTINGS => self.open_shell(Sw::Settings),
             n if n >= B_WIN_BASE => {
                 let i = (n - B_WIN_BASE) as usize;
                 if i < self.wins.len() {
@@ -5096,10 +4556,7 @@ impl State {
 
     /// Folder that files dropped at `p` would land in.
     fn drop_target_at(&self, p: [f32; 2]) -> Option<std::path::PathBuf> {
-        match self.shell_covers(p) {
-            Some(_) => None,
-            None => (self.desktop.prefs.show && self.desktop_hit(p)).then(|| self.desktop.drop_target(p)),
-        }
+        (self.desktop.prefs.show && self.desktop_hit(p)).then(|| self.desktop.drop_target(p))
     }
 
     fn finish_drag(&mut self, d: FileDrag) {
@@ -5108,7 +4565,7 @@ impl State {
         let Some(dir) = self.drop_target_at(self.mouse) else { return };
         let copy = self.key_mods().ctrl;
         // desktop icons let go on the empty desktop are moved on the grid, not in the file system
-        if !copy && self.shell_covers(self.mouse).is_none() && dir == *self.desktop.dir() && self.desktop.owns(&d.paths) && self.desktop.drop_move(&d.paths, d.start, self.mouse) {
+        if !copy && dir == *self.desktop.dir() && self.desktop.owns(&d.paths) && self.desktop.drop_move(&d.paths, d.start, self.mouse) {
             return;
         }
         let n = self.fm.drop_into(&d.paths, &dir, copy);
@@ -5161,8 +4618,7 @@ impl State {
             MenuFor::Launcher => self.launcher_menu_command(id),
             MenuFor::Tray => self.tray_menu_command(id),
             MenuFor::Layout if id == 1000 => {
-                self.settings.set_page(Settings::page_by_name("keyboard").unwrap_or(0));
-                self.open_shell(Sw::Settings);
+                self.open_settings("keyboard");
             }
             MenuFor::Layout => {
                 let kb = self.keyboard.clone();
@@ -5190,12 +4646,10 @@ impl State {
                         self.scene.set_edit(on);
                     }
                     D_WALL => {
-                        self.open_shell(Sw::Settings);
-                        self.settings.set_page(Settings::page_by_name("wallpaper").unwrap_or(0));
+                        self.open_settings("wallpaper");
                     }
                     D_DISPLAY => {
-                        self.open_shell(Sw::Settings);
-                        self.settings.set_page(2);
+                        self.open_settings("displays");
                     }
                     D_FILES => self.open_files(None),
                     D_DESKTOP_DIR => self.open_files(Some(&desk)),
@@ -5204,45 +4658,6 @@ impl State {
                 }
             }
         }
-    }
-
-    /// Wallpaper choices: live ones first, then images found on disk (thumbnails decode in the background).
-    fn load_walls(&mut self) {
-        if self.walls_loaded {
-            return;
-        }
-        self.walls_loaded = true;
-        self.walls = live_choices();
-        for (name, path) in live::user_items() {
-            self.walls.push(WallItem { name, spec: WallpaperSpec { kind: WallKind::Live, path: path.to_string_lossy().to_string() }, cell: None, colors: Some(([0.20, 0.20, 0.28], [0.55, 0.45, 0.75])) });
-        }
-        // videos first (they are few and chosen on purpose), then pictures
-        let mut found = memrium_de::video::scan();
-        found.extend(wallpapers::scan());
-        for (name, path) in found.iter() {
-            let kind = if memrium_de::video::is_video(path) { WallKind::Video } else { WallKind::Image };
-            self.walls.push(WallItem { name: name.clone(), spec: WallpaperSpec { kind, path: path.to_string_lossy().to_string() }, cell: None, colors: None });
-            self.wall_paths.push(path.clone());
-        }
-        self.start_wall_thumbs();
-    }
-
-    /// Make the thumbnails of the picture wallpapers on a thread; they arrive in `thumb_rx` and take a cell each in the
-    /// app-icon atlas (so they must be asked for again when the atlas is cleared: `clear_app_icons`).
-    fn start_wall_thumbs(&mut self) {
-        let (tx, rx) = channel();
-        let base = self.walls.len() - self.wall_paths.len();
-        let paths = self.wall_paths.clone();
-        std::thread::spawn(move || {
-            for (i, p) in paths.iter().enumerate() {
-                if let Some(t) = wallpapers::thumbnail(p) {
-                    if tx.send((base + i, t)).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-        self.thumb_rx = Some(rx);
     }
 
     /// Switch to a new theme: window insets, shell layout and the saved config follow.
@@ -5490,16 +4905,6 @@ impl State {
                 self.pending_theme = Some(theme);
             }
         }
-        if let Some(rx) = &self.thumb_rx {
-            while let Ok((i, img)) = rx.try_recv() {
-                let key = format!("wall:{}", self.wall_paths.get(i.saturating_sub(self.walls.len() - self.wall_paths.len())).map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
-                if let Some(cell) = self.renderer.image_cell(&key, &img) {
-                    if let Some(w) = self.walls.get_mut(i) {
-                        w.cell = Some(cell);
-                    }
-                }
-            }
-        }
         if let Some(rx) = &self.wall_rx {
             if let Ok((img, layers)) = rx.try_recv() {
                 if layers > 1 {
@@ -5525,7 +4930,7 @@ impl State {
                 self.invalidate();
             }
         }
-        // what the Settings program sent over D-Bus is treated as the built-in window's changes are
+        // what the Settings program sent over D-Bus is applied and saved here
         let (remote_theme, remote_config, remote_actions) = self.settings_service.take();
         if let Some(cfg) = remote_config {
             self.merge_settings_config(cfg);
@@ -5534,14 +4939,17 @@ impl State {
             self.pending_theme = Some(theme);
         }
         self.pending_actions.extend(remote_actions.iter().filter_map(|(name, arg)| crate::settings_service::action_of(name, arg)));
-        self.settings_service.publish(&self.base_theme, &self.config, &self.config.theme, &self.presets, &self.config.language);
+        if self.settings_service.watching() {
+            let extra = crate::settings_service::Extra { monitors: &self.monitor_infos, camera_status: self.gesture_status_line(), search_status: &self.semindex.status, wall_accent: self.wall_accent };
+            self.settings_service.publish(&self.base_theme, &self.config, &self.config.theme, &self.presets, &self.config.language, extra);
+        }
         if let Some(theme) = self.pending_theme.take() {
             self.apply_theme(theme);
         }
         for a in std::mem::take(&mut self.pending_actions) {
             match a {
                 SettingsAction::ThemeChanged => {}
-                SettingsAction::Close => self.settings.close(),
+                SettingsAction::Close => {}
                 SettingsAction::Sys(cmd) => self.sys_watcher.send(cmd),
                 SettingsAction::TestNotification => self.test_notification(),
                 SettingsAction::TestOsd => self.test_osd(),
@@ -5618,7 +5026,7 @@ impl State {
         }
     }
 
-    /// A changed copy of the config from the Settings pages (the built-in window or the program): keep what changed.
+    /// A changed copy of the config from the Settings program: keep what changed.
     pub fn merge_settings_config(&mut self, mut cfg: memrium_de::theme::Config) {
         let tidy = |k: &mut memrium_de::keys::KeyBinds| k.commands.retain(|c| !(c.keys.trim().is_empty() && c.run.trim().is_empty()));
         tidy(&mut cfg.keys);
@@ -5649,196 +5057,6 @@ impl State {
             }
             self.cfg_dirty = Some(Instant::now());
         }
-    }
-
-    /// A shell window as a window-layer item (frame + title + content), when it is shown.
-    fn shell_item(&mut self, k: Sw) -> Vec<Item<'static>> {
-        let logical = self.sw_visible(k);
-        let kk = self.shell_win(k).k.x;
-        let id = OvId::Shell(k);
-        let open = self.is_open(k);
-        let card = if self.ov.x > 0.001 && (open || kk > 0.01) { self.ov_card_on_desk(id) } else { None };
-        // a window of another desktop is beside the one on show, as for client windows
-        let dx = desk_dx(self.shell_win(k).ws, self.ws_pos.x, self.size[0]);
-        if (!logical && kk < 0.01 && card.is_none()) || dx.abs() >= self.size[0] {
-            return Vec::new();
-        }
-        let frame = self.sw_frame(k);
-        let panels = if logical {
-            let p = self.shell_content(k);
-            self.shell_win_mut(k).last = p.clone();
-            p
-        } else {
-            self.shell_win(k).last.clone()
-        };
-        // pop in / out; a minimised window is sucked into its Dock icon (genie)
-        let c = [frame[0] + frame[2] / 2.0, frame[1] + frame[3] / 2.0];
-        let minimizing = self.shell_win(k).minimized;
-        let mut out = Vec::new();
-        // (the content is still drawn above: the overview shows it where it carries the window)
-        if self.overview.is_loose(id) {
-            return Vec::new();
-        }
-        let fade;
-        let xf;
-        if card.is_some() && open && (minimizing || self.shell_win(k).genie) {
-            // on its card there is no genie: it comes out of the Dock icon as the overview does
-            let dock = self.item_center(apps::SETTINGS_ID).unwrap_or([self.size[0] / 2.0, self.size[1] - 40.0]);
-            let mut away = Xf { c, s: 1.0, t: [dx, 0.0], fade: 1.0 };
-            away.ov_away(dock, 1.0 - kk, self.ov.x);
-            fade = away.fade;
-            xf = away;
-        } else if minimizing || (logical && kk < 0.999 && self.shell_win(k).genie) {
-            let dock = self.item_center(if k == Sw::Settings { apps::SETTINGS_ID } else { apps::FILES_ID }).unwrap_or([self.size[0] / 2.0, self.size[1] - 40.0]);
-            out.push(Item::Warp(Some(Warp { rect: frame, t: (1.0 - kk).clamp(0.0, 1.0), dock, icon_w: 52.0, jelly: None })));
-            xf = Xf { c, s: 1.0, t: [dx, 0.0], fade: 1.0 };
-            fade = 1.0;
-        } else {
-            let o = kk.clamp(0.0, 1.08);
-            xf = Xf { c, s: 0.9 + 0.1 * o, t: [dx, 0.0], fade: (kk * 1.7).clamp(0.0, 1.0) };
-            fade = xf.fade;
-        }
-        let mut xf = xf;
-        if let Some(place) = card {
-            xf.ov(place, self.ov.x);
-        }
-        let jel = [self.shell_win(k).jel[0].x, self.shell_win(k).jel[1].x];
-        if out.is_empty() && jel[0].abs() + jel[1].abs() > 0.4 {
-            out.push(Item::Warp(Some(jelly_warp(frame, jel, self.shell_win(k).jgrab))));
-        }
-        let panels: Vec<Panel> = if kk > 0.999 && xf.s > 0.999 && dx == 0.0 && self.ov.x < 0.001 { panels } else { panels.into_iter().map(|p| xf.panel(p)).collect() };
-        let bb = xf.rect([frame[0] - 90.0, frame[1] - 90.0, frame[2] + 180.0, frame[3] + 200.0]);
-        out.push(Item::Frame { panels, bbox: [bb[0], bb[1], bb[0] + bb[2], bb[1] + bb[3]], fade });
-        if matches!(out.first(), Some(Item::Warp(_))) {
-            out.push(Item::Warp(None));
-        }
-        out
-    }
-
-    /// Frame, title and content panels of a shown shell window.
-    fn shell_content(&mut self, k: Sw) -> Vec<Panel> {
-        let frame = self.sw_frame(k);
-        let ins = self.sw_ins(k);
-        let frame_theme = self.sw_theme(k).into_owned();
-        let focused = self.focused_shell() == Some(k);
-        let hover = self.shell_win(k).hover;
-        let mut panels = decor::frame_panels(&frame_theme, frame, focused, self.shell_win(k).restore.is_some(), hover);
-        // the wallpaper's colour seeps into the window frame
-        if let (true, Some(w)) = (self.theme.ui.wall_tint, self.wall_accent) {
-            if let Some(p) = panels.first_mut().filter(|p| p.params[1] == 1.0) {
-                let amount = if self.theme.dark { 0.14 } else { 0.10 };
-                for q in [&mut p.tint, &mut p.color2] {
-                    for i in 0..3 {
-                        q[i] = q[i] * (1.0 - amount) + w[i] * amount;
-                    }
-                }
-            }
-        }
-        let origin = [frame[0] + ins[0], frame[1] + ins[1]];
-        // the unified look: no title bar; the content covers the whole frame and the window buttons go on top of it,
-        // in its top row. The window's name is where macOS has it: the page title, the folder in the path bar.
-        let chrome = self.sw_chrome(k);
-        let buttons = if chrome.is_some() { decor::take_buttons(&frame_theme, frame, &mut panels) } else { Vec::new() };
-        let title_text = |name: &str| if chrome.is_some() { String::new() } else { name.to_string() };
-        let corner = if self.shell_win(k).restore.is_some() && self.theme.window.max_gap < 0.5 { 0.0 } else { decor::radius(&self.theme) };
-        match k {
-            Sw::Settings => {
-                self.settings.chrome = chrome;
-                self.settings.corner = corner;
-                let title = decor::title_labels(&frame_theme, frame, &title_text("Settings"), focused);
-                panels.extend(self.renderer.label_panels(&title));
-                let mut theme = self.base_theme.clone();
-                let mut cfg = self.config.clone();
-                // a few of the apps in the Dock, for the Icons page's preview
-                let icon_cells: Vec<(u32, String)> = self.pinned_indices().into_iter().filter_map(|i| Some((self.renderer.app_icon_get(&self.apps[i].id)?, self.apps[i].name.clone()))).take(8).collect();
-                let mut want_icons = Vec::new();
-                let index = self.icons.get();
-                let icon_names: &[String] = index.as_deref().map_or(&[], |i| i.names());
-                let camera_status = self.gesture_status_line();
-                let search_status = self.semindex.status.clone();
-                let (cp, cl, actions) = {
-                    let renderer = &self.renderer;
-                    let app_icon = |id: &str| renderer.app_icon_get(id);
-                    let mut ctx = SettingsCtx { screen: self.size, theme: &mut theme, presets: &self.presets, preset_id: &self.config.theme, walls: &self.walls, language: &self.config.language, wall_accent: self.wall_accent, cfg: &mut cfg, monitors: &self.monitor_infos, size: self.client_size(Sw::Settings), icons: &icon_cells, sys: &self.sys, app_icon: &app_icon, want_icons: &mut want_icons, icon_names, camera_status: &camera_status, search_status: &search_status };
-                    self.settings.draw(&mut ctx, origin)
-                };
-                // the icons the Programs page lacked start loading (a few a frame)
-                let mut budget = 4;
-                want_icons.sort();
-                want_icons.dedup();
-                for id in want_icons {
-                    if let Some((pack, icon)) = id.strip_prefix("pack:").and_then(|r| r.rsplit_once(':')) {
-                        // a sample of an icon pack, for the Icons page
-                        if budget > 0 && self.renderer.app_icon_get(&id).is_none() && !self.icon_failed.contains(&id) {
-                            budget -= 1;
-                            let tile = self.renderer.icon_tile();
-                            self.icon_loader.request_pack(&id, pack, icon, tile);
-                        }
-                    } else if let Some((pack, icon)) = id.strip_prefix("page:").and_then(|r| r.split_once(':')) {
-                        // a page's icon in the sidebar of Settings: a small PNG of our pack, read here so that the whole
-                        // list changes at once, and never put on the shell's tile (it has a plate of its own)
-                        if self.renderer.app_icon_get(&id).is_none() && !self.icon_failed.contains(&id) {
-                            let file = memrium_de::iconrender::theme_dir().with_file_name(pack).join(format!("128x128/apps/{icon}.png"));
-                            match image::open(file) {
-                                Ok(img) if self.renderer.image_cell(&id, &img.to_rgba8()).is_some() => self.invalidate(),
-                                _ => {
-                                    self.icon_failed.insert(id);
-                                }
-                            }
-                        }
-                    } else if id.starts_with("cursor:") {
-                        // a cursor preview of Settings: each place on the page has one cell, drawn over (before the
-                        // frame that shows it) when what the place shows is another, so dragging a slider takes no more
-                        if !self.cursor_previews.contains(&id) {
-                            if let Some((img, _)) = memrium_de::cursor::preview_image(&id) {
-                                let slot = memrium_de::cursor::preview_slot(&id);
-                                let new = self.renderer.app_icon_get(slot).is_none();
-                                if self.renderer.set_image_cell(slot, &img).is_some() {
-                                    self.cursor_previews.retain(|old| memrium_de::cursor::preview_slot(old) != slot);
-                                    self.cursor_previews.push(id.clone());
-                                    if new {
-                                        self.invalidate();
-                                    }
-                                }
-                            }
-                        }
-                    } else if let Some(name) = id.strip_prefix("icon:") {
-                        // an icon of the pack in use, for a widget's icon picker
-                        if budget > 0 && self.renderer.app_icon_get(&id).is_none() && !self.icon_failed.contains(&id) {
-                            budget -= 1;
-                            let tile = self.renderer.icon_tile();
-                            self.icon_loader.request(&id, name, tile);
-                        }
-                    } else if let Some(i) = self.apps.iter().position(|a| a.id == id) {
-                        self.ensure_icon(i, &mut budget);
-                    }
-                }
-                // the pages edit a copy of the config; keep what changed
-                self.merge_settings_config(cfg);
-                panels.extend(cp);
-                panels.extend(self.renderer.label_panels(&cl));
-                if theme != self.base_theme {
-                    self.pending_theme = Some(theme);
-                }
-                self.pending_actions.extend(actions);
-            }
-        }
-        // the content's fills that reach the window's corners are rounded like the window
-        let ws = &frame_theme.window;
-        decor::round_to_frame(&mut panels, frame, if self.shell_win(k).restore.is_some() && ws.max_gap < 0.5 { 0.0 } else { ws.radius });
-        panels.extend(buttons);
-        // the buttons of the corner or the strip of a maximized window without its title bar, over everything
-        if self.theme.window.hide_title_max && self.shell_win(k).restore.is_some() {
-            let kk = match self.theme.window.max_controls {
-                memrium_de::theme::MaxControls::Strip => 1.0,
-                memrium_de::theme::MaxControls::Corner => self.corner_k(CornerOwner::Shell(k)),
-                memrium_de::theme::MaxControls::MenuBar => 0.0,
-            };
-            if kk > 0.01 {
-                panels.extend(decor::mark_panels(&frame_theme, frame, focused, hover, kk));
-            }
-        }
-        panels
     }
 
     /// Keep a closing client window's last frame on screen so it can fade out.
@@ -5905,10 +5123,6 @@ impl State {
     // ------------------------------------------------------------ per-frame
 
     pub fn update(&mut self, dt: f32) {
-        // a shell window gaining or losing the front (raised, closed, minimized) hands the keyboard over
-        if self.focused_shell() != self.shell_focus_seen {
-            self.apply_focus();
-        }
         self.follow_gtk();
         self.sync_app_style();
         if self.fps_on && self.fps_since.0.elapsed().as_secs_f32() >= 1.0 {
@@ -5999,22 +5213,6 @@ impl State {
         self.launcher.update(dt, &an);
         self.menu.update(dt, &an);
         self.launcher.refresh_if_indexed(&self.apps);
-        for k in [Sw::Settings] {
-            // a window of another desktop stays "shown": it slides away with the row instead of closing
-            let shown = self.is_open(k) && !self.shell_win(k).minimized;
-            let w = self.shell_win_mut(k);
-            if w.minimized {
-                w.genie = true;
-            }
-            w.k.target = if shown { 1.0 } else { 0.0 };
-            an.step("window_move", &mut w.x, dt);
-            an.step("window_move", &mut w.y, dt);
-            an.step(if shown { "window_open" } else if w.genie { "window_minimize" } else { "window_close" }, &mut w.k, dt);
-            Self::jelly_step(&an, &mut w.jel, &mut w.jprev, [w.x.x, w.y.x], raw_dt);
-            if !shown && w.k.x < 0.01 {
-                w.last.clear();
-            }
-        }
         for g in &mut self.ghosts {
             g.k.update(dt);
         }
@@ -6044,7 +5242,7 @@ impl State {
         self.sync_x11_positions();
         self.repick_pointer();
         self.update_lock(dt);
-        self.sys_watcher.set_watching(self.scene.cc_open() || self.flyout.is_some() || (self.settings.open && !self.swin.minimized));
+        self.sys_watcher.set_watching(self.scene.cc_open() || self.flyout.is_some());
         self.sys = self.sys_watcher.info();
         self.scene.cc_set_sys(&self.sys);
         // the Quick Settings's Now Playing tile follows the media player (watched only once it has been opened)
@@ -6085,6 +5283,7 @@ impl State {
         self.live_text_tick();
         self.voice_tick(dt);
         self.update_card(dt);
+        self.one_popup();
         self.tray_update();
         self.appmenu_update();
         self.pump_icons();
@@ -6257,16 +5456,6 @@ impl State {
                 w.x.target = area[0];
                 w.y.target = area[1];
                 w.role.configure(Some((((area[2] - ix) as i32).max(1), ((area[3] - iy) as i32).max(1))), ((area[0] + w.ins[0]) as i32, (area[1] + w.ins[1]) as i32), Some(true), None);
-            }
-        }
-        for k in [Sw::Settings] {
-            if self.shell_win(k).restore.is_some() {
-                let area = self.snap_rect([self.size[0] / 2.0, self.size[1] / 2.0], self.shell_win(k).tile);
-                let ins = self.sw_ins(k);
-                let w = self.shell_win_mut(k);
-                w.size = Some([area[2] - ins[0] - ins[2], area[3] - ins[1] - ins[3]]);
-                w.x.target = area[0];
-                w.y.target = area[1];
             }
         }
     }
@@ -6662,7 +5851,6 @@ fn build_items<'a>(
     hover: Option<(usize, Btn)>,
     // the open magic corner: whose, and how far
     corner: (Option<CornerOwner>, f32),
-    shells: Vec<(u64, Vec<Item<'a>>)>,
     desktop: Option<Item<'a>>,
     // drawn over the windows of the desktop widgets, under every other window
     desk_over: Option<Item<'a>>,
@@ -6688,9 +5876,6 @@ fn build_items<'a>(
             out.push(Item::Frame { panels: ov.under.clone(), bbox, fade: 1.0 });
         }
     }
-    // shell windows (Settings, Files) and client windows stack by when each was last raised: a shell window goes in
-    // before the first client window that was raised after it
-    let mut shells = shells.into_iter().peekable();
     let mut desk_over = desk_over;
     let node_size = |s: &WlSurface| -> Option<(&'a SurfaceTex, [f32; 2], Option<[f32; 4]>)> {
         let n = surfaces.get(&s.id())?;
@@ -6706,14 +5891,9 @@ fn build_items<'a>(
         if !w.mapped || (w.min_k.x > 0.985 && card.is_none()) || dx.abs() >= desks.1 || ov.hidden.contains(&id) {
             continue;
         }
-        // an X11 menu or tooltip is above every window
-        let stamp = if w.desk { 0 } else if w.or || w.pip() { u64::MAX } else { w.stamp };
         // (the desktop widgets' windows are the first in the list: what is over them goes in before the first of the others)
         if !w.desk {
             out.extend(desk_over.take());
-        }
-        while shells.peek().is_some_and(|(s, _)| *s < stamp) {
-            out.extend(shells.next().map(|(_, items)| items).unwrap_or_default());
         }
         let mut xf = Xf::new(w, docks.get(i).copied().unwrap_or([0.0, 0.0]));
         xf.t[0] = dx;
@@ -6874,10 +6054,6 @@ fn build_items<'a>(
             let clip = clip.map(|(r, rad)| (xf.rect(r), rad * xf.s));
             out.push(Item::Surface { tex, rect: xf.rect(*rect), clip, frosted: *frosted, alpha: xf.fade, veil: 1.0, hole: None });
         }
-    }
-
-    for (_, items) in shells {
-        out.extend(items);
     }
 
     // popups on top of everything (the overview has moved what they belong to from under them)

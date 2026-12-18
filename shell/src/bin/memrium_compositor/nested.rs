@@ -55,8 +55,7 @@ impl Gfx {
 /// Debug switches (`--settings`, `--files`, `MEMRIUM_TEST_*` ...) that put the shell into a state worth a screenshot.
 pub fn apply_test_hooks(state: &mut State, args: &mut Args, socket: &str) {
     if let Some(page) = args.settings {
-        state.open_shell(crate::state::Sw::Settings);
-        state.settings.set_page(page);
+        state.open_settings(&page.to_string());
     }
     if let Some(dir) = &args.files {
         state.open_files(Some(std::path::Path::new(dir)));
@@ -67,9 +66,6 @@ pub fn apply_test_hooks(state: &mut State, args: &mut Args, socket: &str) {
     // `MEMRIUM_TEST_CC_GROW=wifi|bluetooth|sound`: Fettle open with that control grown
     if let Ok(kind) = std::env::var("MEMRIUM_TEST_CC_GROW") {
         state.scene.cc_open_grown(&kind);
-    }
-    if std::env::var_os("MEMRIUM_TEST_MAXIMIZE").is_some() {
-        state.toggle_shell_maximize(crate::state::Sw::Settings);
     }
     if let Ok(m) = std::env::var("MEMRIUM_TEST_GLASS") {
         use memrium_de::theme::GlassMode;
@@ -125,13 +121,6 @@ pub fn apply_test_hooks(state: &mut State, args: &mut Args, socket: &str) {
                 state.lock_key(&mods, sym);
             }
         }
-    }
-    if let Ok(v) = std::env::var("MEMRIUM_TEST_GENIE") {
-        // debug: a Settings window caught part-way into the Dock
-        state.open_shell(crate::state::Sw::Settings);
-        state.swin.genie = true;
-        state.swin.k.x = v.parse().unwrap_or(0.5);
-        state.swin.k.target = state.swin.k.x;
     }
     // test hook: entries in the clipboard history, `MEMRIUM_TEST_CLIP="https://a.b||#ff8800||12*7+3"`
     if let Ok(v) = std::env::var("MEMRIUM_TEST_CLIP") {

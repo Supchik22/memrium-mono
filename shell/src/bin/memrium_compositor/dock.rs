@@ -2,7 +2,7 @@
 //! a close button for each window of the app) and a context menu for an item (open a new window, pin, move to
 //! another desktop, close...).
 
-use crate::state::{win_id, MenuFor, State, SHELL_FILES, SHELL_SETTINGS, WORKSPACES};
+use crate::state::{win_id, MenuFor, State, SHELL_FILES, WORKSPACES};
 use chebrium::spring::Spring;
 use memrium_de::apps;
 use smithay::reexports::wayland_server::Resource;
@@ -340,24 +340,14 @@ impl State {
     }
 
     pub fn dock_focus_window(&mut self, id: u64) {
-        match id {
-            SHELL_SETTINGS => self.open_shell(crate::state::Sw::Settings),
-            _ => {
-                if let Some(i) = self.win_by_id(id) {
-                    self.focus_window(i);
-                }
-            }
+        if let Some(i) = self.win_by_id(id) {
+            self.focus_window(i);
         }
     }
 
     pub fn dock_close_window(&mut self, id: u64) {
-        match id {
-            SHELL_SETTINGS => self.settings.close(),
-            _ => {
-                if let Some(i) = self.win_by_id(id) {
-                    self.close_window(i);
-                }
-            }
+        if let Some(i) = self.win_by_id(id) {
+            self.close_window(i);
         }
     }
 

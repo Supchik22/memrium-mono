@@ -116,12 +116,6 @@ impl State {
         shell.extend(self.scene.shell_panels());
         let mut labels = self.scene.labels();
         labels.extend(bar_l);
-        // the Glass page's samples refract the backdrop the page paints, so they live above the window
-        if self.focused_shell() == Some(Sw::Settings) && self.settings.open && !self.swin.minimized && self.swin.k.x > 0.985 {
-            let (pp, pl) = self.settings.preview_shell.clone();
-            shell.extend(pp);
-            labels.extend(pl);
-        }
         if self.launcher.visible() {
             let pinned = self.pinned_indices();
             let mut budget = 8u32;
@@ -290,11 +284,6 @@ impl State {
             }
         }
 
-        let mut shells = Vec::new();
-        for k in self.z.clone() {
-            let stamp = self.shell_win(k).stamp;
-            shells.push((stamp, self.shell_item(k)));
-        }
         let desktop = if self.capture_alone { None } else { self.desktop_item() };
         let desk_over = if self.capture_alone { None } else { self.desk_over_item() };
         // (before the launch copies and the opening's shift: where the icons are)
@@ -317,7 +306,7 @@ impl State {
         self.launch_panels(&mut shell);
         self.pinning_panels(&mut shell);
         let asleep = self.sleeping_windows();
-        let mut items = build_items(&self.wins, &self.popups, &self.surfaces, ime, focus, &docks, &title_panels, &self.theme, self.hover_btn, (self.corner.0, self.corner.1.x), shells, desktop, desk_over, &self.ghosts, self.renderer.scale().max(1.0), &self.rules, (self.ws_pos.x, self.size[0]), &ov, &asleep);
+        let mut items = build_items(&self.wins, &self.popups, &self.surfaces, ime, focus, &docks, &title_panels, &self.theme, self.hover_btn, (self.corner.0, self.corner.1.x), desktop, desk_over, &self.ghosts, self.renderer.scale().max(1.0), &self.rules, (self.ws_pos.x, self.size[0]), &ov, &asleep);
         super::overview_draw::Src { wins: &self.wins, surfaces: &self.surfaces, titles: &title_panels, theme: &self.theme, rules: &self.rules }.items(&ov, self.overview.wall.as_ref().map(|w| &w.1), &mut items);
         if let Some(l) = &preview {
             items.extend(crate::dock::preview_items(l, &self.wins, &self.surfaces, self.theme.dark, self.theme.accent));
@@ -349,6 +338,13 @@ impl State {
         self.frame_skipped = self.allow_skip && !self.renderer.is_live() && hash == self.last_hash;
         self.last_hash = hash;
         if self.frame_skipped {
+            return None;
+        }
+        if let Some(found) = self.direct_candidate(&shell, &items) {
+            // nothing to compose: the backend shows the window's own buffer
+            self.direct.found = Some(found);
+            self.damage.reset();
+            self.frame_skipped = true;
             return None;
         }
         self.frames_drawn += 1;

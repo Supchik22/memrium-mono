@@ -406,9 +406,6 @@ impl State {
     /// Ctrl+V (Ctrl+Shift+V in a terminal) to the program that has the keyboard.
     fn inject_paste(&mut self) {
         let Some(top) = self.wins.iter().rposition(|w| w.mapped && !w.minimized && !w.or) else { return };
-        if self.focused_shell().is_some() {
-            return;
-        }
         let app = self.wins[top].app_id.to_lowercase();
         let terminal = ["kitty", "alacritty", "foot", "konsole", "terminal", "wezterm", "xterm", "tilix", "ghostty", "st-256color"].iter().any(|t| app.contains(t));
         let mut keys: Vec<(u32, bool)> = vec![(29, true)];

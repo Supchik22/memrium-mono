@@ -190,8 +190,7 @@ impl State {
             P_MORE => {
                 if let (Some(w), Some((z, at))) = (widget, widget.and_then(|w| self.bars.get(bar).map(|b| b.origin(w)))) {
                     let _ = w;
-                    self.open_shell(crate::state::Sw::Settings);
-                    self.settings.open_panel(bar, z, at);
+                    self.open_settings(&format!("panels {bar} {z} {at}"));
                 }
             }
             i if (P_ADD..P_ADD + widget::CATALOG.len() as u32).contains(&i) => {

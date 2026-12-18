@@ -4,7 +4,7 @@
 use chebrium::design::TabPill;
 use chebrium::spring::Spring;
 use crate::files::Key;
-use crate::renderer::{Align, Label, Panel, PanelDraw};
+use crate::renderer::Align;
 use chebrium::form::Form;
 use chebrium::style::Style;
 use chebrium::layout::{self, Node};
@@ -349,8 +349,6 @@ pub struct Settings {
     sb_drag: Option<f32>,
     /// Glass page: 0 = windows & menus, then one entry per glass panel
     glass_target: usize,
-    /// the backdrop of the Glass page's sample (`GLASS_BACKS`)
-    glass_back: usize,
     panels: PanelsState,
     /// the tabs over the page
     tabs: TabPill,
@@ -379,18 +377,11 @@ pub struct Settings {
     programs: more::ProgramsState,
     /// Phone page: the choices about the phone's programs
     phone: crate::phonerules::Page,
-    /// glass samples of the Glass page: they must be drawn in the shell layer, above the window, to refract the
-    /// backdrop the page paints. (panels, labels)
-    pub preview_shell: (Vec<Panel>, Vec<Label>),
     /// The window has no title bar of its own: the room the window buttons take at the left and at the right of its
     /// top row (set by the shell before `draw`). None = a separate title bar.
     pub chrome: Option<[f32; 2]>,
     /// the page tabs are in the title row, beside the window buttons
     title_tabs: bool,
-    /// the window's corner radius in that look (its content follows the rounded shape)
-    pub corner: f32,
-    /// the bare strips along the top that move the window in that look (see `drag_at`)
-    drag: Vec<[f32; 4]>,
 }
 
 /// What the Panels page has selected.
@@ -411,7 +402,7 @@ struct PanelsState {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, glass_back: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail: Default::default(), rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), programs: Default::default(), phone: Default::default(), preview_shell: (Vec::new(), Vec::new()), chrome: None, title_tabs: false, corner: 0.0, drag: Vec::new() }
+        Settings { open: false, page: Page::Appearance, ui: State::default(), wall_row: 0, query: String::new(), side_scroll: Spring::new(0.0, 420.0, 1.0), side_hl: None, side_t: Vec::new(), side_max: 0.0, side_drag: None, over_side: false, scroll: Spring::new(0.0, 420.0, 1.0), max_scroll: 0.0, sb_drag: None, glass_target: 0, panels: PanelsState::default(), tabs: TabPill::default(), searching: false, search_fresh: 0, side_hint: None, accent_hsv: None, accent_open: false, gtk_note: String::new(), anim_page: None, rail: Default::default(), rail_moving: false, display_sel: 0, share: Default::default(), rules: crate::apprules::Rules::load(), programs: Default::default(), phone: Default::default(), chrome: None, title_tabs: false }
     }
 }
 
@@ -464,12 +455,6 @@ impl Settings {
         self.ui.pointer_move(p);
     }
 
-    /// A press at `p` lands on a bare strip along the top of a window without a title bar: it moves the window, as the
-    /// title bar would.
-    pub fn drag_at(&self, p: [f32; 2]) -> bool {
-        self.open && self.chrome.is_some() && !self.on_title_tabs(p) && self.drag.iter().any(|r| p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3])
-    }
-
     /// Whether `p` is on the page tabs standing in the title row.
     pub fn on_title_tabs(&self, p: [f32; 2]) -> bool {
         let r = self.tabs.rect;
@@ -513,51 +498,13 @@ impl Settings {
         }
     }
 
-    /// Draw the content for a client area whose top-left is `origin` (world coordinates).
-    pub fn draw(&mut self, ctx: &mut SettingsCtx, origin: [f32; 2]) -> (Vec<Panel>, Vec<Label>, Vec<SettingsAction>) {
-        // the touchpad test reads the pad only while it is on screen
-        crate::touchpad::WANTED.store(self.page == Page::Touchpad, std::sync::atomic::Ordering::Relaxed);
-        let mut p = Vec::new();
-        let mut l = Vec::new();
-        let mut actions = Vec::new();
-        if !self.open {
-            self.ui.click = false;
-            return (p, l, actions);
-        }
-        let (x, y) = (origin[0], origin[1]);
-        let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
-
-        let dark = ctx.theme.dark;
-        let ink = chebrium::design::ink(ctx.theme.accent, dark);
-        let accent = ctx.theme.accent;
-        // client background: frosted glass, calmer and more opaque than panels so text stays readable
-        // (without a title bar the content is the whole window, so it follows the window's rounded corners)
-        let corner = if self.chrome.is_some() { self.corner } else { 0.0 };
-        let mut bg = ctx.theme.glass.panel(x + win_w / 2.0, y + win_h / 2.0, win_w, win_h, corner);
-        bg.fx[0] = bg.fx[0].max(18.0);
-        bg.extra[0] = 0.0;
-        bg.params[3] = 0.0;
-        let op = ctx.theme.window.client_opacity;
-        bg.tint = if dark { [0.129, 0.129, 0.129, (op - 0.06).max(0.0)] } else { [0.97, 0.98, 1.0, (op - 0.02).max(0.0)] };
-        bg.color2 = [0.0; 4];
-        p.push(bg);
-        // the page itself is opaque; only the sidebar lets the glass show through
-        let page = if dark { [0.12, 0.12, 0.12] } else { [0.97, 0.98, 1.0] };
-        let (pw, ph) = (win_w - SIDEBAR, win_h);
-        p.push(window_fill([x + SIDEBAR, y, pw, ph], [x, y, win_w, win_h], corner, page, 1.0));
-
-        let mut painter = PanelDraw::new(&mut p, &mut l);
-        self.draw_body(&mut painter, ctx, origin, &mut actions);
-        (p, l, actions)
-    }
-
     /// Is something of the window still gliding? (A program drawing only when asked wants one more frame while it is.)
     pub fn animating(&mut self) -> bool {
         self.ui.animating() | self.rail_moving | self.tabs.moving() | std::mem::take(&mut self.programs.redraw) | std::mem::take(&mut self.phone.redraw)
     }
 
-    /// The window's content painted with any `Draw` (the Settings program uses this): the rail, the tabs and the page.
-    /// What the pages ask for goes into `actions`; the shell's own glass previews are left out.
+    /// The window's content painted with any `Draw`: the rail, the tabs and the page. What the pages ask for goes into
+    /// `actions`.
     pub fn draw_in(&mut self, painter: &mut dyn chebrium::draw::Draw, ctx: &mut SettingsCtx, origin: [f32; 2], actions: &mut Vec<SettingsAction>) {
         crate::touchpad::WANTED.store(self.page == Page::Touchpad, std::sync::atomic::Ordering::Relaxed);
         self.open = true;
@@ -568,20 +515,12 @@ impl Settings {
     /// client area's top-left. Returns nothing: what the pages ask for goes into `actions`.
     fn draw_body(&mut self, painter: &mut dyn chebrium::draw::Draw, ctx: &mut SettingsCtx, origin: [f32; 2], out: &mut Vec<SettingsAction>) {
         let mut actions: Vec<SettingsAction> = Vec::new();
-        self.preview_shell = (Vec::new(), Vec::new());
-        let mut shell_p: Vec<Panel> = Vec::new();
-        let mut shell_l: Vec<Label> = Vec::new();
-        let mut glass_prev: Option<(theme::GlassStyle, f32)> = None;
-        let mut icon_prev: Option<[f32; 4]> = None;
         let (x, y) = (origin[0], origin[1]);
         let (win_w, win_h) = (ctx.size[0].max(WIN_W * 0.7), ctx.size[1].max(WIN_H * 0.7));
         let dark = ctx.theme.dark;
         let ink = chebrium::design::ink(ctx.theme.accent, dark);
         let accent = ctx.theme.accent;
         chebrium::style::set_danger(ctx.theme.ui.danger);
-        let corner = if self.chrome.is_some() { self.corner } else { 0.0 };
-        let (pw, ph) = (win_w - SIDEBAR, win_h);
-        let _ = (corner, pw, ph);
         // animations run on real time; a page that has just opened shows its controls where they belong at once
         let dt = self.ui.begin_frame();
         if self.anim_page != Some(self.page) {
@@ -599,12 +538,6 @@ impl Settings {
         // (without a title bar the window buttons sit above it, over the sidebar, as in System Settings)
         let unified = self.chrome.is_some();
         let sf_y = if unified { y + TOOLBAR_H + 2.0 } else { y + 12.0 };
-        self.drag.clear();
-        if unified {
-            let trail = self.chrome.map_or(0.0, |c| c[1]);
-            self.drag.push([x, y, SIDEBAR, sf_y - y - 2.0]);
-            self.drag.push([x + SIDEBAR, y, (win_w - SIDEBAR - trail).max(0.0), PAGE_BAR]);
-        }
         // the sidebar is a rail: a pill of glass with one sign for each place (and a magnifier for the search), floating
         // a little off the window's edge; a name shows beside the sign under the pointer
         let list_top = sf_y + 6.0;
@@ -763,10 +696,7 @@ impl Settings {
         self.title_tabs = in_title;
         let tabs_y = if in_title { y + (TOOLBAR_H - TabPill::HEIGHT) / 2.0 } else { y + PAGE_TOP + if unified { 8.0 } else { 0.0 } };
         let py = y - sy + if in_title { TOOLBAR_H - 10.0 } else { PAGE_TOP + tabs_h + if unified { 8.0 } else { 0.0 } };
-        // the Glass page keeps its title and its sample at the top; only the controls under them scroll
-        let rest = if in_title { y + TOOLBAR_H - 10.0 } else { tabs_y + tabs_h };
-        let sample = [cx0, rest + 40.0, cw, ((view_bot - view_top) * 0.32).clamp(160.0, 240.0)];
-        let page_top = if self.page == Page::Glass { sample[1] + sample[3] + 10.0 } else if in_title { y + TOOLBAR_H } else if tabs.is_some() { tabs_y + TabPill::HEIGHT + 4.0 } else { view_top };
+        let page_top = if in_title { y + TOOLBAR_H } else if tabs.is_some() { tabs_y + TabPill::HEIGHT + 4.0 } else { view_top };
         // what is scrolled under the tabs takes no clicks
         let click = ui.click;
         ui.click = click && (tabs.is_none() || ui.mouse[1] >= page_top);
@@ -839,9 +769,8 @@ impl Settings {
             Page::Touchpad => general::page_touchpad(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Cursor => general::page_cursor(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Glass => {
-                // rows scrolled under the pinned sample take no clicks
-                ui.click = click && ui.mouse[1] >= page_top;
-                glass_prev = Some(page_glass(&mut ui, ctx, cx0, page_top - 72.0 - sy, cw, &mut self.glass_target));
+                ui.text(cx0, py + 26.0, "Glass", 22.0, true, ink, 0.97, Align::Left);
+                page_glass(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.glass_target);
             }
             Page::Panels => page_panels(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.panels),
             Page::Wallpaper => {
@@ -854,7 +783,7 @@ impl Settings {
             Page::Desktop => page_desktop(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Windows => page_windows(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::Animations => page_animations(&mut ui, ctx, cx0, py - 26.0, cw),
-            Page::Icons => icon_prev = Some(page_icons(&mut ui, ctx, cx0, py - 26.0, cw)),
+            Page::Icons => page_icons(&mut ui, ctx, cx0, py - 26.0, cw),
             Page::About => page_about(&mut ui, cx0, py - 26.0),
             Page::Controls => general::page_controls(&mut ui, ctx, cx0, py - 26.0, cw, &mut self.gtk_note),
             Page::Tiling => page_tiling(&mut ui, ctx, cx0, py - 26.0, cw),
@@ -866,15 +795,8 @@ impl Settings {
             go = Some(pg);
             self.searching = false;
         }
-        let mut sample_bottom = glass_prev.as_ref().map_or(f32::MIN, |(_, end)| *end);
-        if let Some(r) = icon_prev {
-            let from = (shell_p.len(), shell_l.len());
-            icon_preview(&mut ui, ctx, r, &mut shell_p, &mut shell_l);
-            sample_bottom = sample_bottom.max(r[1] + r[3]);
-            cut_shell(&mut shell_p, &mut shell_l, from, [x + SIDEBAR, view_top, win_w - SIDEBAR, view_bot - view_top]);
-        }
         if scrolls {
-            let mut bottom = ui.d.cull(mark, page_top, view_bot).max(sample_bottom);
+            let mut bottom = ui.d.cull(mark, page_top, view_bot);
             // links to what else has to do with this page, after all of it
             let links = if self.searching { &[][..] } else { related(self.page) };
             if !links.is_empty() {
@@ -899,12 +821,6 @@ impl Settings {
                     }
                 }
                 bottom = ly + 8.0;
-            }
-            // (drawn after the cut, so it stays whole above the scrolled controls)
-            if let Some((style, _)) = &glass_prev {
-                ui.text(cx0, rest + 26.0, "Glass", 22.0, true, ink, 0.97, Align::Left);
-                ui.segmented([cx0 + cw - 320.0, rest + 6.0, 320.0, 28.0], &GLASS_BACKS, &mut self.glass_back);
-                glass_preview(&mut ui, sample, style, ctx.theme.dark, self.glass_back, &mut shell_p, &mut shell_l);
             }
             // how far the page could still go: what hangs below the window now, plus a margin
             self.max_scroll = (bottom + 24.0 - view_bot).max(0.0) + self.scroll.x;
@@ -983,18 +899,6 @@ impl Settings {
             (self.scroll.x, self.scroll.v, self.scroll.target) = (0.0, 0.0, 0.0);
         }
         out.extend(actions);
-        self.preview_shell = (shell_p, shell_l);
-    }
-}
-
-/// Cut what a preview added to the shell layer (from `from` on) to `view`, so it slides under the page's edges like the
-/// rest of the page instead of staying whole or vanishing.
-fn cut_shell(sp: &mut Vec<Panel>, sl: &mut [Label], from: (usize, usize), view: [f32; 4]) {
-    let mut new = sp.split_off(from.0);
-    new.retain(|p| p.rect[1] + p.rect[3] > view[1] && p.rect[1] - p.rect[3] < view[1] + view[3]);
-    sp.extend(new.into_iter().map(|p| p.cut_to(view)));
-    for l in &mut sl[from.1..] {
-        l.clip = Some(view);
     }
 }
 
@@ -1285,9 +1189,8 @@ fn accent_custom(ui: &mut Ui, ctx: &mut SettingsCtx, hsv: &mut Option<[f32; 3]>,
     *hsv = Some(cur);
 }
 
-/// The controls of the Glass page (its title and sample are pinned above them). Returns the style to show in the sample
-/// and where the controls end.
-fn page_glass(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, target: &mut usize) -> (theme::GlassStyle, f32) {
+/// The Glass page.
+fn page_glass(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, target: &mut usize) {
     // panels drawn as glass (taskbars) can have glass of their own, separate from windows and menus
     let glass_bars: Vec<usize> = ctx.theme.bars.iter().enumerate().filter(|(_, b)| b.surface == BarSurface::Glass).map(|(i, _)| i).collect();
     let mut dy = 0.0;
@@ -1302,14 +1205,6 @@ fn page_glass(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, targe
     } else {
         *target = 0;
     }
-    // where the controls end
-    let below = |g: &theme::GlassStyle, base: f32| match g.mode {
-        GlassMode::Flat => base + 190.0,
-        GlassMode::Paper | GlassMode::Wood | GlassMode::Clay => base + 310.0,
-        GlassMode::Glass => base + 230.0,
-        GlassMode::Liquid => base,
-        GlassMode::Custom => base + 620.0,
-    };
     if *target >= 1 {
         let bar = &mut ctx.theme.bars[glass_bars[*target - 1]];
         let mut same = bar.glass.is_none();
@@ -1321,130 +1216,14 @@ fn page_glass(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32, targe
         dy += 40.0;
         match bar.glass.as_mut() {
             Some(g) => {
-                let end = glass_editor(ui, g, x, y + dy, cw, false);
-                (g.clone(), end.unwrap_or_else(|| below(g, y + dy)))
+                glass_editor(ui, g, x, y + dy, cw, false);
             }
             None => {
                 ui.text(x, y + 86.0 + dy, "This panel uses the glass set for windows and menus.", 12.5, false, ui.ink, 0.6, Align::Left);
-                (ctx.theme.glass.clone(), y + dy + 120.0)
             }
         }
     } else {
-        let end = glass_editor(ui, &mut ctx.theme.glass, x, y + dy, cw, true);
-        (ctx.theme.glass.clone(), end.unwrap_or_else(|| below(&ctx.theme.glass, y + dy)))
-    }
-}
-
-/// The backdrops the Glass page's sample can stand on.
-const GLASS_BACKS: [&str; 4] = ["Mixed", "Colours", "White", "Black"];
-
-/// A live sample of glass: a backdrop painted into the window (`back` of `GLASS_BACKS`; Mixed has colours, white and
-/// black side by side), and over it glass shapes in the style: tiles, a menu, a tooltip. The glass has to refract the
-/// backdrop, so it goes into `sp` / `sl` (the shell layer, drawn over the window).
-fn glass_preview(ui: &mut Ui, r: [f32; 4], g: &theme::GlassStyle, dark: bool, back: usize, sp: &mut Vec<Panel>, sl: &mut Vec<Label>) {
-    const W: f32 = 640.0;
-    const H: f32 = 220.0;
-    let s = (r[2] / W).min(r[3] / H);
-    let (ox, oy) = (r[0] + (r[2] - W * s) / 2.0, r[1] + (r[3] - H * s) / 2.0);
-    let rc = |x: f32, y: f32, w: f32, h: f32| [ox + x * s, oy + y * s, w * s, h * s];
-    let big = s >= 0.6;
-    // backdrop: parts of it, each (from, width, kind: 1 colours, 2 white, 3 black)
-    let third = W / 3.0;
-    let parts: Vec<(f32, f32, usize)> = if back == 0 { vec![(0.0, third, 1), (third, third, 2), (2.0 * third, third, 3)] } else { vec![(0.0, W, back)] };
-    let base = |kind: usize| match kind {
-        2 => ([0.99, 0.99, 0.99], [0.95, 0.95, 0.96]),
-        3 => ([0.05, 0.05, 0.06], [0.0, 0.0, 0.0]),
-        _ => ([0.16, 0.30, 0.80], [0.52, 0.22, 0.66]),
-    };
-    let rad = 16.0 * s;
-    for &(px, pw, kind) in &parts {
-        let (top, low) = base(kind);
-        let (first, last) = (px <= 0.0, px + pw >= W - 0.5);
-        ui.grad(rc(px, 0.0, pw, H), if first || last { rad } else { 0.0 }, top, low, 1.0);
-        // square off the side that meets another part
-        if first && !last {
-            ui.grad(rc(px + pw - 20.0, 0.0, 20.0, H), 0.0, top, low, 1.0);
-        }
-        if last && !first {
-            ui.grad(rc(px, 0.0, 20.0, H), 0.0, top, low, 1.0);
-        }
-        // lines show how the glass bends
-        let line = match kind {
-            2 => ([0.0; 3], 0.16),
-            3 => ([1.0; 3], 0.20),
-            _ => ([1.0; 3], 0.35),
-        };
-        let inset = if first { 6.0 } else { 0.0 };
-        for i in 0..9 {
-            ui.fill(rc(px + inset, 20.0 + i as f32 * 22.0, pw - inset - if last { 6.0 } else { 0.0 }, 1.6), 0.8 * s, line.0, line.1);
-        }
-        if kind == 1 {
-            let k = pw / W;
-            for (cx, cy, d, c) in [(100.0, 56.0, 84.0, [1.0, 0.42, 0.58]), (560.0, 52.0, 64.0, [1.0, 0.86, 0.30]), (350.0, 150.0, 96.0, [0.20, 0.86, 0.96]), (580.0, 158.0, 62.0, [0.40, 0.90, 0.50]), (250.0, 36.0, 34.0, [1.0, 1.0, 1.0])] {
-                let cx = px + if k < 1.0 { 40.0 + (cx - 100.0) * 0.27 } else { cx };
-                ui.fill(rc(cx - d / 2.0, cy - d / 2.0, d, d), d * s / 2.0, c, 0.95);
-            }
-        }
-        if big {
-            let ink = if kind == 2 { [0.08, 0.09, 0.12] } else { [1.0; 3] };
-            let sample = if pw < W { "Aa Bb 0123" } else { "Jelly Glass 0123 — Aa Bb Cc" };
-            ui.text(ox + (px + pw / 2.0) * s, oy + 208.0 * s, sample, 15.0 * s, true, ink, 0.95, Align::Center);
-        }
-    }
-    // glass on top
-    let dark_tile = [0.50, 0.55, 0.66, 0.26];
-    let tile = |x: f32, y: f32, w: f32, h: f32, radius: f32| {
-        let c = rc(x, y, w, h);
-        g.panel(c[0] + c[2] / 2.0, c[1] + c[3] / 2.0, c[2], c[3], radius * s).tinted(dark_tile).adaptive()
-    };
-    let glyph = |x: f32, y: f32, size: f32, icon: &str, a: f32| Panel::glyph(ox + x * s, oy + y * s, size * s, icon, [1.0; 3], a).auto_ink(dark_tile);
-    let word = |t: &str, x: f32, y: f32, size: f32, bold: bool, a: f32| Label::new(t, ox + x * s, oy + y * s, size * s, bold, [1.0; 3], a, Align::Left).auto_ink(dark_tile);
-    // a Wi-Fi style pill with its round badge
-    sp.push(tile(24.0, 20.0, 196.0, 62.0, 31.0));
-    let b = rc(32.0, 27.0, 48.0, 48.0);
-    sp.push(g.panel(b[0] + b[2] / 2.0, b[1] + b[3] / 2.0, b[2], b[3], b[2] / 2.0).tinted([0.30, 0.35, 0.46, 0.40]).shadow(0.0, 0.0, 0.0).adaptive());
-    sp.push(glyph(56.0, 51.0, 22.0, "wifi-off", 0.95));
-    if big {
-        sl.push(word("Wi-Fi", 96.0, 48.0, 13.0, true, 1.0));
-        sl.push(word("Off", 96.0, 66.0, 11.0, false, 0.7));
-    }
-    // round buttons
-    sp.push(tile(246.0, 16.0, 70.0, 70.0, 35.0));
-    sp.push(glyph(281.0, 51.0, 26.0, "moon", 0.95));
-    sp.push(tile(532.0, 92.0, 70.0, 70.0, 35.0));
-    sp.push(glyph(567.0, 127.0, 26.0, "sun", 0.95));
-    // a slider card
-    sp.push(tile(24.0, 104.0, 296.0, 70.0, 24.0));
-    let tr = rc(68.0, 144.0, 226.0, 5.0);
-    sp.push(Panel::solid(tr[0] + tr[2] / 2.0, tr[1] + tr[3] / 2.0, tr[2], tr[3], tr[3] / 2.0, [1.0; 3], [1.0; 3]).alpha(0.28));
-    sp.push(Panel::solid(tr[0] + tr[2] * 0.3, tr[1] + tr[3] / 2.0, tr[2] * 0.6, tr[3], tr[3] / 2.0, [1.0; 3], [1.0; 3]).alpha(0.95).auto_ink(dark_tile));
-    sp.push(glyph(48.0, 146.5, 15.0, "sun", 0.9));
-    if big {
-        sl.push(word("Display", 48.0, 128.0, 12.5, true, 1.0));
-    }
-    // a menu, tinted as the shell tints its menus and cards
-    let (tint, ink) = if dark { ([0.09, 0.09, 0.09, 0.84], [0.96, 0.97, 1.0]) } else { ([0.97, 0.98, 1.0, 0.82], [0.10, 0.12, 0.18]) };
-    let m = rc(346.0, 18.0, 150.0, 156.0);
-    let mut menu = g.panel(m[0] + m[2] / 2.0, m[1] + m[3] / 2.0, m[2], m[3], 14.0 * s).tinted(tint);
-    menu.fx[0] = menu.fx[0].max(26.0);
-    sp.push(menu);
-    let hl = rc(352.0, 58.0, 138.0, 28.0);
-    sp.push(Panel::solid(hl[0] + hl[2] / 2.0, hl[1] + hl[3] / 2.0, hl[2], hl[3], 8.0 * s, ui.accent, ui.accent).flat());
-    for (i, (icon, name)) in [("folder", "Open"), ("copy", "Copy"), ("pencil", "Rename"), ("trash-2", "Delete")].into_iter().enumerate() {
-        let y = 42.0 + i as f32 * 30.0;
-        let c = if i == 1 { [1.0; 3] } else { ink };
-        sp.push(Panel::glyph(ox + 368.0 * s, oy + y * s, 14.0 * s, icon, c, 0.9));
-        if big {
-            sl.push(Label::new(name, ox + 384.0 * s, oy + (y + 4.5) * s, 12.5 * s, false, c, 0.95, Align::Left));
-        }
-    }
-    // a tooltip, as the panels show them
-    let t = rc(512.0, 38.0, 112.0, 28.0);
-    let mut tip = g.panel(t[0] + t[2] / 2.0, t[1] + t[3] / 2.0, t[2], t[3], t[3] / 2.0).tinted([0.07, 0.10, 0.18, 0.66]).shadow(0.18, 14.0, 5.0);
-    tip.fx[0] = tip.fx[0].max(18.0);
-    sp.push(tip);
-    if big {
-        sl.push(Label::new("Brightness", t[0] + t[2] / 2.0, t[1] + t[3] / 2.0 + 4.5 * s, 12.5 * s, false, [1.0; 3], 0.95, Align::Center));
+        glass_editor(ui, &mut ctx.theme.glass, x, y + dy, cw, true);
     }
 }
 
@@ -2389,8 +2168,7 @@ fn own_sample() -> Vec<String> {
     out
 }
 
-/// Returns the rectangle where the live preview goes (drawn in the shell layer, see `icon_preview`).
-fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) -> [f32; 4] {
+fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
     ui.text(x, y + 52.0, "Icons", 22.0, true, ui.ink, 0.97, Align::Left);
     let mut f = Form::new(x, y + 92.0, cw, 46.0);
     let accent = ctx.theme.accent;
@@ -2566,71 +2344,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) -> [f
         icons.tint = if mono { Some(accent) } else { None };
     }
     f.skip(14.0);
-    ui.section(x, f.y, "PREVIEW");
-    f.skip(20.0);
-    let rect = [x, f.y, cw, 318.0];
-    f.skip(rect[3] + 10.0);
-    f.note(ui, "The preview updates live. App icons come from the icon theme above;", true);
-    f.note(ui, "set per-app replacements under [override.icons.overrides] in config.toml.", true);
-    rect
-}
-
-/// The icon preview: your apps in the current style, growing under the pointer, in several sizes, and in a Dock, a
-/// notification and a list, as they will be used.
-fn icon_preview(ui: &mut Ui, ctx: &SettingsCtx, r: [f32; 4], sp: &mut Vec<Panel>, sl: &mut Vec<Label>) {
-    use crate::renderer::Panel as P;
-    let theme: &Theme = ctx.theme;
-    let ink = ui.ink;
-    let apps = ctx.icons;
-    if apps.is_empty() {
-        sl.push(Label::new("No application icons loaded yet", r[0] + r[2] / 2.0, r[1] + 60.0, 13.0, false, ink, 0.55, Align::Center));
-        return;
-    }
-    // a card behind everything, so the icons are seen on a plain ground
-    let ground = if theme.dark { [0.0, 0.0, 0.0] } else { [1.0, 1.0, 1.0] };
-    sp.push(P::solid(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, r[2], r[3], 16.0, ground, ground).flat().alpha(if theme.dark { 0.22 } else { 0.45 }));
-    // ---- the apps, in a row; the one under the pointer grows
-    let n = apps.len().min(8);
-    let slot = (r[2] - 40.0) / n as f32;
-    let row_y = r[1] + 56.0;
-    for (i, (cell, name)) in apps.iter().take(n).enumerate() {
-        let cx = r[0] + 20.0 + slot * (i as f32 + 0.5);
-        let hot = (ui.mouse[0] - cx).abs() < slot / 2.0 && (ui.mouse[1] - row_y).abs() < 52.0;
-        let k = ui.ease(9100 + i as u64, if hot { 1.28 } else { 1.0 }, 16.0);
-        let size = 52.0 * k;
-        crate::theme::push_app_icon(theme, sp, cx, row_y - (k - 1.0) * 26.0, size, *cell, (0.22, 10.0, 4.0));
-        let short: String = if name.chars().count() > 12 { name.chars().take(11).collect::<String>() + "…" } else { name.clone() };
-        sl.push(Label::new(short, cx, row_y + 46.0, 11.5, false, ink, if hot { 0.95 } else { 0.6 }, Align::Center));
-    }
-    // ---- one icon in every size
-    let (cell, _) = &apps[0];
-    sl.push(Label::new("Sizes", r[0] + 20.0, r[1] + 118.0, 11.5, true, ink, 0.5, Align::Left));
-    let mut x = r[0] + 40.0;
-    for size in [16.0, 24.0, 32.0, 48.0, 64.0] {
-        crate::theme::push_app_icon(theme, sp, x + size / 2.0, r[1] + 168.0 - size / 2.0 + 24.0, size, *cell, (0.16, 6.0, 2.0));
-        sl.push(Label::new(format!("{size:.0}"), x + size / 2.0, r[1] + 206.0, 10.5, false, ink, 0.5, Align::Center));
-        x += size + 26.0;
-    }
-    // ---- in use: a Dock, a notification, a list row
-    let gy = r[1] + 238.0;
-    let dock_w = 5.0 * 44.0 + 24.0;
-    let dock_x = r[0] + 20.0;
-    let mut dock = theme.glass.panel(dock_x + dock_w / 2.0, gy + 24.0, dock_w, 58.0, theme.dock.radius.min(22.0)).tinted([0.5, 0.55, 0.65, 0.20]);
-    dock.fx[0] = dock.fx[0].max(14.0);
-    sp.push(dock);
-    for i in 0..5 {
-        let (c, _) = &apps[i % apps.len()];
-        crate::theme::push_app_icon(theme, sp, dock_x + 22.0 + i as f32 * 44.0 + 2.0, gy + 24.0, 38.0, *c, (0.2, 8.0, 3.0));
-    }
-    let tx = r[0] + 20.0 + dock_w + 28.0;
-    let tw = r[2] - (tx - r[0]) - 20.0;
-    let mut toast = theme.glass.panel(tx + tw / 2.0, gy + 24.0, tw.max(160.0), 58.0, 16.0).tinted(if theme.dark { [0.1, 0.1, 0.1, 0.7] } else { [0.96, 0.97, 1.0, 0.7] });
-    toast.fx[0] = toast.fx[0].max(14.0);
-    sp.push(toast);
-    crate::theme::push_app_icon(theme, sp, tx + 30.0, gy + 24.0, 34.0, apps[apps.len() / 2].0, (0.16, 6.0, 2.0));
-    sl.push(Label::new(apps[apps.len() / 2].1.clone(), tx + 56.0, gy + 20.0, 12.5, true, ink, 0.95, Align::Left));
-    sl.push(Label::new("Your icons look like this in notifications", tx + 56.0, gy + 38.0, 11.0, false, ink, 0.6, Align::Left));
-    let _ = ground;
+    f.note(ui, "Set per-app replacements under [override.icons.overrides] in config.toml.", true);
 }
 
 fn page_about(ui: &mut Ui, x: f32, y: f32) {
@@ -2668,18 +2382,4 @@ pub fn live_choices() -> Vec<WallItem> {
     .iter()
     .map(|(name, id, a, b)| WallItem { name: name.to_string(), spec: WallpaperSpec { kind: WallKind::Live, path: id.to_string() }, cell: None, colors: Some((*a, *b)) }))
     .collect()
-}
-
-/// A fill of `rc` that is rounded (by `radius`) only at those of its corners that are corners of the window `win`, so a
-/// window's content keeps the window's rounded shape: a rounded box reaching past every side that is not on the window's
-/// edge, cut back to `rc`.
-fn window_fill(rc: [f32; 4], win: [f32; 4], radius: f32, color: [f32; 3], alpha: f32) -> crate::renderer::Panel {
-    let on = |a: f32, b: f32| (a - b).abs() < 1.0;
-    let g = if radius > 0.0 { 2.0 * radius } else { 0.0 };
-    let x0 = if on(rc[0], win[0]) { rc[0] } else { rc[0] - g };
-    let y0 = if on(rc[1], win[1]) { rc[1] } else { rc[1] - g };
-    let x1 = if on(rc[0] + rc[2], win[0] + win[2]) { rc[0] + rc[2] } else { rc[0] + rc[2] + g };
-    let y1 = if on(rc[1] + rc[3], win[1] + win[3]) { rc[1] + rc[3] } else { rc[1] + rc[3] + g };
-    let p = crate::renderer::Panel::solid((x0 + x1) / 2.0, (y0 + y1) / 2.0, x1 - x0, y1 - y0, radius, color, color).flat().alpha(alpha);
-    if g > 0.0 { p.cut_to(rc) } else { p }
 }

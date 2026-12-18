@@ -50,13 +50,11 @@ pub(super) struct OvFrame {
     plates: Vec<Panel>,
     tiles: Vec<Tile>,
     loose: Vec<Shot>,
-    /// the content of the shell windows, for their miniatures
-    shells: Vec<(OvId, Vec<Panel>)>,
 }
 
 impl OvFrame {
     fn off() -> OvFrame {
-        OvFrame { k: 0.0, cards: HashMap::new(), away: Vec::new(), hidden: Vec::new(), under: Vec::new(), top: Vec::new(), over: Vec::new(), plates: Vec::new(), tiles: Vec::new(), loose: Vec::new(), shells: Vec::new() }
+        OvFrame { k: 0.0, cards: HashMap::new(), away: Vec::new(), hidden: Vec::new(), under: Vec::new(), top: Vec::new(), over: Vec::new(), plates: Vec::new(), tiles: Vec::new(), loose: Vec::new() }
     }
 }
 
@@ -120,9 +118,6 @@ impl State {
             if e.minimized {
                 out.away.push(e.id);
             }
-            if let OvId::Shell(sw) = e.id {
-                out.shells.push((e.id, self.shell_win(sw).last.clone()));
-            }
         }
         let fade = ((k - 0.3) / 0.7).clamp(0.0, 1.0);
         let dark = self.theme.dark;
@@ -154,7 +149,6 @@ impl State {
                     let Some(w) = self.ov_index(e.id).map(|i| &self.wins[i]) else { continue };
                     (if w.title.is_empty() { w.app_id.clone() } else { w.title.clone() }, self.app_index_for_window(w))
                 }
-                OvId::Shell(Sw::Settings) => ("Settings".to_string(), self.apps.iter().position(|x| x.id == apps::SETTINGS_ID)),
             };
             if let Some(i) = app {
                 self.ensure_icon(i, &mut budget);
@@ -370,15 +364,7 @@ impl<'a> Src<'a, '_> {
                 out.push(Item::Frame { panels, bbox, fade: xf.fade });
             }
         };
-        let wid = match shot.id {
-            OvId::Win(wid) => wid,
-            OvId::Shell(_) => {
-                if let Some((_, panels)) = f.shells.iter().find(|s| s.0 == shot.id) {
-                    frame(panels.clone(), &mut out);
-                }
-                return out;
-            }
-        };
+        let OvId::Win(wid) = shot.id;
         let Some((i, w)) = self.wins.iter().enumerate().find(|(_, w)| w.id == wid) else { return out };
         let full = w.fs.is_some();
         let maximized = w.restore.is_some();
