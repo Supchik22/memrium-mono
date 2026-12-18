@@ -491,6 +491,33 @@ impl Web {
         }
     }
 
+    /// Puts to sleep the tabs that have been left alone for long, and, when the system is short of memory, the biggest
+    /// one left behind. The front tab, one that sounds, one in the little window and the browser's own pages are kept.
+    fn sleep_idle(&mut self) {
+        let now = std::time::Instant::now();
+        let front = self.tabs.peek().map(|t| t.id);
+        for t in self.tabs.all_mut() {
+            t.idle_since = if Some(t.id) == front { None } else { t.idle_since.or(Some(now)) };
+        }
+        let pip = self.pip.as_ref().map(|p| p.tab);
+        let after = std::time::Duration::from_secs(u64::from(self.prefs.tab_idle) * 60);
+        let can = |t: &tabs::Tab| !t.asleep && t.own.is_none() && !t.uri.is_empty() && !t.audible && Some(t.id) != front && Some(t.id) != pip;
+        let mut sleepy: Vec<u32> = if self.prefs.tab_idle == 0 {
+            Vec::new()
+        } else {
+            self.tabs.all().filter(|t| can(t) && t.idle_since.is_some_and(|s| now.duration_since(s) >= after)).map(|t| t.id).collect()
+        };
+        // (short of memory: the biggest of those left alone for a minute goes, one at a time, as the next look will see)
+        if sleepy.is_empty() && short_of_memory() {
+            let minute = std::time::Duration::from_secs(60);
+            let biggest = self.tabs.all().filter(|t| can(t) && t.idle_since.is_some_and(|s| now.duration_since(s) >= minute)).max_by_key(|t| t.memory).map(|t| t.id);
+            sleepy.extend(biggest);
+        }
+        for id in sleepy {
+            self.sleep_tab(id, false);
+        }
+    }
+
     /// What another program asked for: a tab to the front, or a page.
     fn hear_outside(&mut self) -> bool {
         let lines: Vec<String> = self.outside.iter().flat_map(|r| r.try_iter()).collect();
@@ -1125,6 +1152,7 @@ impl App for Web {
         self.ask_for_buffers(host);
         host.redraw |= self.take();
         host.redraw |= self.hear_outside();
+        self.sleep_idle();
         self.take_capture(host);
         host.redraw |= self.shield.take();
         host.redraw |= self.take_phone();
@@ -1674,9 +1702,54 @@ fn main() {
     app::run(Config::new("Memrium Web", id.as_deref().unwrap_or("memrium-web")).size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
 }
 
+/// The system has little memory left: under a tenth of it is available (or under 1 GB).
+fn short_of_memory() -> bool {
+    let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let kb = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.trim().trim_end_matches("kB").trim().parse::<u64>().ok());
+    match (kb("MemTotal:"), kb("MemAvailable:")) {
+        (Some(total), Some(free)) => free < total / 10 || free < 1024 * 1024,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_left_alone_goes_to_sleep_unless_it_is_in_front_or_sounds() {
+        let mut web = Web::default();
+        web.prefs.tab_idle = 30;
+        let ids: Vec<u32> = (0..4).map(|i| {
+            let id = web.tabs.add();
+            web.tabs.current().uri = format!("https://example.com/{i}");
+            id
+        }).collect();
+        let front = web.tabs.peek().map(|t| t.id).unwrap();
+        // (all but the front one were left an hour ago; one of them plays music)
+        let hour_ago = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let music = *ids.iter().find(|&&id| id != front).unwrap();
+        for t in web.tabs.all_mut() {
+            t.idle_since = Some(hour_ago);
+            t.audible = t.id == music;
+        }
+        web.sleep_idle();
+        for &id in &ids {
+            let asleep = web.tabs.get(id).unwrap().asleep;
+            assert_eq!(asleep, id != front && id != music, "tab {id}");
+        }
+        // the front tab is not counted as left alone, and never asked to wait
+        assert_eq!(web.tabs.get(front).unwrap().idle_since, None);
+        // never: nothing sleeps
+        let mut web = Web::default();
+        web.prefs.tab_idle = 0;
+        web.tabs.add();
+        web.tabs.current().uri = "https://example.com/".into();
+        web.tabs.add();
+        web.tabs.all_mut().for_each(|t| t.idle_since = Some(hour_ago));
+        web.sleep_idle();
+        assert!(web.tabs.all().all(|t| !t.asleep));
+    }
 
     #[test]
     fn typed_things_become_addresses() {

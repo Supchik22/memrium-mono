@@ -23,6 +23,9 @@ fn site_icon(url: &str) -> String {
 
 impl Web {
     pub(crate) fn tab_sounds(&mut self, tab: u32, on: bool) {
+        if let Some(t) = self.tabs.get(tab) {
+            t.audible = on;
+        }
         if on && !self.sound.tabs.contains(&tab) {
             self.sound.tabs.push(tab);
         }

@@ -51,6 +51,10 @@ pub struct Tab {
     pub memory: u32,
     /// put to sleep for taking too much: it is loaded again only when asked
     pub heavy: bool,
+    /// since when the tab has not been the one in front (None: it is, or it has not been noticed yet)
+    pub idle_since: Option<std::time::Instant>,
+    /// the page makes sound now: it is not put to sleep for being left alone
+    pub audible: bool,
     /// the zoom the engine was told, percent (0: none yet)
     pub zoom: u32,
     /// the last picture of the page: shown at once when the tab is come back to
@@ -197,6 +201,10 @@ impl Tabs {
     /// Every desktop's tabs.
     pub fn all(&self) -> impl Iterator<Item = &Tab> {
         self.list.iter().chain(&self.away)
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.list.iter_mut().chain(&mut self.away)
     }
 
     /// The row was changed wholesale: it is drawn afresh, nothing moving from where it stood.
