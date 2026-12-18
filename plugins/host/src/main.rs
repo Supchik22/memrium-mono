@@ -7,6 +7,7 @@
 mod assistant;
 mod host;
 mod manifest;
+mod net;
 mod run;
 mod store;
 #[cfg(test)]

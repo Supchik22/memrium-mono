@@ -124,3 +124,27 @@ fn ask_claude_takes_an_area_asks_and_marks() {
     assert_eq!(host.may_assist("ask-claude"), Ok(true));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+#[ignore = "asks CoinGecko over the network"]
+fn crypto_gets_a_price() {
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../crypto/target/package");
+    let root = std::env::temp_dir().join(format!("memrium-plugins-test-crypto-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let to = root.join("plugins/crypto");
+    std::fs::create_dir_all(&to).unwrap();
+    for name in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(built.join(name), to.join(name)).unwrap();
+    }
+    let mut host = Host::new(root.join("plugins"), root.join("data")).unwrap();
+    let mut search = || match host.answer(Ask::Search { query: "crypto btc".into() }) {
+        Answer::Hits(h) => h,
+        other => panic!("{other:?}"),
+    };
+    let hits = search();
+    println!("{} | {:?}", hits[0].title, hits[0].subtitle);
+    assert!(hits[0].title.starts_with("BTC = $"));
+    // (the second time within the host's memory: the same)
+    assert_eq!(search()[0].title, hits[0].title);
+    let _ = std::fs::remove_dir_all(&root);
+}

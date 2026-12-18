@@ -2,12 +2,13 @@
 //! leaves nothing behind. Every call has a limit of memory and of time.
 
 use crate::manifest::Manifest;
+use crate::net;
 use crate::store::Store;
 use memrium_core::plugins as p;
 use std::sync::Once;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Result, Store as Wasm, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Config, Engine, Result, Store as Wasm, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
 wasmtime::component::bindgen!({ path: "../wit", world: "notes-extension" });
 
@@ -36,17 +37,21 @@ const MEMORY: usize = 64 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(10);
 const TICKS: u64 = 200;
 const MAX_HITS: usize = 8;
+/// Requests one call may make.
+const FETCHES: u8 = 4;
 
 /// Whether `url` is an https address on a host the extension named in a `net:` permission.
 fn reachable(granted: &[String], url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !authority.contains(['@', ':']) && granted.iter().any(|g| g.strip_prefix("net:") == Some(authority))
+    net::host_of(url).is_some_and(|host| granted.iter().any(|g| g.strip_prefix("net:") == Some(host)))
 }
 
 /// What an instance may reach.
 pub struct Reach {
+    plugin: String,
     store: Store,
+    fetches: u8,
+    /// time spent waiting for the network: it is not the extension's
+    waited: Duration,
     granted: Vec<String>,
     /// a press in the extension's own element is being handled
     pressing: bool,
@@ -72,15 +77,31 @@ impl memrium::plugin::host::Host for Reach {
     fn storage_keys(&mut self, prefix: String) -> Vec<String> {
         self.store.keys(&prefix)
     }
-    // Not built yet: another's data, the network, models and notifications.
+    // Not built yet: another's data, addresses the person adds, models and notifications.
     fn shared_get(&mut self, _: String, _: String) -> Result<Option<Vec<u8>>, w::Failure> {
         Err(w::Failure::Unavailable)
     }
     fn shared_set(&mut self, _: String, _: String, _: Vec<u8>) -> Result<(), w::Failure> {
         Err(w::Failure::Unavailable)
     }
-    fn fetch(&mut self, _: memrium::plugin::host::Request) -> Result<memrium::plugin::host::Response, w::Failure> {
-        Err(w::Failure::Unavailable)
+    fn fetch(&mut self, request: memrium::plugin::host::Request) -> Result<memrium::plugin::host::Response, w::Failure> {
+        if !reachable(&self.granted, &request.url) {
+            return Err(w::Failure::Denied);
+        }
+        if self.fetches == FETCHES {
+            return Err(w::Failure::OverLimit);
+        }
+        self.fetches += 1;
+        let asked = Instant::now();
+        let got = net::fetch(&self.plugin, &request.url, request.post.as_deref(), request.content_type.as_deref());
+        self.waited += asked.elapsed();
+        match got {
+            Ok((status, body)) => Ok(memrium::plugin::host::Response { status, body }),
+            Err(net::Refused::Denied) => Err(w::Failure::Denied),
+            Err(net::Refused::OverLimit) => Err(w::Failure::OverLimit),
+            Err(net::Refused::TooLarge) => Err(w::Failure::TooLarge),
+            Err(net::Refused::Unavailable) => Err(w::Failure::Unavailable),
+        }
     }
     fn allow_typed_address(&mut self, _: u32) -> Result<(), w::Failure> {
         Err(w::Failure::Unavailable)
@@ -106,6 +127,7 @@ pub struct Runner {
 
 /// A compiled extension.
 pub struct Loaded {
+    plugin: String,
     component: Component,
     store: Store,
     granted: Vec<String>,
@@ -186,14 +208,22 @@ impl Runner {
     }
 
     pub fn load(&self, wasm: &[u8], manifest: &Manifest, store: Store) -> Result<Loaded> {
-        Ok(Loaded { component: Component::new(&self.engine, wasm)?, store, granted: manifest.permissions.iter().map(|p| p.name.clone()).collect() })
+        Ok(Loaded { plugin: manifest.id.clone(), component: Component::new(&self.engine, wasm)?, store, granted: manifest.permissions.iter().map(|p| p.name.clone()).collect() })
     }
 
     fn wasm(&self, x: &Loaded, pressing: bool) -> Wasm<Reach> {
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY).instances(16).tables(16).build();
-        let mut store = Wasm::new(&self.engine, Reach { store: x.store.clone(), granted: x.granted.clone(), pressing, copied: None, limits });
+        let mut store = Wasm::new(&self.engine, Reach { plugin: x.plugin.clone(), store: x.store.clone(), fetches: 0, waited: Duration::ZERO, granted: x.granted.clone(), pressing, copied: None, limits });
         store.limiter(|r| &mut r.limits);
         store.set_epoch_deadline(TICKS);
+        store.epoch_deadline_callback(|mut c| {
+            let waited = std::mem::take(&mut c.data_mut().waited);
+            let ticks = (waited.as_millis() / TICK.as_millis()) as u64;
+            if ticks == 0 {
+                return Err(wasmtime::Error::msg("the extension ran too long"));
+            }
+            Ok(UpdateDeadline::Continue(ticks))
+        });
         store
     }
 

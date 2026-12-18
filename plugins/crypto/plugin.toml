@@ -1,0 +1,11 @@
+id = "crypto"
+name = "Crypto"
+version = "0.1.0"
+api = "1"
+extends = ["launcher"]
+# type `crypto btc` or `crypto 0.5 eth` in the launcher
+keyword = "crypto"
+
+[[permission]]
+name = "net:api.coingecko.com"
+why = "To get today's prices. CoinGecko sees which coins you ask about."

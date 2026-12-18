@@ -13,8 +13,10 @@ host passes it only what follows its keyword, and an `open` outcome is honoured 
 `net:` permission. The launcher asks in the background (`shell/src/plugsearch.rs`) and shows the rows as
 "Extension"; headless-tested in the host, the shell compiles, not seen live. Before that, on 2026-12-14: the host (`plugins/host`, `memrium_plugins`) and Rozbir (`plugins/rozbir`: sentence members and
 parts of speech by hand) work and are tested without a screen. **Myelin shows them** (right click on
-a selection), seen only in its headless test. Of the
-interface only the notes part is served; network, models, shared data and notifications answer `unavailable`;
+a selection), seen only in its headless test. **The network works since 2026-12-17** (`host/src/net.rs`, `plugins/crypto`: type
+`crypto btc` in the launcher): `net:<host>` only, not yet `net.added`; a request has 4 s, an answer 1 MB, an
+extension 20 requests a minute, and the same address within 30 s is answered from the host's memory. Models,
+shared data and notifications answer `unavailable`;
 permissions are read from the manifest, nothing is asked or switched off yet.
 
 One extension system for every Memrium program: the launcher, Myelin (notes), the browser, Files and later the rest.
