@@ -148,7 +148,7 @@ pub struct State {
 /// Folders of photos open in the gallery by themselves: ~/Pictures and a phone's photos.
 pub fn suits(dir: &Path) -> bool {
     let photos = fsops::is_phone(dir) && dir.components().any(|c| matches!(c.as_os_str().to_str(), Some("Photos" | "DCIM")));
-    photos || dir.starts_with(fsops::home().join("Pictures"))
+    photos || dir.starts_with(memrium_core::userdirs::path(memrium_core::userdirs::Dir::Pictures))
 }
 
 #[cfg(test)]

@@ -160,7 +160,7 @@ pub fn drag_dir() -> PathBuf {
 /// Where a note to give away is put: the downloads folder, else home.
 fn share_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
-    std::env::var_os("XDG_DOWNLOAD_DIR").map(PathBuf::from).filter(|d| d.is_dir()).or_else(|| Some(home.join("Downloads")).filter(|d| d.is_dir())).unwrap_or(home)
+    std::env::var_os("XDG_DOWNLOAD_DIR").map(PathBuf::from).filter(|d| d.is_dir()).or_else(|| Some(memrium_core::userdirs::path(memrium_core::userdirs::Dir::Download)).filter(|d| d.is_dir())).unwrap_or(home)
 }
 
 fn is_note(p: &Path) -> bool {

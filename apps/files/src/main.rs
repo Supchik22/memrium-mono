@@ -31,6 +31,7 @@ use chebrium::ui::Ui;
 use chooser::{Chooser, Mode};
 use memrium_core::files::{cmd, FilesPrefs, ViewMode};
 use memrium_core::fsops::{self, Entry, Fm};
+use memrium_core::userdirs::{self, Dir};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -44,10 +45,12 @@ pub(crate) struct Place {
 fn places_list() -> (Vec<Place>, Vec<Place>) {
     let home = fsops::home();
     let mut user = vec![Place { name: "Home", icon: "house", path: home.clone() }];
-    for (name, icon, dir) in [("Desktop", "monitor", "Desktop"), ("Documents", "file-text", "Documents"), ("Downloads", "download", "Downloads"), ("Pictures", "image", "Pictures"), ("Music", "music", "Music"), ("Videos", "video", "Videos")] {
-        let path = home.join(dir);
+    // the user's own folders (`user-dirs.dirs`), named as they are on disk
+    for (d, icon) in [(Dir::Desktop, "monitor"), (Dir::Documents, "file-text"), (Dir::Download, "download"), (Dir::Pictures, "image"), (Dir::Music, "music"), (Dir::Videos, "video")] {
+        let path = userdirs::path(d);
         if path.is_dir() {
-            user.push(Place { name, icon, path });
+            let name = path.file_name().map_or_else(|| d.default_name().to_string(), |n| n.to_string_lossy().into_owned());
+            user.push(Place { name: Box::leak(name.into_boxed_str()), icon, path });
         }
     }
     let system = vec![Place { name: "Recent Files", icon: "clock", path: PathBuf::from(places::RECENT) }, Place { name: "Computer", icon: "laptop", path: PathBuf::from(fsops::COMPUTER) }, Place { name: "Root", icon: "hard-drive", path: PathBuf::from("/") }, Place { name: "Trash", icon: "trash-2", path: fsops::trash_path() }];
@@ -400,7 +403,7 @@ side_hl: Default::default(),
     }
 
     pub fn in_trash(&self) -> bool {
-        self.cwd.starts_with(fsops::trash_path())
+        fsops::in_trash(&self.cwd)
     }
 
     pub fn computer(&self) -> bool {
@@ -812,7 +815,7 @@ side_hl: Default::default(),
             return;
         }
         let Some(dir) = at.and_then(|p| self.drop_target(p)).or_else(|| (!self.pseudo() && !self.searching()).then(|| self.cwd.clone())) else { return };
-        if dir.starts_with(fsops::trash_path()) {
+        if fsops::in_trash(&dir) {
             // into the Trash means "throw away"
             self.fm.trash_all(&files);
             return self.changed();

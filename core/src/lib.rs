@@ -32,6 +32,7 @@ pub mod svgedit;
 pub mod sysmon;
 pub mod thumbcache;
 pub mod thumbs;
+pub mod userdirs;
 pub mod video;
 pub mod wallpapers;
 pub mod webtabs;
