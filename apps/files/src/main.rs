@@ -765,28 +765,45 @@ side_hl: Default::default(),
         }
     }
 
-    /// One step bigger (`1`) or smaller (`-1`), or back to the usual size (`0`): the icons, the rows of a list, or the
-    /// columns of the gallery. Kept like the slider in the foot.
+    /// One step bigger (`1`) or smaller (`-1`), or back to the usual size (`0`). As in Windows the steps are the kinds
+    /// of view too: from the biggest icons down through the small ones, then the compact list, then the table (and
+    /// back up). The gallery has its columns instead. Kept like the slider in the foot.
     pub fn zoom_step(&mut self, dir: i32) {
-        /// the sizes it goes through
+        /// the sizes of the icons, between the compact list and the biggest
         const ICONS: [f32; 9] = [40.0, 48.0, 56.0, 64.0, 72.0, 80.0, 96.0, 112.0, 128.0];
-        const ROWS: [f32; 6] = [24.0, 28.0, 32.0, 36.0, 40.0, 44.0];
-        let next = |steps: &[f32], now: f32| -> f32 {
-            if dir > 0 {
-                steps.iter().copied().find(|&s| s > now + 0.5).unwrap_or(*steps.last().unwrap())
-            } else {
-                steps.iter().rev().copied().find(|&s| s < now - 0.5).unwrap_or(steps[0])
-            }
-        };
         let usual = FilesPrefs::preset("Dolphin");
-        match self.prefs.view {
-            ViewMode::Gallery => {
-                // (bigger tiles are fewer columns)
-                let cols = if dir == 0 { usual.gallery_cols as i32 } else { self.prefs.gallery_cols as i32 - dir };
-                self.prefs.gallery_cols = cols.clamp(gallery::MIN_COLS as i32, gallery::MAX_COLS as i32) as u32;
+        if self.prefs.view == ViewMode::Gallery {
+            // (bigger tiles are fewer columns)
+            let cols = if dir == 0 { usual.gallery_cols as i32 } else { self.prefs.gallery_cols as i32 - dir };
+            self.prefs.gallery_cols = cols.clamp(gallery::MIN_COLS as i32, gallery::MAX_COLS as i32) as u32;
+            return self.save_prefs();
+        }
+        if dir == 0 {
+            match self.prefs.view {
+                ViewMode::Icons => self.prefs.icon_size = usual.icon_size,
+                _ => self.prefs.row_h = usual.row_h,
             }
-            ViewMode::Icons => self.prefs.icon_size = if dir == 0 { usual.icon_size } else { next(&ICONS, self.prefs.icon_size) },
-            _ => self.prefs.row_h = if dir == 0 { usual.row_h } else { next(&ROWS, self.prefs.row_h) },
+            return self.save_prefs();
+        }
+        // the ladder, smallest first: the table, the compact list, the icons from small to big
+        let at = match self.prefs.view {
+            ViewMode::Details => 0,
+            ViewMode::Compact => 1,
+            _ => 2 + ICONS.iter().enumerate().min_by(|a, b| (a.1 - self.prefs.icon_size).abs().total_cmp(&(b.1 - self.prefs.icon_size).abs())).map_or(0, |(i, _)| i),
+        };
+        let to = (at as i32 + dir).clamp(0, ICONS.len() as i32 + 1) as usize;
+        if to == at {
+            return;
+        }
+        match to {
+            0 => self.set_view(ViewMode::Details),
+            1 => self.set_view(ViewMode::Compact),
+            n => {
+                if self.prefs.view != ViewMode::Icons {
+                    self.set_view(ViewMode::Icons);
+                }
+                self.prefs.icon_size = ICONS[n - 2];
+            }
         }
         self.save_prefs();
     }

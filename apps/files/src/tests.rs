@@ -678,6 +678,21 @@ fn ctrl_and_the_wheel_zoom_the_list_and_quick_look_and_the_plain_wheel_does_not(
     rig.state.pointer_scroll(240.0);
     rig.frame();
     assert!(rig.app.prefs.icon_size < bigger);
+    // past the smallest icons the wheel goes on to the compact list and the table, and back
+    use memrium_core::files::ViewMode;
+    rig.app.set_view(ViewMode::Icons);
+    rig.app.prefs.icon_size = 40.0;
+    rig.app.zoom_step(-1);
+    assert_eq!(rig.app.prefs.view, ViewMode::Compact);
+    rig.app.zoom_step(-1);
+    assert_eq!(rig.app.prefs.view, ViewMode::Details);
+    rig.app.zoom_step(-1);
+    assert_eq!(rig.app.prefs.view, ViewMode::Details, "the table is the end of it");
+    rig.app.zoom_step(1);
+    rig.app.zoom_step(1);
+    assert_eq!((rig.app.prefs.view, rig.app.prefs.icon_size), (ViewMode::Icons, 40.0));
+    rig.app.zoom_step(1);
+    assert_eq!(rig.app.prefs.icon_size, 48.0);
     // in Quick Look the same turns the text size
     rig.app.prefs.view = memrium_core::files::ViewMode::Details;
     let i = (0..rig.app.shown_len()).find(|&i| rig.app.at(i).name == "README.md").unwrap();
