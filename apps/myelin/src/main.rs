@@ -89,6 +89,8 @@ mod cmd {
     pub const LOREM: u32 = 56;
     pub const SETTINGS: u32 = 57;
     pub const SHARE: u32 = 58;
+    pub const EXPORT_MD: u32 = 59;
+    pub const EXPORT_HTML: u32 = 60;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -955,6 +957,17 @@ impl Notes {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
                     self.save_now();
                     if let Ok(to) = self.store.export(&p) {
+                        let files = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
+                        let _ = std::process::Command::new(files).arg(&to).spawn();
+                    }
+                }
+            }
+            cmd::EXPORT_MD | cmd::EXPORT_HTML => {
+                // plain Markdown or one HTML page, in the downloads folder, shown in Files
+                if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
+                    self.save_now();
+                    let made = if id == cmd::EXPORT_MD { self.store.export_markdown(&p) } else { self.store.export_html(&p) };
+                    if let Ok(to) = made {
                         let files = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
                         let _ = std::process::Command::new(files).arg(&to).spawn();
                     }
@@ -1967,6 +1980,8 @@ impl App for Notes {
                     Item::new(cmd::PIN, "Pin Note").icon("pin").enabled(has),
                     Item::new(cmd::SHOW_IN_FILES, "Show in Files").enabled(has),
                     Item::new(cmd::SHARE, "Make a File to Give…").icon("upload").enabled(has),
+                    Item::new(cmd::EXPORT_MD, "Export as Markdown…").icon("file-text").enabled(has),
+                    Item::new(cmd::EXPORT_HTML, "Export as HTML…").icon("globe").enabled(has),
                     Item::new(cmd::DELETE, "Delete Note").icon("trash-2").enabled(has),
                 ],
             ),

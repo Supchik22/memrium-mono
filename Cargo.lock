@@ -832,6 +832,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "log",
+ "memrium-markdown",
  "ndk",
  "pollster",
  "resvg",
@@ -3468,11 +3469,13 @@ dependencies = [
  "image",
  "libc",
  "memrium-core",
+ "memrium-markdown",
  "music-core",
  "serde",
  "serde_json",
  "toml 0.8.23",
  "zbus",
+ "zip",
 ]
 
 [[package]]

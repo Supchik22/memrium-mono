@@ -18,5 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 memrium-core = { path = "../../core" }
+memrium-markdown = { path = "../../crates/markdown" }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 music-core = { path = "../../music/core" }
 zbus = "5"
