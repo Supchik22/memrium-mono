@@ -71,6 +71,7 @@ pub mod picture;
 pub mod popmenu;
 pub mod record;
 pub mod retro;
+pub mod sleep;
 pub mod soft;
 pub mod spring;
 pub mod style;

@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
 const SLOT_BYTES: u64 = 40 * 1024 * 1024;
@@ -282,7 +282,7 @@ impl Engine {
         for d in [&data, &cache] {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         }
-        let mut command = Command::new(program);
+        let mut command = chebrium::sleep::helper_command(&program, "plumule");
         command.arg(&frames_path).arg(data).arg(cache).stdin(Stdio::piped()).stdout(Stdio::piped());
         if let Some(card) = quiet_card().filter(|_| std::env::var_os("WPE_DRM_DEVICE").is_none()) {
             command.env("WPE_DRM_DEVICE", card);
