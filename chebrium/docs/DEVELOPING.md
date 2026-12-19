@@ -156,6 +156,7 @@ list; never a second copy in a `bin/`.** (In December 2026 four programs each ha
 | Cut an object out of a picture, read its text, search pictures by meaning | crate `memrium-vision` (`crates/vision`) | carries the neural networks: in a long-running program use `memrium_vision::client` (asks the `memrium_vision` program), not the engine |
 | Dictation / voice to text | `memrium_core::speech` | whisper.cpp on this computer; the same for the shell and Notes |
 | Reminders in text, the notes store | `memrium_core::remind`, `memrium_core::notes` | |
+| Markdown text (a README, a note, a description) | `markdown::MarkdownView` | `MarkdownView::new(&text)`; `view.show(ui, rect) -> Option<url>` scrolls by itself and answers `#anchor` links; `height(ui, w)` + `draw(ui, x, y, w, [top, bottom])` for a page that scrolls on its own; `set_image(url, pic)` for pictures (`images_wanted()` lists them); GitHub flavour (tables, task lists, alerts, footnotes). Parser: `crates/markdown` |
 | Scrolling, round buttons, seek lines, rows | `widgets::*` | see above |
 
 When you add a piece: put it in `chebrium`, give it a doc comment with a usage example, add a row above, and move the programs that

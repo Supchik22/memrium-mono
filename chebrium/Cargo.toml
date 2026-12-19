@@ -24,6 +24,8 @@ zbus = { version = "5", optional = true }
 ttf-parser = "0.25"
 resvg = { version = "0.45", default-features = false }
 toml = "0.8"
+# Markdown read into a tree (`chebrium::markdown` draws it)
+memrium-markdown = { path = "../crates/markdown" }
 libc = "0.2"
 wgpu = { version = "25", optional = true }
 pollster = { version = "0.4", optional = true }
