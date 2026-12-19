@@ -114,8 +114,16 @@ fn colour_of(kind: AlertKind) -> ([f32; 3], &'static str, &'static str) {
 
 /// The text inside a piece of raw HTML: no tags (a picture or a rule in it is lost).
 fn without_tags(html: &str) -> String {
+    // (comments go first, whole: what is in one is not shown, even a `>`)
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<!--") {
+        text.push_str(&rest[..at]);
+        rest = rest[at..].find("-->").map_or("", |end| &rest[at + end + 3..]);
+    }
+    text.push_str(rest);
     let (mut out, mut inside) = (String::new(), false);
-    for c in html.chars() {
+    for c in text.chars() {
         match c {
             '<' => inside = true,
             '>' if inside => {
@@ -881,6 +889,13 @@ mod tests {
         assert!(install > 100.0 && note > install, "{install} {note}");
         assert!(view.jump("#install") && (view.scroll - (install - 8.0)).abs() < 0.01);
         assert!(!view.jump("nowhere"));
+    }
+
+    #[test]
+    fn comments_and_tags_leave_only_their_text() {
+        assert_eq!(without_tags("<!-- a > b -->\n<p align=\"center\">Hi <b>there</b></p>"), "Hi there");
+        assert_eq!(without_tags("<!-- never closed"), "");
+        assert_eq!(without_tags("x <!-- c --> y"), "x y");
     }
 
     #[test]
