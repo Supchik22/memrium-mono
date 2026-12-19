@@ -374,6 +374,22 @@ static void show(Page *page)
     wpe_view_focus_in(page->view);
 }
 
+/* navigator.storage and the origin private file system (OPFS) are off in WPE; sites that keep their data in it (Venice,
+ * web editors, sqlite in the browser) refuse to run without them */
+static void enable_storage_features(WebKitSettings *settings)
+{
+    static const char *const wanted[] = { "StorageAPI", "StorageAPIEstimate", "FileSystem", "FileSystemWritableStream", NULL };
+    WebKitFeatureList *list = webkit_settings_get_all_features();
+    for (gsize i = 0; i < webkit_feature_list_get_length(list); i++) {
+        WebKitFeature *feature = webkit_feature_list_get(list, i);
+        const char *id = webkit_feature_get_identifier(feature);
+        for (int w = 0; id && wanted[w]; w++)
+            if (!strcmp(id, wanted[w]))
+                webkit_settings_set_feature_enabled(settings, feature, TRUE);
+    }
+    webkit_feature_list_unref(list);
+}
+
 static Page *add_page(int id, WebKitWebView *related);
 
 /* a script's alert, confirm or prompt, or "leave this page?": the script waits until the browser answers */
@@ -1403,6 +1419,7 @@ static Page *add_page(int id, WebKitWebView *related)
     equip(page);
     /* a text file or an old page that names no encoding is nearly always this one today */
     webkit_settings_set_default_charset(webkit_web_view_get_settings(page->web), "UTF-8");
+    enable_storage_features(webkit_web_view_get_settings(page->web));
     take_over_views(page->view);
     g_signal_connect(page->view, "buffer-rendered", G_CALLBACK(rendered), page);
     g_signal_connect(page->web, "notify", G_CALLBACK(changed), page);
