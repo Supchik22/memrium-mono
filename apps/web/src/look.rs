@@ -53,6 +53,16 @@ pub fn light(c: [f32; 3]) -> bool {
     0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.6
 }
 
+/// Writing follows the ground it is on, not the theme's light or dark: where the window's colour (a style file may fix it)
+/// is dark in a light theme, or the other way, the ink and the kind of controls are those of the ground.
+pub fn follow_ground(ui: &mut Ui<'_>, ground: [f32; 3]) {
+    let dark = !light(ground);
+    if dark != ui.dark {
+        ui.dark = dark;
+        ui.ink = if dark { [0.96, 0.96, 0.97] } else { [0.09, 0.09, 0.11] };
+    }
+}
+
 /// The colours of a header painted `base`, and the colour of what is written on it.
 pub fn tinted(base: [f32; 3]) -> (Colors, [f32; 3]) {
     let bright = light(base);

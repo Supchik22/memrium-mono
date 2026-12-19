@@ -639,6 +639,7 @@ impl Web {
             own => look::parse_color(own),
         };
         if wanted.is_none() && self.tint.is_none() {
+            look::follow_ground(ui, usual.bar);
             return (usual, false);
         }
         // it flows from one colour to the next, and back to the usual one
@@ -652,6 +653,7 @@ impl Web {
         }
         self.tint = (wanted.is_some() || moving).then_some(now);
         if self.tint.is_none() {
+            look::follow_ground(ui, usual.bar);
             return (usual, false);
         }
         let (colors, ink) = look::tinted(now);
@@ -1981,8 +1983,8 @@ mod window_tests {
     #[test]
     fn a_new_tab_shows_its_shortcuts_in_every_look() {
         use crate::newtab::Tiles;
-        for (name, tiles) in [("square", Tiles::Square), ("round", Tiles::Round), ("card", Tiles::Card), ("bare", Tiles::Bare), ("preview", Tiles::Preview)] {
-            let mut r = Rig::new(true, Sheet::memrium());
+        for (name, tiles) in [("light", Tiles::Square), ("square", Tiles::Square), ("round", Tiles::Round), ("card", Tiles::Card), ("bare", Tiles::Bare), ("preview", Tiles::Preview)] {
+            let mut r = Rig::new(name != "light", Sheet::memrium());
             r.app.prefs_file = None;
             r.app.prefs.newtab.tiles = tiles;
             r.app.prefs.newtab.clock = true;

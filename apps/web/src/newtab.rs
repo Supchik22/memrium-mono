@@ -260,7 +260,7 @@ impl Web {
             _ => c.bar,
         };
         ui.fill(area, 0.0, ground, 1.0);
-        let mut ink = if chebrium_light(ground) { [0.08; 3] } else { ui.ink };
+        let mut ink = if chebrium_light(ground) { [0.08; 3] } else { [0.96; 3] };
         if let Some(p) = &picture {
             let (iw, ih) = (p.pixels().1 as f32, p.pixels().2 as f32);
             // (the picture covers the page, as much of it as fits, from the middle)
