@@ -5,6 +5,26 @@ pub const NIL: usize = usize::MAX;
 /// The number of a node in its [`Tree`].
 pub type NodeId = usize;
 
+/// How a table column is aligned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+/// The kinds of the boxes GitHub makes of a quote that begins with `[!NOTE]` and the like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlertKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
 /// What a list item or list is made of: kept on both, as the items of one list must agree with it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ListData {
@@ -17,6 +37,8 @@ pub struct ListData {
     pub delimiter: char,
     /// no blank line between its items or the blocks of an item
     pub tight: bool,
+    /// a task list item: whether its box is ticked
+    pub task: Option<bool>,
     pub(crate) padding: usize,
     pub(crate) marker_offset: usize,
 }
@@ -41,11 +63,23 @@ pub enum Kind {
     Strong,
     Link { dest: String, title: String },
     Image { dest: String, title: String },
+    /// `~struck~` (extension)
+    Strike,
+    /// a table (extension): the alignment of each column; its children are rows, the first the header
+    Table(Vec<Align>),
+    TableRow { header: bool },
+    TableCell(Align),
+    /// `[^label]: …` (extension): the blocks of the note; they are written at the end of the document
+    FootnoteDef { label: String },
+    /// `[^label]` where there is a note: its number, and which use of the note this is (1 for the first)
+    FootnoteRef { label: String, number: usize, occurrence: usize },
+    /// a quote that begins with `[!NOTE]` and the like
+    Alert(AlertKind),
 }
 
 impl Kind {
     pub fn is_block(&self) -> bool {
-        matches!(self, Kind::Document | Kind::BlockQuote | Kind::List(_) | Kind::Item(_) | Kind::CodeBlock { .. } | Kind::HtmlBlock(_) | Kind::Paragraph | Kind::Heading(_) | Kind::ThematicBreak)
+        matches!(self, Kind::Document | Kind::BlockQuote | Kind::List(_) | Kind::Item(_) | Kind::CodeBlock { .. } | Kind::HtmlBlock(_) | Kind::Paragraph | Kind::Heading(_) | Kind::ThematicBreak | Kind::Table(_) | Kind::TableRow { .. } | Kind::TableCell(_) | Kind::FootnoteDef { .. } | Kind::Alert(_))
     }
 }
 

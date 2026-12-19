@@ -3,7 +3,32 @@
 
 use crate::scan::{entity_at, html_tag, is_escapable, is_punctuation, is_unicode_whitespace, normalize_reference, normalize_uri, unescape_string};
 use crate::tree::{Kind, NodeId, Tree, NIL};
+use crate::Options;
 use std::collections::HashMap;
+
+/// The footnotes of a document while its spans are read: which are defined, and which have been used, in the order of
+/// their first use (that is their number).
+#[derive(Default)]
+pub struct Notes {
+    /// by label as it is looked up: the label as written, and the definition's node
+    pub defs: HashMap<String, (String, NodeId)>,
+    pub order: Vec<NodeId>,
+    pub uses: HashMap<NodeId, usize>,
+}
+
+impl Notes {
+    /// A use of the note `label`: its label as defined, its number, and which use this is.
+    fn used(&mut self, label: &str) -> Option<(String, usize, usize)> {
+        let (written, def) = self.defs.get(&normalize_reference(label))?.clone();
+        if !self.uses.contains_key(&def) {
+            self.order.push(def);
+        }
+        let times = self.uses.entry(def).or_insert(0);
+        *times += 1;
+        let number = self.order.iter().position(|&d| d == def)? + 1;
+        Some((written, number, *times))
+    }
+}
 
 /// The link definitions of a document: the label as it is looked up, and the address and title.
 pub type RefMap = HashMap<String, (String, String)>;
@@ -258,6 +283,8 @@ struct Bracket {
 }
 
 struct Spans<'a> {
+    opts: &'a Options,
+    notes: &'a mut Notes,
     s: &'a str,
     pos: usize,
     tree: &'a mut Tree,
@@ -270,14 +297,17 @@ struct Spans<'a> {
 }
 
 /// Reads the spans of `content` into children of `parent`.
-pub fn parse_spans(tree: &mut Tree, parent: NodeId, content: &str, refmap: &RefMap) {
+pub fn parse_spans(tree: &mut Tree, parent: NodeId, content: &str, refmap: &RefMap, opts: &Options, notes: &mut Notes) {
     let text = content.trim_matches([' ', '\t', '\n']);
-    let mut p = Spans { s: text, pos: 0, tree, parent, refmap, delims: Vec::new(), top: NIL, brackets: Vec::new(), btop: NIL };
+    let mut p = Spans { opts, notes, s: text, pos: 0, tree, parent, refmap, delims: Vec::new(), top: NIL, brackets: Vec::new(), btop: NIL };
     while p.pos < text.len() {
         p.parse_one();
     }
     p.process_emphasis(NIL);
     merge_text(p.tree, parent);
+    if opts.autolink {
+        crate::autolink::linkify(p.tree, parent);
+    }
 }
 
 /// Neighbouring pieces of text become one, all the way down (without recursion).
@@ -333,6 +363,7 @@ impl Spans<'_> {
                 true
             }
             b'*' | b'_' => self.delimiter(c),
+            b'~' if self.opts.strikethrough => self.delimiter(c),
             b'[' => {
                 self.open_bracket();
                 true
@@ -352,9 +383,11 @@ impl Spans<'_> {
         if !done {
             // (a run of plain text; a lone special character that began nothing is text too)
             let b = self.s.as_bytes();
+            let tilde = self.opts.strikethrough;
+            let special = |c: u8| matches!(c, b'\n' | b'`' | b'[' | b']' | b'\\' | b'!' | b'<' | b'&' | b'*' | b'_') || (tilde && c == b'~');
             let mut end = self.pos + 1;
-            if !matches!(c, b'\n' | b'`' | b'[' | b']' | b'\\' | b'!' | b'<' | b'&' | b'*' | b'_') {
-                while end < b.len() && !matches!(b[end], b'\n' | b'`' | b'[' | b']' | b'\\' | b'!' | b'<' | b'&' | b'*' | b'_') {
+            if !special(c) {
+                while end < b.len() && !special(b[end]) {
                     end += 1;
                 }
             } else {
@@ -438,6 +471,11 @@ impl Spans<'_> {
         let before = self.char_before();
         let b = self.s.as_bytes();
         let num = b[start..].iter().take_while(|&&c| c == cc).count();
+        if cc == b'~' && num > 2 {
+            self.pos += num;
+            self.text(&"~".repeat(num));
+            return true;
+        }
         let after = self.s[start + num..].chars().next().unwrap_or('\n');
         let (after_ws, before_ws) = (is_unicode_whitespace(after), is_unicode_whitespace(before));
         let (after_p, before_p) = (is_punctuation(after), is_punctuation(before));
@@ -468,7 +506,7 @@ impl Spans<'_> {
     }
 
     fn process_emphasis(&mut self, stack_bottom: usize) {
-        let mut bottoms = [[stack_bottom; 6]; 2];
+        let mut bottoms = [[stack_bottom; 6]; 3];
         let mut closer = self.top;
         while closer != NIL && self.delims[closer].prev != stack_bottom {
             closer = self.delims[closer].prev;
@@ -479,15 +517,20 @@ impl Spans<'_> {
                 continue;
             }
             let (cc, c_open, c_orig) = (self.delims[closer].cc, self.delims[closer].can_open, self.delims[closer].orig);
-            let which = usize::from(cc == b'*');
+            let which = match cc {
+                b'_' => 0,
+                b'*' => 1,
+                _ => 2,
+            };
             let idx = if c_open { 3 } else { 0 } + c_orig % 3;
             let bottom = bottoms[which][idx];
             let mut opener = self.delims[closer].prev;
             let mut found = false;
             while opener != NIL && opener != stack_bottom && opener != bottom {
                 let o = &self.delims[opener];
-                let odd = (c_open || o.can_close) && c_orig % 3 != 0 && (o.orig + c_orig) % 3 == 0;
-                if o.cc == cc && o.can_open && !odd {
+                let odd = cc != b'~' && (c_open || o.can_close) && c_orig % 3 != 0 && (o.orig + c_orig) % 3 == 0;
+                // (a struck run is closed by one of its own length)
+                if o.cc == cc && o.can_open && !odd && (cc != b'~' || o.num == self.delims[closer].num) {
                     found = true;
                     break;
                 }
@@ -502,7 +545,7 @@ impl Spans<'_> {
                 }
                 continue;
             }
-            let use_delims = if self.delims[closer].num >= 2 && self.delims[opener].num >= 2 { 2 } else { 1 };
+            let use_delims = if cc == b'~' { self.delims[closer].num } else if self.delims[closer].num >= 2 && self.delims[opener].num >= 2 { 2 } else { 1 };
             let (open_node, close_node) = (self.delims[opener].node, self.delims[closer].node);
             self.delims[opener].num -= use_delims;
             self.delims[closer].num -= use_delims;
@@ -511,7 +554,7 @@ impl Spans<'_> {
                     t.truncate(t.len() - use_delims);
                 }
             }
-            let emph = self.tree.new_node(if use_delims == 1 { Kind::Emph } else { Kind::Strong });
+            let emph = self.tree.new_node(if cc == b'~' { Kind::Strike } else if use_delims == 1 { Kind::Emph } else { Kind::Strong });
             let mut tmp = self.tree.nodes[open_node].next;
             while tmp != NIL && tmp != close_node {
                 let next = self.tree.nodes[tmp].next;
@@ -552,7 +595,28 @@ impl Spans<'_> {
         self.btop = id;
     }
 
+    /// `[^label]` of a note that is defined: a reference to it.
+    fn footnote_reference(&mut self) -> bool {
+        let rest = &self.s[self.pos..];
+        if !self.opts.footnotes || !rest.starts_with("[^") {
+            return false;
+        }
+        let Some(end) = rest.find(']') else { return false };
+        let label = &rest[2..end];
+        if label.is_empty() || label.contains(|c: char| c.is_whitespace() || c == '[') {
+            return false;
+        }
+        let Some((label, number, occurrence)) = self.notes.used(label) else { return false };
+        let n = self.tree.new_node(Kind::FootnoteRef { label, number, occurrence });
+        self.tree.append_child(self.parent, n);
+        self.pos += end + 1;
+        true
+    }
+
     fn open_bracket(&mut self) {
+        if self.footnote_reference() {
+            return;
+        }
         let start = self.pos;
         self.pos += 1;
         let node = self.text("[");
@@ -562,6 +626,26 @@ impl Spans<'_> {
     fn bang(&mut self) {
         let start = self.pos;
         self.pos += 1;
+        // (`![^note]` is an exclamation mark and a note, not a picture)
+        if self.peek() == Some(b'[') && self.s[self.pos..].starts_with("[^") {
+            let at = self.pos;
+            if self.footnote_reference() {
+                // the mark goes before the note that was just put in
+                let note = self.tree.nodes[self.parent].last_child;
+                let mark = self.tree.new_node(Kind::Text("!".into()));
+                let prev = self.tree.nodes[note].prev;
+                if prev == NIL {
+                    self.tree.nodes[mark].parent = self.parent;
+                    self.tree.nodes[mark].next = note;
+                    self.tree.nodes[note].prev = mark;
+                    self.tree.nodes[self.parent].first_child = mark;
+                } else {
+                    self.tree.insert_after(prev, mark);
+                }
+                return;
+            }
+            self.pos = at;
+        }
         if self.peek() == Some(b'[') {
             self.pos += 1;
             let node = self.text("![");

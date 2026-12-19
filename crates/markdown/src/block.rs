@@ -4,7 +4,9 @@
 
 use crate::inline::{parse_reference, RefMap};
 use crate::scan::{html_block_end, html_block_start, is_space_or_tab, unescape_string};
+use crate::table::{delimiter_row, split_row};
 use crate::tree::{Kind, ListData, NodeId, Tree, NIL};
+use crate::Options;
 
 /// What is known of a block only while it is read.
 #[derive(Clone, Default)]
@@ -35,6 +37,7 @@ enum Start {
 }
 
 pub struct Blocks {
+    opts: Options,
     pub tree: Tree,
     pub open: Vec<Open>,
     pub refmap: RefMap,
@@ -60,8 +63,9 @@ fn accepts_lines(kind: &Kind) -> bool {
 
 fn can_contain(parent: &Kind, child: &Kind) -> bool {
     match parent {
-        Kind::Document | Kind::BlockQuote | Kind::Item(_) => !matches!(child, Kind::Item(_)),
+        Kind::Document | Kind::BlockQuote | Kind::Item(_) | Kind::FootnoteDef { .. } => !matches!(child, Kind::Item(_) | Kind::TableRow { .. }),
         Kind::List(_) => matches!(child, Kind::Item(_)),
+        Kind::Table(_) => matches!(child, Kind::TableRow { .. }),
         _ => false,
     }
 }
@@ -84,10 +88,11 @@ fn maybe_special(s: &str) -> bool {
 }
 
 /// Reads `text` into its blocks.
-pub fn parse_blocks(text: &str) -> Blocks {
+pub fn parse_blocks(text: &str, opts: &Options) -> Blocks {
     let mut tree = Tree::default();
     let doc = tree.new_node(Kind::Document);
     let mut p = Blocks {
+        opts: opts.clone(),
         tree,
         open: vec![Open { open: true, ..Default::default() }],
         refmap: RefMap::new(),
@@ -357,6 +362,24 @@ impl Blocks {
                 Cont::Matched
             }
             Kind::Heading(_) | Kind::ThematicBreak => Cont::NotMatched,
+            Kind::Table(_) => {
+                if self.blank {
+                    Cont::NotMatched
+                } else {
+                    Cont::Matched
+                }
+            }
+            Kind::FootnoteDef { .. } => {
+                if self.blank {
+                    self.advance_next_nonspace();
+                    Cont::Matched
+                } else if self.indent >= 4 {
+                    self.advance_offset(ln, 4, true);
+                    Cont::Matched
+                } else {
+                    Cont::NotMatched
+                }
+            }
             Kind::CodeBlock { .. } => {
                 let info = &self.open[container];
                 if info.fenced {
@@ -433,12 +456,14 @@ impl Blocks {
         let mut matched_leaf = !matches!(self.kind(container), Kind::Paragraph) && accepts_lines(self.kind(container));
         while !matched_leaf {
             self.find_next_nonspace(ln);
-            if !self.indented && !maybe_special(&ln[self.next_nonspace..]) {
+            let rest = &ln[self.next_nonspace..];
+            let extension = (self.opts.tables && matches!(self.kind(container), Kind::Table(_) | Kind::Paragraph)) || (self.opts.footnotes && rest.starts_with("[^"));
+            if !self.indented && !extension && !maybe_special(rest) {
                 self.advance_next_nonspace();
                 break;
             }
             let mut found = false;
-            for which in 0..8 {
+            for which in 0..10 {
                 match self.block_start(ln, which, container) {
                     Start::No => {}
                     Start::Container => {
@@ -729,6 +754,77 @@ impl Blocks {
                 }
                 self.add_child(Kind::Item(data));
                 Start::Container
+            }
+            // footnote definition (extension)
+            8 => {
+                if !self.opts.footnotes || self.indented || matches!(self.kind(container), Kind::Paragraph) || !rest.starts_with("[^") {
+                    return Start::No;
+                }
+                let Some(end) = rest.find(']') else { return Start::No };
+                let label = &rest[2..end];
+                if label.is_empty() || label.contains(|c: char| c.is_whitespace() || c == '[') || rest.as_bytes().get(end + 1) != Some(&b':') {
+                    return Start::No;
+                }
+                self.close_unmatched_blocks();
+                self.advance_next_nonspace();
+                self.advance_offset(ln, end + 2, false);
+                self.add_child(Kind::FootnoteDef { label: label.to_string() });
+                // (the spaces after the colon are no part of the note)
+                self.find_next_nonspace(ln);
+                if !self.blank {
+                    self.advance_next_nonspace();
+                }
+                Start::Container
+            }
+            // table (extension): a row of one, or the delimiter row that makes the paragraph's last line its header
+            9 => {
+                if !self.opts.tables || self.indented {
+                    return Start::No;
+                }
+                match self.kind(container).clone() {
+                    Kind::Table(_) => {
+                        if self.blank {
+                            return Start::No;
+                        }
+                        self.close_unmatched_blocks();
+                        let row = self.add_child(Kind::TableRow { header: false });
+                        self.open[row].content = rest.to_string();
+                        self.finalize(row, self.line_number);
+                        self.advance_offset(ln, ln.len() - self.offset, false);
+                        Start::Leaf
+                    }
+                    Kind::Paragraph => {
+                        let Some(aligns) = delimiter_row(rest) else { return Start::No };
+                        let content = self.open[container].content.clone();
+                        let trimmed = content.trim_end_matches('\n');
+                        let (before, header) = match trimmed.rfind('\n') {
+                            Some(i) => (&trimmed[..=i], &trimmed[i + 1..]),
+                            None => ("", trimmed),
+                        };
+                        if header.trim().is_empty() || split_row(header).len() != aligns.len() {
+                            return Start::No;
+                        }
+                        self.close_unmatched_blocks();
+                        let parent = self.tree.nodes[container].parent;
+                        if before.is_empty() {
+                            self.tree.unlink(container);
+                            self.open[container].open = false;
+                            self.open[container].content.clear();
+                            self.tip = parent;
+                        } else {
+                            self.open[container].content = before.to_string();
+                            self.finalize(container, self.line_number - 1);
+                        }
+                        let table = self.add_child(Kind::Table(aligns));
+                        let head = self.new_block(Kind::TableRow { header: true });
+                        self.open[head].content = header.to_string();
+                        self.open[head].open = false;
+                        self.tree.append_child(table, head);
+                        self.advance_offset(ln, ln.len() - self.offset, false);
+                        Start::Leaf
+                    }
+                    _ => Start::No,
+                }
             }
             // indented code
             _ => {

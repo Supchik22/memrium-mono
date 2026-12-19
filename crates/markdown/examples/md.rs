@@ -8,5 +8,5 @@ fn main() {
             std::io::stdin().read_to_string(&mut text).expect("read stdin");
         }
     }
-    print!("{}", memrium_markdown::to_html(&text));
+    print!("{}", memrium_markdown::to_html_with(&text, &memrium_markdown::Options::github()));
 }
