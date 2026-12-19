@@ -143,6 +143,20 @@ pub fn is_shared(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case(SHARE_EXT))
 }
 
+/// Where the copies made for a drag are put (the runtime folder: they go with the session), emptied of old ones.
+pub fn drag_dir() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("memrium-myelin-share");
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 3600);
+            if old {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    dir
+}
+
 /// Where a note to give away is put: the downloads folder, else home.
 fn share_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
@@ -283,8 +297,14 @@ impl Store {
 
     /// A copy of a note as a file to give away (`Title.myelmd`, in the downloads folder); returns where it is.
     pub fn export(&self, note: &Path) -> std::io::Result<PathBuf> {
+        Self::export_to(note, &share_dir())
+    }
+
+    /// The same into a folder of your choice (a drag takes it to a folder that is cleaned out).
+    pub fn export_to(note: &Path, dir: &Path) -> std::io::Result<PathBuf> {
         let stem = note.file_stem().map_or("Note".to_string(), |s| s.to_string_lossy().into_owned());
-        let to = unique(&share_dir(), &stem, SHARE_EXT);
+        fs::create_dir_all(dir)?;
+        let to = unique(dir, &stem, SHARE_EXT);
         fs::copy(note, &to)?;
         Ok(to)
     }

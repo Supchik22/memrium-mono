@@ -735,3 +735,54 @@ fn a_block_of_an_extension_is_drawn_and_marked() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A note goes out of the window only when it was held still and then moved; a plain drag along the list, a click and
+/// a slip take nothing.
+#[test]
+fn a_note_is_taken_out_only_after_a_hold_and_a_move() {
+    let root = sample("dragout");
+    let mut r = Rig::new(root.clone(), false);
+    r.settle(2);
+    let row = r.app.note_rects.first().map(|(_, rect)| *rect).expect("a note row");
+    let at = [row[0] + 60.0, row[1] + 20.0];
+    // 1. a press and a move at once: an ordinary drag
+    r.state.pointer_move(at);
+    r.frame();
+    r.state.pointer_down(at);
+    r.frame();
+    r.state.pointer_move([at[0] + 40.0, at[1]]);
+    r.frame();
+    assert!(r.host.start_drag.is_none() && r.app.hold.is_none(), "moved before the hold");
+    r.state.pointer_up();
+    r.frame();
+    // 2. held, but let go without moving: a click
+    r.state.pointer_move(at);
+    r.frame();
+    r.state.pointer_down(at);
+    r.settle(45);
+    assert!(r.app.hold.as_ref().is_some_and(|h| h.armed), "held long enough");
+    assert!(r.host.start_drag.is_none());
+    r.state.pointer_up();
+    r.frame();
+    assert!(r.host.start_drag.is_none() && r.app.hold.is_none());
+    // 3. held, then moved a little (under the threshold): still nothing
+    r.state.pointer_move(at);
+    r.frame();
+    r.state.pointer_down(at);
+    r.settle(45);
+    r.state.pointer_move([at[0] + 6.0, at[1]]);
+    r.frame();
+    assert!(r.host.start_drag.is_none(), "a slip is not a drag");
+    // 4. held, then moved far: out it goes, as a file
+    r.state.pointer_move([at[0] + 40.0, at[1] + 10.0]);
+    r.frame();
+    let drag = r.host.start_drag.take().expect("dragged out");
+    assert_eq!(drag.offers[0].0, "text/uri-list");
+    let uri = String::from_utf8(drag.offers[0].1()).unwrap();
+    let path = uri.trim().strip_prefix("file://").unwrap_or_default().replace("%20", " ");
+    assert!(path.ends_with(".myelmd") && std::path::Path::new(&path).is_file(), "{uri}");
+    r.state.pointer_up();
+    r.frame();
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -93,6 +93,19 @@ mod cmd {
     pub const MOVE_TO: u32 = 1000;
 }
 
+/// A note pressed and held: it is taken out of the window as a file only when the pointer stayed for `HOLD` and then
+/// moved `FAR`, so a plain drag along the list, a click or a slip of the hand takes nothing.
+struct Hold {
+    path: PathBuf,
+    at: [f32; 2],
+    since: Instant,
+    armed: bool,
+}
+
+/// How long a note must be held still before it can be dragged out, and how far it must move after that.
+const HOLD: std::time::Duration = std::time::Duration::from_millis(500);
+const FAR: f32 = 14.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     All,
@@ -158,6 +171,8 @@ pub struct Notes {
     menu: Option<PopMenu>,
     /// what a context menu was opened on
     menu_note: Option<PathBuf>,
+    /// a press on a note of the list that may become a drag out of the window (see `Hold`)
+    hold: Option<Hold>,
     menu_folder: Option<String>,
     pub sidebar: bool,
     /// a folder whose name is being typed
@@ -333,6 +348,7 @@ impl Notes {
             ask: None,
             menu: None,
             menu_note: None,
+            hold: None,
             menu_folder: None,
             sidebar: true,
             renaming: None,
@@ -1341,7 +1357,13 @@ impl Notes {
                         chebrium::widgets::hline(ui, [rr[0] + 13.0, rr[1] + rr[3] + 0.5, rr[2] - 26.0, 1.0]);
                     }
                     self.note_rects.push((path.clone(), rr));
+                    if self.hold.as_ref().is_some_and(|h| h.armed && h.path == path) {
+                        // held long enough: the row is lifted, it can be taken out now
+                        ui.fill([rr[0] - 2.0, rr[1] - 2.0, rr[2] + 4.0, rr[3] + 4.0], ui.corner(12.0), ui.accent, 0.22);
+                        ui.want_cursor(chebrium::ui::Cursor::Grab);
+                    }
                     if hov && ui.click {
+                        self.hold = Some(Hold { path: path.clone(), at: ui.mouse, since: Instant::now(), armed: false });
                         pick = Some(path);
                     }
                 }
@@ -1356,7 +1378,43 @@ impl Notes {
             self.open_note(&p);
             self.focus = Focus::List;
         }
+        self.hold_step(ui, host);
         used
+    }
+
+    /// The press on a note: still for `HOLD` it is lifted, then moved `FAR` it goes out of the window as a `.myelmd`.
+    fn hold_step(&mut self, ui: &Ui<'_>, host: &mut Host) {
+        let Some(h) = &mut self.hold else { return };
+        let away = (ui.mouse[0] - h.at[0]).hypot(ui.mouse[1] - h.at[1]);
+        if !ui.held || host.dragging || (!h.armed && away > FAR) {
+            // let go, a drag already going, or moved before it was held: an ordinary press
+            self.hold = None;
+            return;
+        }
+        if !h.armed {
+            if h.since.elapsed() >= HOLD {
+                h.armed = true;
+            }
+            // (nothing else wakes the window while the hand is still)
+            host.redraw = true;
+            return;
+        }
+        if away > FAR {
+            let path = h.path.clone();
+            self.hold = None;
+            self.drag_out(&path, host);
+        }
+    }
+
+    /// Takes a note out of the window: a copy as `.myelmd` in the runtime folder, offered as a file.
+    fn drag_out(&mut self, path: &Path, host: &mut Host) {
+        if self.open.as_deref() == Some(path) {
+            self.save_now();
+        }
+        let Ok(file) = store::Store::export_to(path, &store::drag_dir()) else { return };
+        let list = std::sync::Arc::new((memrium_core::fsops::uri_of(&file) + "\r\n").into_bytes());
+        let make: std::sync::Arc<dyn Fn() -> Vec<u8> + Send + Sync> = std::sync::Arc::new(move || (*list).clone());
+        host.start_drag = Some(chebrium::app::DragOut { offers: vec![("text/uri-list".into(), make)], icon: Some(note_icon(host.scale.max(1.0))) });
     }
 
     fn draw_note(&mut self, ui: &mut Ui<'_>, r: [f32; 4], host: &mut Host) -> bool {
@@ -1934,6 +1992,34 @@ impl App for Notes {
     fn menu_action(&mut self, id: u32, host: &mut Host) {
         self.command(id, host);
     }
+}
+
+/// The little sheet that follows the pointer while a note is dragged out: a page with a heading line and text lines.
+fn note_icon(scale: f32) -> chebrium::app::DragIcon {
+    let (w, h) = ((44.0 * scale) as u32, (56.0 * scale) as u32);
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    let mut rect = |x0: f32, y0: f32, x1: f32, y1: f32, c: [u8; 4], round: f32| {
+        for y in (y0 * scale) as u32..((y1 * scale) as u32).min(h) {
+            for x in (x0 * scale) as u32..((x1 * scale) as u32).min(w) {
+                let (fx, fy) = (x as f32 / scale, y as f32 / scale);
+                // (the corners are cut round)
+                let dx = (x0 + round - fx).max(fx - (x1 - round)).max(0.0);
+                let dy = (y0 + round - fy).max(fy - (y1 - round)).max(0.0);
+                if dx.hypot(dy) <= round {
+                    let o = ((y * w + x) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&c);
+                }
+            }
+        }
+    };
+    rect(0.0, 0.0, 44.0, 56.0, [200, 200, 205, 255], 7.0);
+    rect(1.0, 1.0, 43.0, 55.0, [250, 250, 252, 255], 6.0);
+    rect(8.0, 10.0, 30.0, 14.0, [60, 60, 70, 255], 2.0);
+    for k in 0..4 {
+        let y = 22.0 + k as f32 * 7.0;
+        rect(8.0, y, if k == 3 { 24.0 } else { 36.0 }, y + 3.0, [190, 190, 198, 255], 1.5);
+    }
+    chebrium::app::DragIcon { rgba, w, h, scale: scale.round() as i32, hot: [22, 28] }
 }
 
 fn main() {
