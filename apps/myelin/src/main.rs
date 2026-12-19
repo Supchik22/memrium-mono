@@ -867,6 +867,12 @@ impl Notes {
                 Ok((abs, rel)) => {
                     let ok = std::fs::File::create(&abs).ok().and_then(|f| std::process::Command::new("timeout").args(["4", "wl-paste", "-n", "-t", mime]).stdin(std::process::Stdio::null()).stdout(f).status().ok()).is_some_and(|s| s.success());
                     if ok && std::fs::metadata(&abs).is_ok_and(|m| m.len() > 0) {
+                        // kept as WebP when that is smaller; the link names whatever is left
+                        let kept = store::smaller_picture(&abs);
+                        let rel = match kept.file_name() {
+                            Some(n) => format!("{}/{}", store::ATTACH, n.to_string_lossy()),
+                            None => rel,
+                        };
                         if let Some(ed) = &mut self.ed {
                             ed.insert_line(&format!("![]({})", store::link_path(&rel)));
                         }

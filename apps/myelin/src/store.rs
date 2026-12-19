@@ -671,6 +671,27 @@ fn base64(b: &[u8]) -> String {
 
 const PAGE_CSS: &str = "body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#1d1d1f;background:#fff}main{max-width:46rem;margin:0 auto;padding:2rem 1.2rem}img{max-width:100%}pre,code{font-family:ui-monospace,monospace;background:#f2f2f4;border-radius:5px}code{padding:.1em .3em}pre{padding:.8em 1em;overflow:auto}pre code{padding:0}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid #c8c8cc;color:#555}table{border-collapse:collapse}th,td{border:1px solid #d0d0d4;padding:.3em .7em}hr{border:0;border-top:1px solid #d0d0d4}a{color:#0a64d6}@media(prefers-color-scheme:dark){body{color:#e8e8ea;background:#1c1c1e}pre,code{background:#2a2a2d}blockquote{border-color:#555;color:#aaa}th,td,hr{border-color:#444}a{color:#6cb0ff}}";
 
+/// A picture just saved as PNG (or BMP, TIFF), kept as lossless WebP when that is smaller: same pixels, less to carry in a
+/// file to give away or over the phone link. Gives the path that is left; JPEG and anything that fails stay as they are.
+pub fn smaller_picture(path: &Path) -> PathBuf {
+    use image::ImageEncoder;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "png" | "bmp" | "tif" | "tiff") {
+        return path.to_path_buf();
+    }
+    let Ok(img) = image::open(path) else { return path.to_path_buf() };
+    let rgba = img.to_rgba8();
+    let mut out = Vec::new();
+    let encoded = image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8);
+    let old = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let to = path.with_extension("webp");
+    if encoded.is_err() || out.len() as u64 >= old || to.exists() || fs::write(&to, &out).is_err() {
+        return path.to_path_buf();
+    }
+    let _ = fs::remove_file(path);
+    to
+}
+
 /// A name that is safe as a file name (no slashes, not hidden, not too long).
 pub fn clean_name(s: &str) -> String {
     let s: String = s.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '\0' | '\n' | '\r' | '\t') { ' ' } else { c }).collect();
@@ -834,6 +855,16 @@ mod tests {
         let plain = a.create("").unwrap();
         let plain = a.save(&plain, "# Plain\n").unwrap();
         assert!(Store::markdown_to(&plain, &out).unwrap().extension().unwrap() == "md");
+        // a pasted picture is kept as WebP when that is smaller, with the same pixels
+        let shot = dir.join("shot.png");
+        let img = image::RgbaImage::from_fn(200, 120, |x, y| image::Rgba([(x / 8 * 8) as u8, (y / 6 * 6) as u8, 90, 255]));
+        img.save(&shot).unwrap();
+        let kept = smaller_picture(&shot);
+        assert_eq!(image::open(&kept).unwrap().to_rgba8(), img);
+        assert_eq!(kept.extension().unwrap() == "webp", !shot.exists());
+        let jpg = dir.join("photo.jpg");
+        fs::write(&jpg, b"not really").unwrap();
+        assert_eq!(smaller_picture(&jpg), jpg);
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
         let _ = fs::remove_dir_all(&dir);
