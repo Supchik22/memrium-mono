@@ -378,7 +378,7 @@ static void show(Page *page)
  * web editors, sqlite in the browser) refuse to run without them */
 static void enable_storage_features(WebKitSettings *settings)
 {
-    static const char *const wanted[] = { "StorageAPI", "StorageAPIEstimate", "FileSystem", "FileSystemWritableStream", NULL };
+    static const char *const wanted[] = { "StorageAPI", "StorageAPIEstimate", "FileSystem", "FileSystemWritableStream", "AccessHandle", NULL };
     WebKitFeatureList *list = webkit_settings_get_all_features();
     for (gsize i = 0; i < webkit_feature_list_get_length(list); i++) {
         WebKitFeature *feature = webkit_feature_list_get(list, i);
