@@ -639,3 +639,47 @@ fn the_gallery_draws_and_selects() {
     assert_eq!(rig.app.at(rig.app.cursor.unwrap()).path, path);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ctrl_and_the_wheel_zoom_the_list_and_quick_look_and_the_plain_wheel_does_not() {
+    let dir = sample("wheel");
+    std::fs::write(dir.join("README.md"), "# Title\n\ntext\n").unwrap();
+    let mut app = FilesApp::new(dir.clone(), None);
+    app.prefs = memrium_core::files::FilesPrefs::preset("Dolphin");
+    app.prefs.view = memrium_core::files::ViewMode::Icons;
+    app.reload();
+    let mut rig = Rig::new(app, false);
+    rig.settle(5);
+    let over = [rig.app.list_rect[0] + rig.app.list_rect[2] / 2.0, rig.app.list_rect[1] + rig.app.list_rect[3] / 2.0];
+    rig.state.pointer_move(over);
+    rig.frame();
+    let before = rig.app.prefs.icon_size;
+    // the wheel alone: the icons keep their size
+    rig.state.pointer_scroll(-40.0);
+    rig.frame();
+    assert_eq!(rig.app.prefs.icon_size, before);
+    // with Ctrl, up makes them bigger and down smaller
+    rig.state.mods.ctrl = true;
+    rig.state.pointer_scroll(-120.0);
+    rig.frame();
+    let bigger = rig.app.prefs.icon_size;
+    assert!(bigger > before, "{before} -> {bigger}");
+    rig.state.pointer_scroll(240.0);
+    rig.frame();
+    assert!(rig.app.prefs.icon_size < bigger);
+    // in Quick Look the same turns the text size
+    rig.app.prefs.view = memrium_core::files::ViewMode::Details;
+    let i = (0..rig.app.shown_len()).find(|&i| rig.app.at(i).name == "README.md").unwrap();
+    rig.state.mods.ctrl = false;
+    rig.app.select_only(i);
+    rig.app.toggle_quick();
+    rig.settle(30);
+    assert_eq!(rig.app.quick_zoom, 1.0);
+    rig.state.mods.ctrl = true;
+    rig.state.pointer_move([W as f32 / 2.0, H as f32 / 2.0]);
+    rig.frame();
+    rig.state.pointer_scroll(-120.0);
+    rig.frame();
+    assert!(rig.app.quick_zoom > 1.0, "{}", rig.app.quick_zoom);
+    let _ = std::fs::remove_dir_all(&dir);
+}

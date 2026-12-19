@@ -189,6 +189,10 @@ pub(crate) struct FilesApp {
     /// Quick Look is open on the cursor's entry
     pub quick: bool,
     pub quick_scroll: f32,
+    /// Ctrl and the wheel in Quick Look (text size, picture size)
+    pub quick_zoom: f32,
+    /// Ctrl and the wheel over the list: what is left of a turn that did not yet make a whole step (gallery columns)
+    pub zoom_acc: f32,
     pub previews: quicklook::Previews,
     /// (free, total) of the folder's disk, for the status bar
     pub space: Option<(u64, u64)>,
@@ -267,6 +271,8 @@ side_hl: Default::default(),
             tab_rects: Vec::new(),
             quick: false,
             quick_scroll: 0.0,
+            quick_zoom: 1.0,
+            zoom_acc: 0.0,
             previews: Default::default(),
             space: None,
             side_rect: [0.0; 4],
@@ -744,6 +750,27 @@ side_hl: Default::default(),
     }
 
     /// The preferences changed: keep them (not from a file dialog, which only borrows the look).
+    /// Ctrl and the wheel over the list: bigger or smaller icons (rows in the lists, tiles in the gallery), kept.
+    pub fn wheel_zoom(&mut self, scroll: f32) {
+        // (the wheel up, a negative amount, makes things bigger)
+        let k = (-scroll * 0.0025).exp();
+        match self.prefs.view {
+            ViewMode::Gallery => {
+                // a column at a time: fewer columns, bigger tiles
+                self.zoom_acc += -scroll;
+                let steps = (self.zoom_acc / 60.0).trunc();
+                if steps != 0.0 {
+                    self.zoom_acc -= steps * 60.0;
+                    let cols = (self.prefs.gallery_cols as f32 - steps).clamp(gallery::MIN_COLS as f32, gallery::MAX_COLS as f32);
+                    self.prefs.gallery_cols = cols as u32;
+                }
+            }
+            ViewMode::Icons => self.prefs.icon_size = (self.prefs.icon_size * k).clamp(40.0, 128.0),
+            _ => self.prefs.row_h = (self.prefs.row_h * k).clamp(24.0, 44.0),
+        }
+        self.save_prefs();
+    }
+
     pub fn save_prefs(&mut self) {
         if self.chooser.is_none() {
             let mut p = self.prefs.clone();
@@ -953,7 +980,10 @@ side_hl: Default::default(),
 
     pub fn toggle_quick(&mut self) {
         self.quick = !self.quick && self.quick_entry().is_some();
-        self.quick_scroll = 0.0;
+        {
+            self.quick_scroll = 0.0;
+            self.quick_zoom = 1.0;
+        }
     }
 
     // ---------------------------------------------------------------- keys
@@ -995,11 +1025,17 @@ side_hl: Default::default(),
                 }
                 Key::Left | Key::Up => {
                     self.move_cursor(-1, false);
-                    self.quick_scroll = 0.0;
+                    {
+            self.quick_scroll = 0.0;
+            self.quick_zoom = 1.0;
+        }
                 }
                 Key::Right | Key::Down => {
                     self.move_cursor(1, false);
-                    self.quick_scroll = 0.0;
+                    {
+            self.quick_scroll = 0.0;
+            self.quick_zoom = 1.0;
+        }
                 }
                 _ => {}
             }

@@ -152,6 +152,12 @@ impl FilesApp {
         let l = self.layout(size);
         self.list_rect = l.list;
         self.side_rect = l.side;
+        // Ctrl and the wheel over the list: the same as the zoom slider in the foot (the wheel is then not for scrolling)
+        if ui.mods.ctrl && ui.scroll != 0.0 && ui.hit(l.list) && !dialog {
+            self.wheel_zoom(ui.scroll);
+            ui.scroll = 0.0;
+            host.redraw = true;
+        }
         if dol {
             crate::dolphin::backgrounds(ui, &l);
         } else {
@@ -1450,8 +1456,10 @@ impl FilesApp {
         let preview = self.previews.get(&e);
         let icon = self.icons.get(&e, true).map(|i| i.pic.clone());
         let mut scroll = self.quick_scroll;
-        let act = crate::quicklook::draw(ui, size, &e, preview.as_ref(), icon.as_ref(), &mut scroll);
+        let mut zoom = self.quick_zoom;
+        let act = crate::quicklook::draw(ui, size, &e, preview.as_ref(), icon.as_ref(), &mut scroll, &mut zoom);
         self.quick_scroll = scroll;
+        self.quick_zoom = zoom;
         let act_done = !matches!(act, crate::quicklook::Action::None);
         match act {
             crate::quicklook::Action::Close => self.quick = false,

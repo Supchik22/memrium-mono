@@ -271,7 +271,7 @@ pub enum Action {
 
 /// Draw the Quick Look card of `e` over the window. `icon` is drawn while the preview is being made and for files that
 /// have none.
-pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview>, icon: Option<&Arc<Pic>>, scroll: &mut f32) -> Action {
+pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview>, icon: Option<&Arc<Pic>>, scroll: &mut f32, zoom: &mut f32) -> Action {
     let [w, h] = size;
     let (ink, dark) = (ui.ink, ui.dark);
     let t = ui.ease(77_001, 1.0, 16.0);
@@ -297,17 +297,31 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
     }
     ui.fill([card[0], card[1] + head, card[2], 1.0], 0.0, ink, 0.08 * t);
     let body = [card[0] + 16.0, card[1] + head + 12.0, card[2] - 32.0, card[3] - head - 12.0 - 44.0];
+    // Ctrl and the wheel: the size of the text or of the picture (the wheel is then not for scrolling)
+    if ui.mods.ctrl && ui.scroll != 0.0 && inside(ui.mouse, card) {
+        *zoom = (*zoom * (-ui.scroll * 0.0025).exp()).clamp(0.5, 5.0);
+        ui.scroll = 0.0;
+    }
+    let zoom = *zoom;
     match preview {
         Some(Preview { pic: Some(pic), .. }) => {
             let (pw, ph) = (pic.w as f32, pic.h as f32);
             // fitted, never blown up past twice its size
-            let k = (body[2] / pw).min(body[3] / ph).min(2.0);
+            let k = (body[2] / pw).min(body[3] / ph).min(2.0) * zoom;
             let (dw, dh) = (pw * k, ph * k);
             let r = [body[0] + (body[2] - dw) / 2.0, body[1] + (body[3] - dh) / 2.0, dw, dh];
+            ui.push_clip(body);
             ui.picture(r, pic, [0.0, 0.0, pw, ph], t);
+            ui.pop_clip();
         }
         Some(Preview { markdown: Some(view), .. }) => {
-            let link = view.lock().ok().and_then(|mut v| v.show(ui, body));
+            let link = view.lock().ok().and_then(|mut v| {
+                let want = 15.0 * zoom;
+                if (v.size - want).abs() > 0.01 {
+                    v.set_size(want);
+                }
+                v.show(ui, body)
+            });
             // a web address goes to the browser; the rest of the links lead nowhere from here
             if let Some(l) = link.filter(|l| l.starts_with("http://") || l.starts_with("https://")) {
                 let _ = std::process::Command::new("xdg-open").arg(l).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
@@ -344,13 +358,13 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
             }
         }
         Some(Preview { text: Some(lines), .. }) => {
-            let lh = 17.0;
+            let (lh, font) = (17.0 * zoom, 12.5 * zoom);
             let area = widgets::scroll_area(ui, body, lines.len() as f32 * lh + 8.0, scroll);
             for i in area.rows(lh, lines.len()) {
                 let y = area.y(4.0 + i as f32 * lh);
-                let line = fit(ui, &lines[i], 12.5, false, body[2] - 60.0);
-                ui.text_raw(body[0] + 40.0, y + 13.0, &line, 12.5, false, ink, 0.88 * t, Align::Left);
-                ui.text_raw(body[0] + 30.0, y + 13.0, &(i + 1).to_string(), 10.5, false, ink, 0.3 * t, Align::Right);
+                let line = fit(ui, &lines[i], font, false, body[2] - 60.0);
+                ui.text_raw(body[0] + 40.0, y + lh * 0.76, &line, font, false, ink, 0.88 * t, Align::Left);
+                ui.text_raw(body[0] + 30.0, y + lh * 0.76, &(i + 1).to_string(), (10.5 * zoom).max(8.0), false, ink, 0.3 * t, Align::Right);
             }
             area.end(ui);
         }
