@@ -21,33 +21,63 @@ pub struct Icons {
     dir: Option<PathBuf>,
     /// by host; `None`: looked for on disk and not there
     known: RefCell<HashMap<String, Option<Arc<Pic>>>>,
+    /// the hosts whose icon is a big one
+    big: RefCell<std::collections::HashSet<String>>,
 }
 
-/// A file: width and height (little-endian u32), then the pixels.
-fn read(bytes: &[u8]) -> Option<(u32, u32, &[u8])> {
+/// The top bit of the height in a file: the icon is a big one of the site's (an apple-touch-icon), which a favicon
+/// does not replace.
+const BIG: u32 = 1 << 31;
+
+/// A file: width and height (little-endian u32; the height's top bit is [`BIG`]), then the pixels.
+fn read(bytes: &[u8]) -> Option<(u32, u32, bool, &[u8])> {
     let w = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
     let h = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    let (h, big) = (h & !BIG, h & BIG != 0);
     let data = &bytes[8..];
-    (w > 0 && h > 0 && w <= 256 && h <= 256 && data.len() == (w * h * 4) as usize).then_some((w, h, data))
+    (w > 0 && h > 0 && w <= 256 && h <= 256 && data.len() == (w * h * 4) as usize).then_some((w, h, big, data))
 }
 
 impl Icons {
     pub fn open(data_dir: &std::path::Path) -> Icons {
-        Icons { dir: Some(data_dir.join("icons")), known: Default::default() }
+        Icons { dir: Some(data_dir.join("icons")), known: Default::default(), big: Default::default() }
     }
 
+    /// A favicon, as the engine tells it: it does not replace a big icon the site has.
     pub fn put(&self, url: &str, w: u32, h: u32, data: Vec<u8>) {
+        if self.is_big(url) {
+            return;
+        }
+        self.store(url, w, h, data, false);
+    }
+
+    /// A big icon of the site (an apple-touch-icon): drawn larger, and kept over the favicon.
+    pub fn put_big(&self, url: &str, w: u32, h: u32, data: Vec<u8>) {
+        self.store(url, w, h, data, true);
+    }
+
+    /// Whether the site of `url` has a big icon.
+    pub fn is_big(&self, url: &str) -> bool {
+        // (reading it from the disk is what tells)
+        let _ = self.get(url);
+        site(url).is_some_and(|h| self.big.borrow().contains(h))
+    }
+
+    fn store(&self, url: &str, w: u32, h: u32, data: Vec<u8>, big: bool) {
         let Some(host) = site(url) else { return };
         if let Some(dir) = &self.dir {
             let mut bytes = Vec::with_capacity(8 + data.len());
             bytes.extend(w.to_le_bytes());
-            bytes.extend(h.to_le_bytes());
+            bytes.extend((h | if big { BIG } else { 0 }).to_le_bytes());
             bytes.extend(&data);
             if std::fs::create_dir_all(dir).is_ok() && std::fs::read(dir.join(host)).ok().as_ref() != Some(&bytes) {
                 if let Err(e) = std::fs::write(dir.join(host), bytes) {
                     eprintln!("memrium-web: an icon was not kept: {e}");
                 }
             }
+        }
+        if big {
+            self.big.borrow_mut().insert(host.to_string());
         }
         self.known.borrow_mut().insert(host.to_string(), Some(Arc::new(Pic::from_bgra(w, h, data, false, true))));
     }
@@ -57,7 +87,11 @@ impl Icons {
         if let Some(known) = self.known.borrow().get(host) {
             return known.clone();
         }
-        let pic = self.dir.as_ref().and_then(|d| std::fs::read(d.join(host)).ok()).and_then(|b| read(&b).map(|(w, h, d)| Arc::new(Pic::from_bgra(w, h, d.to_vec(), false, true))));
+        let found = self.dir.as_ref().and_then(|d| std::fs::read(d.join(host)).ok()).and_then(|b| read(&b).map(|(w, h, big, d)| (big, Arc::new(Pic::from_bgra(w, h, d.to_vec(), false, true)))));
+        if found.as_ref().is_some_and(|f| f.0) {
+            self.big.borrow_mut().insert(host.to_string());
+        }
+        let pic = found.map(|f| f.1);
         self.known.borrow_mut().insert(host.to_string(), pic.clone());
         pic
     }

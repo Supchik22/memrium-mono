@@ -779,8 +779,33 @@ static void take_sites(const char *line)
     }
 }
 
+/* the page's big icon: "icon:URL" of an apple-touch-icon, else "manifest:URL" of the page's manifest, which the browser reads
+ * (WebKit loads favicons only; and a script's result cannot be a promise here) */
+static const char *const touch_icon_js =
+    "(()=>{const px=t=>parseInt(String(t||'').split(/[ x]/)[0])||0;let best='',bs=0;"
+    "for(const l of document.querySelectorAll('link[rel~=\"apple-touch-icon\"],link[rel~=\"apple-touch-icon-precomposed\"]')){"
+    "const s=px(l.sizes&&l.sizes[0])||152;if(l.href&&s>=bs){bs=s;best=l.href}}"
+    "if(best)return 'icon:'+best;const m=document.querySelector('link[rel=\"manifest\"]');"
+    "return m&&m.href?'manifest:'+m.href:''})()";
+
+static void touch_icon_found(GObject *source, GAsyncResult *result, gpointer id)
+{
+    JSCValue *value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source), result, NULL);
+    char *url = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : NULL;
+    if (url && (g_str_has_prefix(url, "icon:http") || g_str_has_prefix(url, "manifest:http")) && !strpbrk(url, " \n\r"))
+        say("touchicon", GPOINTER_TO_INT(id), url);
+    g_free(url);
+    if (value)
+        g_object_unref(value);
+}
+
 static void load_changed(WebKitWebView *v, WebKitLoadEvent event, Page *page)
 {
+    if (event == WEBKIT_LOAD_FINISHED) {
+        const char *uri = webkit_web_view_get_uri(v);
+        if (uri && (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://")))
+            webkit_web_view_evaluate_javascript(v, touch_icon_js, -1, NULL, NULL, NULL, touch_icon_found, GINT_TO_POINTER(page->id));
+    }
     /* where it goes now may be a site left alone, or no longer one */
     if (event != WEBKIT_LOAD_FINISHED && allowed(page) != page->blocking)
         refill(page);

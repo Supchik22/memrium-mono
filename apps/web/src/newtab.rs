@@ -283,7 +283,9 @@ impl Web {
             let at = [r[0] + r[2] / 2.0, r[1] + 36.0 * f];
             let half = 25.0 * f;
             ui.plate([at[0] - half, at[1] - half, half * 2.0, half * 2.0], half, false, over);
-            self.icons.draw(ui, url, at, 24.0 * f, "globe", 0.75);
+            // (a big icon is a square with its own ground: it fills the plate as far as the round allows)
+            let side = if self.icons.is_big(url) { 35.0 * f } else { 24.0 * f };
+            self.icons.draw(ui, url, at, side, "globe", 0.75);
             let name = fit(ui, name, 12.5, false, r[2] - 16.0);
             ui.text_raw(at[0], r[1] + 82.0 * f, &name, 12.5, false, ink, 0.85, Align::Center);
         }

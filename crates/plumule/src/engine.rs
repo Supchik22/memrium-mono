@@ -30,6 +30,8 @@ pub enum Said {
     Closed(u32),
     /// the site's icon: premultiplied BGRA
     Icon { tab: u32, w: u32, h: u32, data: Vec<u8> },
+    /// where the page's big icon is (an apple-touch-icon or one of its manifest's): the browser fetches it
+    TouchIcon(u32, String),
     /// a page put this on the clipboard
     Copy(String),
     /// the text of the page in front, asked for
@@ -186,6 +188,7 @@ pub fn parse(line: &str) -> Option<Said> {
         }
         "gone" => Said::Gone(tab),
         "dmabuf" => Said::Dmabuf { tab, buffer: n.next()??.try_into().ok()? },
+        "touchicon" => Said::TouchIcon(tab, rest.trim().to_string()),
         "icon" => {
             let mut part = rest.splitn(3, ' ');
             let (w, h): (u32, u32) = (part.next()?.parse().ok()?, part.next()?.parse().ok()?);
@@ -488,6 +491,7 @@ mod tests {
         assert_eq!(parse("found 1 12"), Some(Said::Found(1, 12)));
         assert_eq!(parse("icon 1 1 1 0a0b0cff"), Some(Said::Icon { tab: 1, w: 1, h: 1, data: vec![10, 11, 12, 255] }));
         assert_eq!(parse("icon 1 2 1 0a0b0cff"), None);
+        assert_eq!(parse("touchicon 3 https://a.org/i.png"), Some(Said::TouchIcon(3, "https://a.org/i.png".into())));
         let text = "a \\n b\nc\r\n ";
         assert_eq!(parse(&format!("copy 1 {}", escape(text))), Some(Said::Copy(text.into())));
     }

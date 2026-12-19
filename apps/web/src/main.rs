@@ -10,6 +10,7 @@ mod icons;
 mod language;
 mod look;
 mod newtab;
+mod touch;
 mod noted;
 mod page;
 mod pip;
@@ -178,6 +179,9 @@ fn mods(m: &Modifiers) -> u8 {
 }
 
 struct Web {
+    /// big icons being fetched, by the address of the page they are of; and what came
+    touch_asked: std::collections::HashSet<String>,
+    touch: Option<(std::sync::mpsc::Sender<(String, u32, u32, Vec<u8>)>, std::sync::mpsc::Receiver<(String, u32, u32, Vec<u8>)>)>,
     /// the picture behind a new tab, and the minute its clock showed
     wallpaper: newtab::Wallpaper,
     clock_minute: i64,
@@ -284,7 +288,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -715,6 +719,23 @@ impl Web {
                 Said::Icon { tab, w, h, data } => {
                     if let Some(t) = self.tabs.get(tab) {
                         self.icons.put(&t.uri, w, h, data);
+                    }
+                }
+                Said::TouchIcon(tab, url) => {
+                    let page = self.tabs.get(tab).map(|t| t.uri.clone()).unwrap_or_default();
+                    let host = icons::site(&page).map(String::from);
+                    // (once for a site in a run, and not for one that has its big icon already)
+                    if let Some(host) = host.filter(|h| !self.icons.is_big(&page) && self.touch_asked.insert(h.clone())) {
+                        let tx = self.touch.get_or_insert_with(std::sync::mpsc::channel).0.clone();
+                        let wake = self.asked.waker.clone();
+                        std::thread::spawn(move || {
+                            if let Some((w, h, data)) = touch::find(&url).and_then(|u| touch::fetch(&u)) {
+                                let _ = tx.send((format!("https://{host}/"), w, h, data));
+                                if let Some(wake) = wake {
+                                    wake.wake();
+                                }
+                            }
+                        });
                     }
                 }
                 Said::Copy(text) => match self.clipping.take().filter(|c| c.2.elapsed().as_secs() < 3) {
@@ -1156,6 +1177,12 @@ impl App for Web {
         self.ask_for_buffers(host);
         host.redraw |= self.take();
         host.redraw |= self.wallpaper.poll();
+        if let Some((_, rx)) = &self.touch {
+            for (url, w, h, data) in rx.try_iter() {
+                self.icons.put_big(&url, w, h, data);
+                host.redraw = true;
+            }
+        }
         // (the clock of a new tab moves at the minute: the program is woken for it every minute)
         if self.prefs.newtab.clock && self.tabs.peek().is_some_and(|t| t.own == Some(tabs::Own::NewTab)) {
             host.redraw |= self.clock_stale();
