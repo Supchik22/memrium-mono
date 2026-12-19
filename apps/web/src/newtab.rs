@@ -167,9 +167,13 @@ fn read_picture(file: &str) -> Option<Pic> {
 
 /// A colour for a site that has no icon: the same one each time, from its name, deep enough for white writing.
 fn letter_colour(name: &str) -> [f32; 3] {
+    tone(name, 0.5, 0.42)
+}
+
+/// The colour of a name at a saturation and lightness (0..1): the hue is the name's own.
+fn tone(name: &str, s: f32, l: f32) -> [f32; 3] {
     let hash = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
     let hue = (hash % 360) as f32 / 60.0;
-    let (s, l) = (0.5_f32, 0.42_f32);
     let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
     let x = c * (1.0 - (hue % 2.0 - 1.0).abs());
     let (r, g, b) = match hue as u32 {
@@ -373,7 +377,10 @@ impl Web {
     /// its icon (or first letter) stand in until the page is seen.
     fn preview_tile(&mut self, ui: &mut Ui<'_>, r: [f32; 4], url: &str, name: &str, over: bool, ink: [f32; 3]) {
         let card = [r[0] + 5.0, r[1] + 3.0, r[2] - 10.0, r[3] - 8.0];
-        ui.plate(card, ui.corner(16.0), false, over);
+        // (a quiet card: a veil of the ink, a little more under the pointer)
+        let dark = ink[0] > 0.5;
+        let corner = ui.corner(16.0);
+        ui.fill(card, corner, ink, if over { 0.14 } else { 0.07 });
         let pad = 6.0;
         let pic = [card[0] + pad, card[1] + pad, card[2] - 2.0 * pad, (card[2] - 2.0 * pad) * 0.625];
         match self.thumbs.get(url) {
@@ -383,15 +390,16 @@ impl Web {
             }
             None => {
                 let site = shown(url).0.to_string();
-                let c = letter_colour(&site);
-                ui.fill(pic, ui.corner(11.0), c, 0.9);
+                // (a soft tone of the site's own colour, dark or light as the page is)
+                let c = if dark { tone(&site, 0.32, 0.24) } else { tone(&site, 0.45, 0.86) };
+                ui.fill(pic, ui.corner(11.0), c, 1.0);
+                let letter = if dark { [1.0; 3] } else { [0.15; 3] };
                 let at = [pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 2.0];
                 if self.icons.get(url).is_some() {
                     let side = if self.icons.is_big(url) { 52.0 } else { 34.0 };
-                    ui.plate([at[0] - side * 0.75, at[1] - side * 0.75, side * 1.5, side * 1.5], side * 0.4, false, false);
                     self.icons.draw(ui, url, at, side, "globe", 0.9);
                 } else {
-                    ui.text_raw(at[0], at[1] + 14.0, &letter_of(&site), 42.0, true, [1.0; 3], 0.95, Align::Center);
+                    ui.text_raw(at[0], at[1] + 14.0, &letter_of(&site), 42.0, true, letter, 0.8, Align::Center);
                 }
             }
         }
