@@ -165,6 +165,27 @@ impl Icons {
         pic
     }
 
+    /// The colour the icon is known by (its most colourful part, as RGB 0..1), or `None` for an icon with no colour to speak
+    /// of (black, white, grey): a card for such a site is better left neutral.
+    pub fn colour(&self, url: &str) -> Option<[f32; 3]> {
+        let p = self.get(url)?;
+        let (data, w, h) = p.pixels();
+        let _ = (w, h);
+        let (mut acc, mut weight) = ([0.0f32; 3], 0.0f32);
+        for px in data.chunks_exact(4).filter(|px| px[3] > 128) {
+            let a = px[3] as f32;
+            let c = [px[2] as f32 / a, px[1] as f32 / a, px[0] as f32 / a];
+            let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let weight_here = (hi - lo).powi(2) * (hi.max(0.3));
+            for k in 0..3 {
+                acc[k] += c[k] * weight_here;
+            }
+            weight += weight_here;
+        }
+        let n = (data.len() / 4) as f32;
+        (weight > n * 0.02).then(|| acc.map(|v| (v / weight).clamp(0.0, 1.0)))
+    }
+
     /// Whether the site of `url` has a big icon.
     pub fn is_big(&self, url: &str) -> bool {
         // (reading it from the disk is what tells)

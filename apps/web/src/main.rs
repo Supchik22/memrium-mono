@@ -662,6 +662,29 @@ impl Web {
     }
 
     /// True when the engine said anything.
+    /// The icon of the page in front, in one colour, over the free part of the tab row (`span`: from where the tabs and the
+    /// plus end to where the window's buttons begin), as a pattern with every other row shifted by half.
+    fn header_pattern(&self, ui: &mut Ui<'_>, ground: [f32; 3], span: [f32; 2]) {
+        if !self.prefs.header_pattern || span[1] - span[0] < 30.0 {
+            return;
+        }
+        let Some(mark) = self.tabs.peek().and_then(|t| self.icons.pattern(&t.uri, !look::light(ground))) else { return };
+        let area = [span[0], 3.0, span[1] - span[0], tabs::STRIP - 6.0];
+        ui.push_clip(area);
+        let (cell, size) = (30.0, 18.0);
+        let src = [0.0, 0.0, mark.pixels().1 as f32, mark.pixels().2 as f32];
+        // (anchored to the window's left edge: the pattern stays where it is as the tabs come and go)
+        let first = (area[0] / cell).floor() as i32 - 1;
+        let last = ((area[0] + area[2]) / cell).ceil() as i32 + 1;
+        for row in 0..2 {
+            for column in first..=last {
+                let x = column as f32 * cell + (row % 2) as f32 * cell / 2.0;
+                ui.picture([x, 3.0 + row as f32 * cell / 2.0 + 2.0, size, size], &mark, src, 0.12);
+            }
+        }
+        ui.pop_clip();
+    }
+
     /// How far a browser page of tab `id` has come up (0 to 1) since it was first drawn: a tab that was just opened has it
     /// rise into place; a frame is asked for while it does. With "Tabs move smoothly" off it is always there.
     pub(crate) fn arrival(&mut self, id: u32, host: &mut Host) -> f32 {
@@ -1623,6 +1646,7 @@ impl App for Web {
         c.ground(ui, [0.0, 0.0, w, tabs::STRIP], c.frame, c.frame_alpha);
         let room = chrome::button_room(host);
         let drawn = self.tabs.draw(ui, [room[0].max(12.0), w - room[1].max(8.0)], host.scale, c, &self.icons);
+        self.header_pattern(ui, c.frame, [self.tabs.row_end() + 40.0, w - room[1].max(8.0) - 6.0]);
         let used = drawn.used;
         self.pressed_tab(ui, drawn, host);
         top = self.toolbar(ui, w, c, host);

@@ -199,6 +199,11 @@ impl Tabs {
         &mut self.list[self.at]
     }
 
+    /// Where the last tab drawn ends (0 before any is).
+    pub fn row_end(&self) -> f32 {
+        self.rects.iter().map(|(_, r)| r[0] + r[2]).fold(0.0, f32::max)
+    }
+
     pub fn peek(&self) -> Option<&Tab> {
         self.list.get(self.at)
     }

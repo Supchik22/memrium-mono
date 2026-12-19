@@ -172,6 +172,29 @@ fn letter_colour(name: &str) -> [f32; 3] {
     tone(name, 0.5, 0.42)
 }
 
+/// `rgb` pulled to a quiet tone for the ground of a card: its hue, less of its saturation, dark or light.
+fn soft(rgb: [f32; 3], dark: bool) -> [f32; 3] {
+    let (hi, lo) = (rgb[0].max(rgb[1]).max(rgb[2]), rgb[0].min(rgb[1]).min(rgb[2]));
+    let d = hi - lo;
+    if d < 1e-4 {
+        return if dark { [0.16; 3] } else { [0.9; 3] };
+    }
+    let hue = if hi == rgb[0] { ((rgb[1] - rgb[2]) / d).rem_euclid(6.0) } else if hi == rgb[1] { (rgb[2] - rgb[0]) / d + 2.0 } else { (rgb[0] - rgb[1]) / d + 4.0 };
+    let (s, l) = if dark { (0.34, 0.2) } else { (0.5, 0.88) };
+    let c = (1.0 - (2.0 * l - 1.0f32).abs()) * s;
+    let x = c * (1.0 - (hue % 2.0 - 1.0).abs());
+    let (r, g, b) = match hue as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    [r + m, g + m, b + m]
+}
+
 /// The colour of a name at a saturation and lightness (0..1): the hue is the name's own.
 fn tone(name: &str, s: f32, l: f32) -> [f32; 3] {
     let hash = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
@@ -397,7 +420,12 @@ impl Web {
             None => {
                 let site = shown(url).0.to_string();
                 // (a soft tone of the site's own colour, dark or light as the page is)
-                let c = if dark { tone(&site, 0.32, 0.24) } else { tone(&site, 0.45, 0.86) };
+                // (the icon's own colour when it has one; a quiet grey when it has none, and the name's hue with no icon at all)
+                let c = match (self.icons.colour(url), self.icons.get(url).is_some()) {
+                    (Some(rgb), _) => soft(rgb, dark),
+                    (None, true) => if dark { [0.15, 0.155, 0.165] } else { [0.9, 0.9, 0.91] },
+                    (None, false) => if dark { tone(&site, 0.32, 0.24) } else { tone(&site, 0.45, 0.86) },
+                };
                 ui.fill(pic, ui.corner(11.0), c, 1.0);
                 // the site's icon as a pattern over the tone: rows shifted by half, one colour, faint
                 if self.prefs.newtab.pattern {
