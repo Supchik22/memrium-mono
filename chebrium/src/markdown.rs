@@ -271,7 +271,7 @@ impl<'a, 'u> Lay<'a, 'u> {
     /// Lines of words from `x`, `w` wide, starting at `y`: puts them in the page and says how far down it came.
     #[allow(clippy::too_many_arguments)]
     fn flow(&mut self, words: Vec<Word>, x: f32, y: f32, w: f32, size: f32, bold: bool, align: Column) -> f32 {
-        let w = w.max(NARROWEST);
+        let w = w.max(8.0);
         let mut words = self.cut(words, size, w);
         if bold {
             for word in &mut words {

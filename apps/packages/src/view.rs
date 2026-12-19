@@ -569,7 +569,9 @@ impl PackagesApp {
         // the code lines follow the facts, but never lower than the card's bottom: above them the card scrolls
         // (a line too long for one row of the box takes two)
         let code_h = if is_flat { 18.0 + 36.0 + 12.0 + 48.0 } else { 2.0 * 18.0 + 36.0 + 54.0 + 12.0 + 48.0 };
-        let code_floor = (card[1] + card[3] - 18.0 - code_h).max(card[1] + 150.0);
+        // with the README open the whole card scrolls and the buttons under it are put away (the README row closes it)
+        let readme_open = self.homepage().as_deref().and_then(crate::readme::repo_of).is_some_and(|r| self.readmes.open.contains(&r));
+        let code_floor = if readme_open { card[1] + card[3] - 8.0 } else { (card[1] + card[3] - 18.0 - code_h).max(card[1] + 150.0) };
         if self.detail_for != self.sel {
             self.detail_for = self.sel;
             self.detail_scroll = 0.0;
@@ -862,6 +864,17 @@ impl PackagesApp {
             let e = fit(ui, &e, 11.5, false, cw);
             ui.text_raw(x, y + 6.0, &e, 11.5, false, ink, 0.45, Align::Left);
         }
+        // the README, when the program's homepage is a GitHub page
+        let repo = self.homepage().as_deref().and_then(crate::readme::repo_of);
+        if let Some(repo) = repo {
+            y += 8.0;
+            let view = [area.rect[1], area.rect[1] + area.rect[3]];
+            let (h, jump) = self.draw_readme(ui, &repo, x, cw, y, view, host);
+            if let Some(j) = jump {
+                ds = (y - top + j - 8.0).max(0.0);
+            }
+            y += h;
+        }
         // (room for the line about the details is kept, so nothing moves when they come)
         let off = area.offset;
         self.detail_h = y - top + 30.0;
@@ -870,6 +883,9 @@ impl PackagesApp {
         let code_top = (y + off + 30.0).min(code_floor);
         if open_home {
             self.open_homepage();
+        }
+        if readme_open {
+            return;
         }
 
         if is_flat {

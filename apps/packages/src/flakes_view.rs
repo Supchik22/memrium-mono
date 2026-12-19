@@ -222,7 +222,7 @@ impl PackagesApp {
         area.end(ui);
 
         let card = [r[0] + r[2] - card_w, TOP_H, card_w - 12.0, r[3] - TOP_H - 12.0];
-        if let Some(c) = self.draw_flake_card(ui, card) {
+        if let Some(c) = self.draw_flake_card(ui, card, host) {
             click = Some(c);
         }
 
@@ -260,7 +260,7 @@ impl PackagesApp {
         used
     }
 
-    fn draw_flake_card(&mut self, ui: &mut Ui<'_>, card: [f32; 4]) -> Option<Click> {
+    fn draw_flake_card(&mut self, ui: &mut Ui<'_>, card: [f32; 4], host: &mut Host) -> Option<Click> {
         let ink = ui.ink;
         let red = ui.tone(Tone::Danger);
         let paper = paper(ui);
@@ -347,6 +347,14 @@ impl PackagesApp {
                         click = Some(Click::Open(format!("https://github.com/{repo}")));
                     }
                     y += 42.0;
+                    if let Some(repo) = crate::readme::repo_of(&format!("github:{repo}")) {
+                        let view = [area.rect[1], area.rect[1] + area.rect[3]];
+                        let (h, jump) = self.draw_readme(ui, &repo, x, cw, area.y(y), view, host);
+                        if let Some(j) = jump {
+                            self.flakes.card_scroll = (y + j - 8.0).max(0.0);
+                        }
+                        y += h + 16.0;
+                    }
                 }
                 y += 4.0;
                 match added {

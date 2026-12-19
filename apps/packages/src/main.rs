@@ -13,6 +13,7 @@ mod flathub;
 mod fonts;
 mod icons;
 mod plugins;
+mod readme;
 mod source;
 mod install;
 mod trial;
@@ -196,6 +197,8 @@ pub struct PackagesApp {
     pub font_err: HashMap<String, String>,
     /// third-party flakes: their page
     pub flakes: flakes::Flakes,
+    /// READMEs from GitHub, shown in the cards
+    pub readmes: readme::Readmes,
 }
 
 impl PackagesApp {
@@ -228,6 +231,7 @@ impl PackagesApp {
             tx,
             rx,
             waker: None,
+            readmes: Default::default(),
             icons: icons::Icons::new(),
             toast: None,
             side_hl: Default::default(),
@@ -510,6 +514,7 @@ impl PackagesApp {
                 }
                 self.trials.insert(attr.into(), t);
             }
+            Msg::Readme(repo, text) => self.readme_arrived(repo, text),
             Msg::Flake(done) => {
                 if let Some(said) = self.flakes.finished(done) {
                     self.note(said);

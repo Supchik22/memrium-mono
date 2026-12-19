@@ -191,6 +191,8 @@ struct Rig {
     host: Host,
     dark: bool,
     last: Vec<u8>,
+    /// device pixels per logical pixel of the picture made (screenshots at HiDPI)
+    scale: f32,
 }
 
 impl Rig {
@@ -217,7 +219,7 @@ impl Rig {
                 position: Some("/nix/store/cckbw1nrhmgbagsdbv976fb5wm3ssqcb-source/pkgs/applications/networking/browsers/firefox/packages/firefox.nix:22".into()),
             }),
         );
-        let mut r = Rig { app, state: State::default(), gfx: Gfx::new(), host: Host::default(), dark, last: Vec::new() };
+        let mut r = Rig { app, state: State::default(), gfx: Gfx::new(), host: Host::default(), dark, last: Vec::new(), scale: 1.0 };
         r.host.appearance.dark = dark;
         r.frame();
         r
@@ -226,15 +228,16 @@ impl Rig {
     /// The desktop behind the window: a wallpaper under the theme's glass (what the shell would frost).
     fn backdrop(&self) -> Vec<u8> {
         let (bg, a) = if self.dark { ([0.10, 0.13, 0.20], 0.78) } else { ([0.97, 0.98, 1.0], 0.82) };
-        let mut buf = vec![0u8; W * H * 4];
-        for y in 0..H {
-            for x in 0..W {
-                let (u, v) = (x as f32 / W as f32, y as f32 / H as f32);
+        let (pw, ph) = ((W as f32 * self.scale) as usize, (H as f32 * self.scale) as usize);
+        let mut buf = vec![0u8; pw * ph * 4];
+        for y in 0..ph {
+            for x in 0..pw {
+                let (u, v) = (x as f32 / pw as f32, y as f32 / ph as f32);
                 let wall = if self.dark { [0.10 + 0.25 * u, 0.12 + 0.10 * v, 0.30 + 0.25 * (1.0 - u)] } else { [0.45 + 0.4 * u, 0.55 + 0.25 * v, 0.95 - 0.3 * u] };
                 // (dithered: the 8-bit steps of a gradient per axis would show as a grid of boxes)
                 let noise = (((x * 7919 + y * 104_729) % 97) as f32 / 97.0 - 0.5) / 255.0 * 2.0;
                 let px = [0, 1, 2].map(|k| ((wall[k] * (1.0 - a) + bg[k] * a + noise) * 255.0).clamp(0.0, 255.0) as u8);
-                let o = (y * W + x) * 4;
+                let o = (y * pw + x) * 4;
                 buf[o] = px[2];
                 buf[o + 1] = px[1];
                 buf[o + 2] = px[0];
@@ -247,8 +250,8 @@ impl Rig {
     fn frame(&mut self) {
         let mut buf = self.backdrop();
         {
-            let mut canvas = Canvas::new(&mut buf, W, H);
-            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+            let mut canvas = Canvas::new(&mut buf, (W as f32 * self.scale) as usize, (H as f32 * self.scale) as usize);
+            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx).scaled(self.scale);
             let dt = self.state.begin_frame();
             let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.23, 0.55, 1.0]), dt);
             self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
@@ -270,7 +273,7 @@ impl Rig {
         for px in rgba.chunks_exact_mut(4) {
             px.swap(0, 2);
         }
-        image::save_buffer(path, &rgba, W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+        image::save_buffer(path, &rgba, (W as f32 * self.scale) as u32, (H as f32 * self.scale) as u32, image::ColorType::Rgba8).unwrap();
     }
 
     fn click(&mut self, p: [f32; 2]) {
@@ -588,5 +591,37 @@ fn real_fonts() {
     }
     if let Ok(p) = std::env::var("TMP_SHOT") {
         rig.save(&p.replace(".png", "-fonts.png"));
+    }
+}
+
+/// A README in the card of a program whose homepage is on GitHub (`TMP_SHOT=/path/name.png` gives that file and
+/// `name-dark.png`, drawn at `TMP_SCALE`, 2.5 by default).
+#[test]
+fn the_readme_opens_in_the_card() {
+    const README: &str = "# Tool\n\n> [!TIP]\n> Press **Space** to pause.\n\nA small tool, see [the docs](https://tool.example/docs) or jump to [Install](#install).\n\n- [x] fast\n- [ ] finished\n\n| Key | Does |\n|:--|--:|\n| `q` | quit |\n| `p` | pause |\n\n## Install\n\n```sh\nnix run github:acme/tool\n```\n";
+    let shot = std::env::var("TMP_SHOT").ok();
+    let scale: f32 = std::env::var("TMP_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(2.5);
+    for dark in [false, true] {
+        let mut rig = Rig::new(dark, false);
+        rig.app.metas.insert("firefox".into(), Ok(Meta { homepage: Some("https://github.com/acme/tool".into()), license: vec!["MIT".into()], free: true, main_program: Some("tool".into()), long: None, broken: false, position: None }));
+        rig.settle();
+        let at = rig.app.rows.iter().find(|(i, _)| rig.app.pkgs[*i as usize].name() == "firefox").map(|(_, r)| *r).unwrap();
+        rig.click([at[0] + 100.0, at[1] + 20.0]);
+        rig.settle();
+        // nothing is fetched until the row is pressed: it is drawn closed
+        assert!(rig.app.readmes.states.is_empty() && rig.app.readmes.open.is_empty());
+        // (the README arrives as the fetch would bring it)
+        rig.app.readmes.open.insert("acme/tool".into());
+        rig.app.readme_arrived("acme/tool".into(), Some(README.into()));
+        rig.scale = scale;
+        rig.settle();
+        // down to the second heading, as a press on `#install` would
+        rig.app.detail_scroll = rig.app.detail_h * 0.55;
+        rig.settle();
+        let h = rig.app.detail_h;
+        assert!(h > 500.0, "the card holds the README: {h}");
+        if let Some(s) = &shot {
+            rig.save(&s.replace(".png", if dark { "-dark.png" } else { ".png" }));
+        }
     }
 }

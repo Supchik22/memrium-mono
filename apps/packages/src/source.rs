@@ -46,6 +46,8 @@ pub enum Msg {
     FontReady(String, Result<String, String>),
     /// something done about third-party flakes
     Flake(crate::flakes::Done),
+    /// the README of a GitHub repository (`owner/repo`), None when it has none
+    Readme(String, Option<String>),
 }
 
 /// The details of a package that `nix search` does not give.
