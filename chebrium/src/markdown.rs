@@ -837,12 +837,18 @@ mod tests {
 
     /// Draws `text` once into a buffer of `w` x `h` and gives it (premultiplied BGRA) with what the view says.
     fn frame(view: &mut MarkdownView, w: usize, h: usize, dark: bool) -> (Vec<u8>, f32) {
+        frame_at(view, w, h, dark, 1.0)
+    }
+
+    /// The same on a buffer `scale` times larger (w and h are logical).
+    fn frame_at(view: &mut MarkdownView, w: usize, h: usize, dark: bool, scale: f32) -> (Vec<u8>, f32) {
+        let (pw, ph) = ((w as f32 * scale) as usize, (h as f32 * scale) as usize);
         let mut state = State::default();
         let mut gfx = Gfx::new();
-        let mut buf = vec![0u8; w * h * 4];
-        let mut canvas = Canvas::new(&mut buf, w, h);
+        let mut buf = vec![0u8; pw * ph * 4];
+        let mut canvas = Canvas::new(&mut buf, pw, ph);
         canvas.clear(if dark { [30, 30, 32] } else { [250, 250, 250] }, 1.0);
-        let mut painter = SoftDraw::new(&mut canvas, &mut gfx);
+        let mut painter = SoftDraw::new(&mut canvas, &mut gfx).scaled(scale);
         let dt = state.begin_frame();
         let mut ui = Ui::new(&mut painter, &mut state, Style::new(dark, [0.23, 0.55, 1.0]), dt);
         view.show(&mut ui, [10.0, 10.0, w as f32 - 20.0, h as f32 - 20.0]);
@@ -891,10 +897,11 @@ mod tests {
     fn markdown_shot() {
         let Ok(path) = std::env::var("TMP_SHOT") else { return };
         let mut view = MarkdownView::new(SAMPLE);
-        let (mut buf, _) = frame(&mut view, 760, 820, std::env::var("TMP_DARK").is_ok());
+        let scale: f32 = std::env::var("TMP_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let (mut buf, _) = frame_at(&mut view, 760, 700, std::env::var("TMP_DARK").is_ok(), scale);
         for p in buf.chunks_mut(4) {
             p.swap(0, 2);
         }
-        image::save_buffer(path, &buf, 760, 820, image::ColorType::Rgba8).expect("save");
+        image::save_buffer(path, &buf, (760.0 * scale) as u32, (700.0 * scale) as u32, image::ColorType::Rgba8).expect("save");
     }
 }
