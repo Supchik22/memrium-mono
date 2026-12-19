@@ -9,7 +9,14 @@ description = "Desktop widgets that are programs of their own: each one is a che
 [dependencies]
 chebrium = { path = "../chebrium" }
 libc = "0.2"
+plumule = { path = "../crates/plumule" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 
 [[bin]]
 name = "memrium_widget_disk"
 path = "src/disk.rs"
+
+[[bin]]
+name = "memrium_widget_web"
+path = "src/web.rs"

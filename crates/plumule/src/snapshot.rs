@@ -22,27 +22,42 @@ const PAGE: u32 = 1;
 const QUIET: Duration = Duration::from_millis(1200);
 
 /// Loads `url` in a view of `w` × `h` pixels (`scale` times larger on the screen) and takes its picture. `patience` is
-/// for the whole of it: a page that has not loaded by then is shown as far as it came.
+/// for the whole of it: a page that has not loaded by then is shown as far as it came. The engine is started for this
+/// one picture and goes away; a program that takes pictures again and again keeps a [`crate::session::Session`].
 pub fn take(url: &str, w: u32, h: u32, scale: f64, patience: Duration) -> Result<Snapshot, String> {
+    let mut engine = Engine::start(Waker::detached())?;
+    take_in(&mut engine, PAGE, url, w, h, scale, patience)
+}
+
+/// The same in an engine that is running: page number `page` is opened for it (and left shut again), so the next
+/// picture needs a number that was not used before in this engine.
+pub fn take_in(engine: &mut Engine, page: u32, url: &str, w: u32, h: u32, scale: f64, patience: Duration) -> Result<Snapshot, String> {
     if w == 0 || h == 0 || !(scale > 0.0) {
         return Err("the view has no size".into());
     }
-    let mut engine = Engine::start(Waker::detached())?;
     let end = Instant::now() + patience;
+    // (what an earlier page said and was not heard is of no use now)
+    while engine.said.try_recv().is_ok() {}
     engine.tell(format_args!("size {w} {h} {scale}"));
-    engine.tell(format_args!("open {PAGE}"));
+    engine.tell(format_args!("open {page}"));
     engine.tell(format_args!("load {url}"));
+    let result = wait_and_snap(engine, page, url, end, patience);
+    engine.tell(format_args!("close {page}"));
+    result
+}
+
+fn wait_and_snap(engine: &mut Engine, page: u32, url: &str, end: Instant, patience: Duration) -> Result<Snapshot, String> {
     let (mut loaded, mut drawn, mut quiet_since) = (false, false, Instant::now());
     // (the page is final when it has loaded, has drawn, and has been quiet for a while)
     while Instant::now() < end && !(loaded && drawn && quiet_since.elapsed() >= QUIET) {
         match engine.said.recv_timeout(Duration::from_millis(100)) {
-            Ok(Said::Frame { tab: PAGE, slot, w, h }) => {
+            Ok(Said::Frame { tab, slot, w, h }) if tab == page => {
                 // (taken, so that the engine goes on: the picture itself is asked for later)
                 let _ = engine.take_frame(slot, w, h);
                 drawn = true;
                 quiet_since = Instant::now();
             }
-            Ok(Said::Loading(PAGE, now)) => loaded = loaded || !now,
+            Ok(Said::Loading(tab, now)) if tab == page => loaded = loaded || !now,
             Ok(Said::Ended) | Err(RecvTimeoutError::Disconnected) => return Err("the engine stopped".into()),
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
         }

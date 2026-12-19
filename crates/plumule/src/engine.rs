@@ -325,6 +325,11 @@ impl Engine {
         Ok(Engine { child, to, frames_path, frames: None, pip_frames: None, said })
     }
 
+    /// The engine's process number.
+    pub fn pid(&self) -> i32 {
+        self.child.id() as i32
+    }
+
     pub fn tell(&mut self, line: std::fmt::Arguments<'_>) {
         // (a dead engine is told of by its output ending)
         let _ = writeln!(self.to, "{line}");

@@ -1,0 +1,4 @@
+# What the shell needs to know about the Web widget: a picture of a page, taken now and then (see src/web.rs).
+label = "Web page (program)"
+exec = "memrium_widget_web"
+size = [360, 240]
