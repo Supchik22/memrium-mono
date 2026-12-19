@@ -646,18 +646,7 @@ impl FilesApp {
                 prefs = false;
             }
             LOCATION => self.want_location = Some(self.cwd.to_string_lossy().to_string()),
-            ZOOM_IN | ZOOM_OUT => {
-                let d = if id == ZOOM_IN { 1.0 } else { -1.0 };
-                if self.prefs.view == ViewMode::Gallery {
-                    // bigger tiles are fewer a row
-                    let cols = self.prefs.gallery_cols as i32 - d as i32;
-                    self.prefs.gallery_cols = cols.clamp(crate::gallery::MIN_COLS as i32, crate::gallery::MAX_COLS as i32) as u32;
-                } else if self.prefs.view == ViewMode::Icons {
-                    self.prefs.icon_size = (self.prefs.icon_size + 8.0 * d).clamp(40.0, 128.0);
-                } else {
-                    self.prefs.row_h = (self.prefs.row_h + 2.0 * d).clamp(24.0, 44.0);
-                }
-            }
+            ZOOM_IN | ZOOM_OUT => self.zoom_step(if id == ZOOM_IN { 1 } else { -1 }),
             n if (600..600 + self.places.len() as u32).contains(&n) => {
                 self.go(self.places[(n - 600) as usize].path.clone());
                 prefs = false;

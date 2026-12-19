@@ -191,6 +191,7 @@ pub(crate) struct FilesApp {
     pub quick_scroll: f32,
     /// Ctrl and the wheel in Quick Look (text size, picture size)
     pub quick_zoom: f32,
+    pub quick_acc: f32,
     /// Ctrl and the wheel over the list: what is left of a turn that did not yet make a whole step (gallery columns)
     pub zoom_acc: f32,
     pub previews: quicklook::Previews,
@@ -272,6 +273,7 @@ side_hl: Default::default(),
             quick: false,
             quick_scroll: 0.0,
             quick_zoom: 1.0,
+            quick_acc: 0.0,
             zoom_acc: 0.0,
             previews: Default::default(),
             space: None,
@@ -750,23 +752,41 @@ side_hl: Default::default(),
     }
 
     /// The preferences changed: keep them (not from a file dialog, which only borrows the look).
-    /// Ctrl and the wheel over the list: bigger or smaller icons (rows in the lists, tiles in the gallery), kept.
+    /// Ctrl and the wheel over the list, as in KDE and Windows: a notch of the wheel is a step to the next size (up =
+    /// bigger). Smooth touchpad scrolling piles up until it makes a whole step.
     pub fn wheel_zoom(&mut self, scroll: f32) {
-        // (the wheel up, a negative amount, makes things bigger)
-        let k = (-scroll * 0.0025).exp();
+        self.zoom_acc += -scroll;
+        let steps = (self.zoom_acc / NOTCH).trunc();
+        if steps != 0.0 {
+            self.zoom_acc -= steps * NOTCH;
+            for _ in 0..steps.abs() as usize {
+                self.zoom_step(steps.signum() as i32);
+            }
+        }
+    }
+
+    /// One step bigger (`1`) or smaller (`-1`), or back to the usual size (`0`): the icons, the rows of a list, or the
+    /// columns of the gallery. Kept like the slider in the foot.
+    pub fn zoom_step(&mut self, dir: i32) {
+        /// the sizes it goes through
+        const ICONS: [f32; 9] = [40.0, 48.0, 56.0, 64.0, 72.0, 80.0, 96.0, 112.0, 128.0];
+        const ROWS: [f32; 6] = [24.0, 28.0, 32.0, 36.0, 40.0, 44.0];
+        let next = |steps: &[f32], now: f32| -> f32 {
+            if dir > 0 {
+                steps.iter().copied().find(|&s| s > now + 0.5).unwrap_or(*steps.last().unwrap())
+            } else {
+                steps.iter().rev().copied().find(|&s| s < now - 0.5).unwrap_or(steps[0])
+            }
+        };
+        let usual = FilesPrefs::preset("Dolphin");
         match self.prefs.view {
             ViewMode::Gallery => {
-                // a column at a time: fewer columns, bigger tiles
-                self.zoom_acc += -scroll;
-                let steps = (self.zoom_acc / 60.0).trunc();
-                if steps != 0.0 {
-                    self.zoom_acc -= steps * 60.0;
-                    let cols = (self.prefs.gallery_cols as f32 - steps).clamp(gallery::MIN_COLS as f32, gallery::MAX_COLS as f32);
-                    self.prefs.gallery_cols = cols as u32;
-                }
+                // (bigger tiles are fewer columns)
+                let cols = if dir == 0 { usual.gallery_cols as i32 } else { self.prefs.gallery_cols as i32 - dir };
+                self.prefs.gallery_cols = cols.clamp(gallery::MIN_COLS as i32, gallery::MAX_COLS as i32) as u32;
             }
-            ViewMode::Icons => self.prefs.icon_size = (self.prefs.icon_size * k).clamp(40.0, 128.0),
-            _ => self.prefs.row_h = (self.prefs.row_h * k).clamp(24.0, 44.0),
+            ViewMode::Icons => self.prefs.icon_size = if dir == 0 { usual.icon_size } else { next(&ICONS, self.prefs.icon_size) },
+            _ => self.prefs.row_h = if dir == 0 { usual.row_h } else { next(&ROWS, self.prefs.row_h) },
         }
         self.save_prefs();
     }
@@ -1099,6 +1119,7 @@ side_hl: Default::default(),
                 't' => self.new_tab(self.cwd.clone()),
                 'w' => self.close_tab(self.tab, host),
                 'a' => self.command(cmd::SELECT_ALL, host),
+                '0' => self.zoom_step(0),
                 'c' => self.command(cmd::COPY, host),
                 'x' => self.command(cmd::CUT, host),
                 'v' => self.command(cmd::PASTE, host),
@@ -1361,6 +1382,9 @@ impl FilesApp {
         host.start_drag = Some(chebrium::app::DragOut { offers: vec![("text/uri-list".into(), make)], icon });
     }
 }
+
+/// how much wheel scrolling (in the units the window gets) is one notch
+const NOTCH: f32 = 30.0;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

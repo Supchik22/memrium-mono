@@ -664,6 +664,17 @@ fn ctrl_and_the_wheel_zoom_the_list_and_quick_look_and_the_plain_wheel_does_not(
     rig.frame();
     let bigger = rig.app.prefs.icon_size;
     assert!(bigger > before, "{before} -> {bigger}");
+    // a notch is a whole step to the next size: two notches, two steps
+    rig.state.pointer_scroll(-30.0);
+    rig.frame();
+    rig.state.pointer_scroll(-30.0);
+    rig.frame();
+    assert!(rig.app.prefs.icon_size > bigger);
+    rig.app.zoom_step(0);
+    assert_eq!(rig.app.prefs.icon_size, memrium_core::files::FilesPrefs::preset("Dolphin").icon_size);
+    let bigger = rig.app.prefs.icon_size;
+    rig.state.pointer_scroll(-120.0);
+    rig.frame();
     rig.state.pointer_scroll(240.0);
     rig.frame();
     assert!(rig.app.prefs.icon_size < bigger);

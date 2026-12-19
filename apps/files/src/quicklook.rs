@@ -271,7 +271,7 @@ pub enum Action {
 
 /// Draw the Quick Look card of `e` over the window. `icon` is drawn while the preview is being made and for files that
 /// have none.
-pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview>, icon: Option<&Arc<Pic>>, scroll: &mut f32, zoom: &mut f32) -> Action {
+pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview>, icon: Option<&Arc<Pic>>, scroll: &mut f32, zoom: &mut [f32; 2]) -> Action {
     let [w, h] = size;
     let (ink, dark) = (ui.ink, ui.dark);
     let t = ui.ease(77_001, 1.0, 16.0);
@@ -299,10 +299,14 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
     let body = [card[0] + 16.0, card[1] + head + 12.0, card[2] - 32.0, card[3] - head - 12.0 - 44.0];
     // Ctrl and the wheel: the size of the text or of the picture (the wheel is then not for scrolling)
     if ui.mods.ctrl && ui.scroll != 0.0 && inside(ui.mouse, card) {
-        *zoom = (*zoom * (-ui.scroll * 0.0025).exp()).clamp(0.5, 5.0);
+        // a notch of the wheel is a tenth more or less; smooth scrolling piles up to whole notches
+        zoom[1] += -ui.scroll;
+        let steps = (zoom[1] / 30.0).trunc();
+        zoom[1] -= steps * 30.0;
+        zoom[0] = (zoom[0] * 1.1f32.powf(steps)).clamp(0.5, 5.0);
         ui.scroll = 0.0;
     }
-    let zoom = *zoom;
+    let zoom = zoom[0];
     match preview {
         Some(Preview { pic: Some(pic), .. }) => {
             let (pw, ph) = (pic.w as f32, pic.h as f32);

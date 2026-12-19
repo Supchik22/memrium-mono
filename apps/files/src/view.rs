@@ -1456,10 +1456,10 @@ impl FilesApp {
         let preview = self.previews.get(&e);
         let icon = self.icons.get(&e, true).map(|i| i.pic.clone());
         let mut scroll = self.quick_scroll;
-        let mut zoom = self.quick_zoom;
+        let mut zoom = [self.quick_zoom, self.quick_acc];
         let act = crate::quicklook::draw(ui, size, &e, preview.as_ref(), icon.as_ref(), &mut scroll, &mut zoom);
         self.quick_scroll = scroll;
-        self.quick_zoom = zoom;
+        (self.quick_zoom, self.quick_acc) = (zoom[0], zoom[1]);
         let act_done = !matches!(act, crate::quicklook::Action::None);
         match act {
             crate::quicklook::Action::Close => self.quick = false,
