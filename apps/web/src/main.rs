@@ -180,6 +180,8 @@ fn mods(m: &Modifiers) -> u8 {
 }
 
 struct Web {
+    /// when the new tab page of each tab first came up (it rises into place then)
+    nt_born: std::collections::HashMap<u32, std::time::Instant>,
     /// previews of pages for the new tab: kept, the one being taken, and when a loaded page is to be taken
     thumbs: thumbs::Thumbs,
     thumb_pending: Option<String>,
@@ -293,7 +295,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { thumbs: Default::default(), thumb_pending: None, thumb_due: None, touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { nt_born: Default::default(), thumbs: Default::default(), thumb_pending: None, thumb_due: None, touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 

@@ -249,6 +249,18 @@ pub fn offered_by(store: &Store, n: usize, kind: Shortcuts) -> Vec<(String, Stri
 impl Web {
     pub(crate) fn new_tab_page(&mut self, ui: &mut Ui<'_>, area: [f32; 4], c: Colors, host: &mut Host) {
         let look = self.prefs.newtab.clone();
+        // the page comes up when the tab is new: what is on it rises a little and shows, the shortcuts one after another
+        let tab_id = self.tabs.peek().map_or(0, |t| t.id);
+        let come = if self.prefs.moving_tabs {
+            let t = self.nt_born.entry(tab_id).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() / 0.45;
+            1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+        } else {
+            1.0
+        };
+        if come < 0.999 {
+            host.redraw = true;
+        }
+        let rise = (1.0 - come) * 18.0;
         // behind everything
         let picture = (look.ground == Ground::Image).then(|| self.wallpaper.get(&look.image, self.asked.waker.clone())).flatten();
         let ground = match look.ground {
@@ -281,17 +293,17 @@ impl Web {
         // from the top down: the time, the name, the place to type, the tiles
         let (clock_h, title_h, search_h) = (if look.clock { 120.0 } else { 0.0 }, if look.show_title { 64.0 } else { 0.0 }, if look.search { 64.0 } else { 0.0 });
         let height = clock_h + title_h + search_h + rows as f32 * tile[1];
-        let top = area[1] + ((area[3] - height) * 0.38).max(20.0);
+        let top = area[1] + ((area[3] - height) * 0.38).max(20.0) + rise;
         ui.push_clip(area);
         let mut y = top;
         if look.clock {
             let (h, m, date) = now();
-            ui.text_raw(mid, y + 62.0, &format!("{h:02}:{m:02}"), 72.0, true, ink, 0.95, Align::Center);
-            ui.text_raw(mid, y + 96.0, &date, 15.0, false, ink, 0.6, Align::Center);
+            ui.text_raw(mid, y + 62.0, &format!("{h:02}:{m:02}"), 72.0, true, ink, 0.95 * come, Align::Center);
+            ui.text_raw(mid, y + 96.0, &date, 15.0, false, ink, 0.6 * come, Align::Center);
             y += clock_h;
         }
         if look.show_title {
-            ui.text_raw(mid, y + 34.0, &look.title, 34.0, true, ink, 0.92, Align::Center);
+            ui.text_raw(mid, y + 34.0, &look.title, 34.0, true, ink, 0.92 * come, Align::Center);
             y += title_h;
         }
         if look.search {

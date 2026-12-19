@@ -124,7 +124,14 @@ struct Seat {
     x: f32,
     /// what is shown of a tab that was closed
     left: Option<(String, String)>,
+    /// a tab that came just now springs open (and a little over) until it has reached its width; its speed
+    born: bool,
+    speed: f32,
 }
+
+/// The spring a new tab opens on: how stiff, and how damped (below 1: it goes past).
+const SPRING_K: f32 = 380.0;
+const SPRING_DAMPING: f32 = 0.6;
 
 /// How fast a tab gets where it is going, per second.
 const PACE: f32 = 18.0;
@@ -290,7 +297,7 @@ impl Tabs {
         for t in &self.list {
             let seat = match before.iter().position(|s| s.id == t.id && s.left.is_none()) {
                 Some(i) => before.remove(i),
-                None => Seat { id: t.id, width: if first { wide(t.id) } else { 0.0 }, shift: 0.0, x: f32::NAN, left: None },
+                None => Seat { id: t.id, width: if first { wide(t.id) } else { 0.0 }, shift: 0.0, x: f32::NAN, left: None, born: !first, speed: 0.0 },
             };
             self.seats.push(seat);
         }
@@ -305,9 +312,26 @@ impl Tabs {
         let part = 1.0 - (-PACE * dt).exp();
         for s in &mut self.seats {
             let to = if s.left.is_some() { 0.0 } else { wide(s.id) };
-            s.width += (to - s.width) * if snap { 1.0 } else { part };
-            if (to - s.width).abs() < 0.6 {
-                s.width = to;
+            if snap {
+                (s.width, s.speed, s.born) = (to, 0.0, false);
+            } else if s.born {
+                // a spring that is a little loose: the tab opens past its width and settles, and the ones beside it give way
+                let (k, c) = (SPRING_K, 2.0 * SPRING_DAMPING * SPRING_K.sqrt());
+                let mut left = dt;
+                while left > 0.0 {
+                    let h = left.min(1.0 / 240.0);
+                    s.speed += (-k * (s.width - to) - c * s.speed) * h;
+                    s.width = (s.width + s.speed * h).max(0.0);
+                    left -= h;
+                }
+                if (to - s.width).abs() < 0.6 && s.speed.abs() < 12.0 {
+                    (s.width, s.speed, s.born) = (to, 0.0, false);
+                }
+            } else {
+                s.width += (to - s.width) * part;
+                if (to - s.width).abs() < 0.6 {
+                    s.width = to;
+                }
             }
         }
         self.seats.retain(|s| s.left.is_none() || s.width > 0.0);
@@ -537,7 +561,8 @@ impl Tabs {
                     ui.fill([r[0] + r[2] - 0.5, r[1] + 8.0, 1.0, r[3] - 18.0], 0.5, ink, 0.22);
                 }
             }
-            // what is in a tab that is still growing stays inside it
+            // what is in a tab that is still growing stays inside it, and shows as it grows
+            let appear = (r[2] / each).clamp(0.0, 1.0).powi(2);
             ui.push_clip([r[0], r[1], r[2], r[3]]);
             let mid = r[1] + r[3] / 2.0 - 1.0;
             let narrow = r[2] < 62.0;
@@ -550,7 +575,7 @@ impl Tabs {
                     spinner(ui, [x, mid], self.turn, accent);
                     out.moving = true;
                 } else {
-                    icons.draw(ui, &t.uri, [x, mid], 16.0, if t.own == Some(Own::Settings) { "settings" } else { "globe" }, if front { 0.7 } else { 0.5 });
+                    icons.draw(ui, &t.uri, [x, mid], 16.0, if t.own == Some(Own::Settings) { "settings" } else { "globe" }, (if front { 0.7 } else { 0.5 }) * appear);
                 }
             }
             if !narrow {
@@ -558,7 +583,7 @@ impl Tabs {
                 let room = r[2] - if closable { 62.0 } else { 40.0 };
                 if room > 8.0 {
                     let name = fit(ui, &name, 13.0, false, room);
-                    ui.text_raw(r[0] + 32.0, mid + 4.6, &name, 13.0, false, ink, if front { 0.95 } else { 0.72 }, Align::Left);
+                    ui.text_raw(r[0] + 32.0, mid + 4.6, &name, 13.0, false, ink, (if front { 0.95 } else { 0.72 }) * appear, Align::Left);
                 }
             }
             if closable {
@@ -589,6 +614,31 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_tab_springs_open_a_little_past_its_width_and_settles() {
+        let mut t = Tabs::default();
+        t.add();
+        let wide = |_: u32| 200.0;
+        let dt = 1.0 / 60.0;
+        t.seat(&wide, dt, false);
+        t.add();
+        let (mut most, mut frames) = (0.0f32, 0);
+        loop {
+            t.seat(&wide, dt, false);
+            t.stand(0.0, &wide, dt, false);
+            let w = t.seats.last().unwrap().width;
+            most = most.max(w);
+            frames += 1;
+            if w == 200.0 || frames > 300 {
+                break;
+            }
+        }
+        assert!(most > 205.0 && most < 240.0, "it goes a little past: {most}");
+        assert!(frames > 8 && frames < 120, "it takes a moment and no more: {frames} frames");
+        assert_eq!(t.seats.last().unwrap().width, 200.0);
+        assert!(!t.seats.last().unwrap().born);
+    }
 
     #[test]
     fn a_dragged_tab_keeps_the_front() {
