@@ -98,11 +98,13 @@ pub struct NewTab {
     /// a picture's file, for `Ground::Image`, and how dark it is made (percent) so that the writing reads
     pub image: String,
     pub dim: u32,
+    /// on a card that has no picture of its page yet: the site's icon laid over it as a pattern
+    pub pattern: bool,
 }
 
 impl Default for NewTab {
     fn default() -> NewTab {
-        NewTab { title: "Memrium".into(), show_title: true, search: true, clock: false, shortcuts: Shortcuts::Both, rows: 2, size: Size::Medium, tiles: Tiles::Square, ground: Ground::Default, colour: "#101010".into(), image: String::new(), dim: 35 }
+        NewTab { title: "Memrium".into(), show_title: true, search: true, clock: false, shortcuts: Shortcuts::Both, rows: 2, size: Size::Medium, tiles: Tiles::Square, ground: Ground::Default, colour: "#101010".into(), image: String::new(), dim: 35, pattern: true }
     }
 }
 
@@ -397,6 +399,21 @@ impl Web {
                 // (a soft tone of the site's own colour, dark or light as the page is)
                 let c = if dark { tone(&site, 0.32, 0.24) } else { tone(&site, 0.45, 0.86) };
                 ui.fill(pic, ui.corner(11.0), c, 1.0);
+                // the site's icon as a pattern over the tone: rows shifted by half, one colour, faint
+                if self.prefs.newtab.pattern {
+                    if let Some(mark) = self.icons.pattern(url, dark) {
+                        ui.push_clip(pic);
+                        let (cell, size) = (36.0, 22.0);
+                        let (columns, rows) = ((pic[2] / cell) as i32 + 2, (pic[3] / cell) as i32 + 2);
+                        for row in 0..rows {
+                            for column in 0..columns {
+                                let (x, y) = (pic[0] + column as f32 * cell + (row % 2) as f32 * cell / 2.0 - cell / 2.0, pic[1] + row as f32 * cell - cell / 3.0);
+                                ui.picture([x, y, size, size], &mark, [0.0, 0.0, mark.pixels().1 as f32, mark.pixels().2 as f32], 0.13);
+                            }
+                        }
+                        ui.pop_clip();
+                    }
+                }
                 let letter = if dark { [1.0; 3] } else { [0.15; 3] };
                 let at = [pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 2.0];
                 if self.icons.get(url).is_some() {

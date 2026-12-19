@@ -2001,6 +2001,22 @@ mod window_tests {
             }
             r.app.icons.put("https://naurok.ua/", 32, 32, shaped);
             r.app.icons.put_big("https://github.com/", 64, 64, [20u8, 20, 20, 255].repeat(64 * 64));
+            // a round mark on see-through ground, and a white square with a dark mark (cards without a page picture)
+            let mut round = vec![0u8; 48 * 48 * 4];
+            let mut mark = vec![255u8; 48 * 48 * 4];
+            for y in 0..48usize {
+                for x in 0..48usize {
+                    let (dx, dy) = (x as f32 - 23.5, y as f32 - 23.5);
+                    if dx * dx + dy * dy < 18.0 * 18.0 && !(dx.abs() < 4.0 && dy < 6.0) {
+                        round[(y * 48 + x) * 4..][..4].copy_from_slice(&[230, 160, 40, 255]);
+                    }
+                    if (14..34).contains(&x) && ((14..20).contains(&y) || (x > 21 && x < 27)) {
+                        mark[(y * 48 + x) * 4..][..4].copy_from_slice(&[20, 20, 20, 255]);
+                    }
+                }
+            }
+            r.app.icons.put("https://tiktok.com/", 48, 48, round);
+            r.app.icons.put("https://wikipedia.org/", 48, 48, mark);
             if tiles == Tiles::Preview {
                 // pages as they were seen: a header, a picture and lines, in a few colours
                 let dir = std::env::temp_dir().join(format!("memrium-web-shot-{}", std::process::id()));

@@ -25,6 +25,8 @@ pub struct Icons {
     big: RefCell<std::collections::HashSet<String>>,
     /// by host: whether the icon fills its square (see `filled`)
     filled: RefCell<HashMap<String, bool>>,
+    /// by host and light or dark ground: the icon as a one-colour shape for a pattern (see `pattern`)
+    patterns: RefCell<HashMap<(String, bool), Option<Arc<Pic>>>>,
 }
 
 /// Round corners (a fifth of the side) on an icon that is a plain opaque square, as an app icon is; the others (they have
@@ -60,6 +62,43 @@ pub fn round_rect(w: u32, h: u32, data: &mut [u8], r: f32) {
     }
 }
 
+/// The mark of an icon as coverage (0..255) on a `SIDE` × `SIDE` square, by averaging boxes of the picture (premultiplied
+/// BGRA). `filled`: the icon has no see-through ground, so the mark is what differs in lightness from its ground.
+fn silhouette(data: &[u8], w: u32, h: u32, filled: bool) -> Option<(Vec<u8>, u32)> {
+    const SIDE: u32 = 40;
+    if w == 0 || h == 0 || data.len() != (w * h * 4) as usize {
+        return None;
+    }
+    let lum = |p: &[u8]| (0.114 * p[0] as f32 + 0.587 * p[1] as f32 + 0.299 * p[2] as f32) / p[3].max(1) as f32 * 255.0;
+    // the ground of the icon is the lightness most of it has (not the average: the mark pulls that)
+    let mut buckets = [0u32; 16];
+    for p in data.chunks_exact(4).filter(|p| p[3] > 200) {
+        buckets[(lum(p) as usize / 16).min(15)] += 1;
+    }
+    let ground = buckets.iter().enumerate().max_by_key(|b| b.1).map_or(0.0, |(i, _)| i as f32 * 16.0 + 8.0);
+    let mut out = vec![0u8; (SIDE * SIDE) as usize];
+    let mut any = false;
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let (x0, x1) = (x * w / SIDE, ((x + 1) * w / SIDE).max(x * w / SIDE + 1).min(w));
+            let (y0, y1) = (y * h / SIDE, ((y + 1) * h / SIDE).max(y * h / SIDE + 1).min(h));
+            let (mut acc, mut count) = (0.0f32, 0.0f32);
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    let p = &data[((yy * w + xx) * 4) as usize..][..4];
+                    let a = p[3] as f32 / 255.0;
+                    acc += if filled { (((lum(p) - ground).abs() - 14.0).max(0.0) / 255.0 * 2.6 * a).min(1.0) } else { a };
+                    count += 1.0;
+                }
+            }
+            let v = (acc / count).clamp(0.0, 1.0);
+            any |= v > 0.2;
+            out[(y * SIDE + x) as usize] = (v * 255.0) as u8;
+        }
+    }
+    any.then_some((out, SIDE))
+}
+
 /// The top bit of the height in a file: the icon is a big one of the site's (an apple-touch-icon), which a favicon
 /// does not replace.
 const BIG: u32 = 1 << 31;
@@ -75,7 +114,7 @@ fn read(bytes: &[u8]) -> Option<(u32, u32, bool, &[u8])> {
 
 impl Icons {
     pub fn open(data_dir: &std::path::Path) -> Icons {
-        Icons { dir: Some(data_dir.join("icons")), known: Default::default(), big: Default::default(), filled: Default::default() }
+        Icons { dir: Some(data_dir.join("icons")), known: Default::default(), big: Default::default(), filled: Default::default(), patterns: Default::default() }
     }
 
     /// A favicon, as the engine tells it: it does not replace a big icon the site has.
@@ -106,6 +145,26 @@ impl Icons {
         result
     }
 
+    /// The icon as a shape in one colour (white on a dark ground, black on a light one), for laying over a card as a pattern.
+    /// An icon with see-through ground gives its outline; one that fills its square gives what is lighter or darker than the
+    /// rest of it, which is the mark. `None`: no icon.
+    pub fn pattern(&self, url: &str, dark: bool) -> Option<Arc<Pic>> {
+        let host = site(url)?.to_string();
+        if let Some(known) = self.patterns.borrow().get(&(host.clone(), dark)) {
+            return known.clone();
+        }
+        let filled = self.filled(url);
+        let pic = self.get(url).and_then(|p| {
+            let (data, w, h) = p.pixels();
+            let (mask, side) = silhouette(data, w as u32, h as u32, filled)?;
+            let tone = if dark { 255 } else { 0 };
+            let bgra: Vec<u8> = mask.iter().flat_map(|&a| [tone * a / 255, tone * a / 255, tone * a / 255, a]).collect();
+            Some(Arc::new(Pic::from_bgra(side, side, bgra, false, true)))
+        });
+        self.patterns.borrow_mut().insert((host, dark), pic.clone());
+        pic
+    }
+
     /// Whether the site of `url` has a big icon.
     pub fn is_big(&self, url: &str) -> bool {
         // (reading it from the disk is what tells)
@@ -129,6 +188,7 @@ impl Icons {
             }
         }
         self.filled.borrow_mut().remove(host);
+        self.patterns.borrow_mut().retain(|k, _| k.0 != host);
         if big {
             self.big.borrow_mut().insert(host.to_string());
         }
@@ -189,6 +249,36 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_icon_gives_a_one_colour_shape_for_a_pattern() {
+        // a see-through icon with a square mark in the middle: the shape is the mark
+        let mut data = vec![0u8; 32 * 32 * 4];
+        for y in 8..24 {
+            for x in 8..24 {
+                data[(y * 32 + x) * 4..][..4].copy_from_slice(&[200, 100, 50, 255]);
+            }
+        }
+        let (mask, side) = silhouette(&data, 32, 32, false).unwrap();
+        assert_eq!(mask[(side * side / 2 + side / 2) as usize], 255);
+        assert_eq!(mask[0], 0);
+        // a filled white square with a dark mark: the mark shows, the rest does not
+        let mut filled = vec![255u8; 32 * 32 * 4];
+        for y in 10..22 {
+            for x in 10..22 {
+                filled[(y * 32 + x) * 4..][..4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        let (mask, side) = silhouette(&filled, 32, 32, true).unwrap();
+        assert!(mask[(side * side / 2 + side / 2) as usize] > 200 && mask[0] < 40);
+        // nothing to show: no pattern
+        assert!(silhouette(&vec![0u8; 32 * 32 * 4], 32, 32, false).is_none());
+        let dir = std::env::temp_dir().join(format!("memrium-web-pattern-{}", std::process::id()));
+        let icons = Icons::open(&dir);
+        icons.put("https://a.org/", 32, 32, data);
+        assert!(icons.pattern("https://a.org/", true).is_some() && icons.pattern("https://nobody.org/", true).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_site_with_or_without_www_has_the_same_icon() {

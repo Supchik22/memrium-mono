@@ -366,6 +366,7 @@ impl Web {
             lines.push(layout::form_row("Size", layout::pick(&[(Size::Small, "Small"), (Size::Medium, "Medium"), (Size::Large, "Large")], |e: &mut Edit| &mut e.p.newtab.size)));
         }
         if n.tiles == Tiles::Preview {
+            lines.push(layout::switch_row("Icon pattern on cards without a picture", |e: &mut Edit| &mut e.p.newtab.pattern));
             lines.push(layout::note("Previews are small pictures of the pages you look at, kept on this computer; clearing the history deletes them. They fill in as you visit sites."));
         }
         lines.push(layout::form_row("Background", layout::pick(&[(Ground::Default, "Usual"), (Ground::Colour, "Colour"), (Ground::Image, "Picture")], |e: &mut Edit| &mut e.p.newtab.ground)));
