@@ -2049,6 +2049,28 @@ mod window_tests {
         assert_eq!(q.app.arrival(tab, &mut host), 1.0);
     }
 
+    /// With the header following the pages, the tabs behind may be in their own pages' colours (`WEB_SHOTS=/dir`).
+    #[test]
+    fn tabs_behind_can_be_in_the_colours_of_their_pages() {
+        let mut r = Rig::new(true, Sheet::memrium());
+        r.app.prefs_file = None;
+        r.app.prefs.header = "page".into();
+        r.app.prefs.page_tabs = true;
+        r.app.apply_prefs();
+        assert!(r.app.tabs.page_colours);
+        for (title, colour) in [("Steam", [27u8, 40, 56]), ("Chess", [49, 46, 43]), ("Docs", [250, 250, 250])] {
+            let id = r.app.tabs.add();
+            let t = r.app.tabs.get(id).unwrap();
+            (t.title, t.uri, t.theme) = (title.into(), format!("https://{}.example/", title.to_lowercase()), Some(colour));
+        }
+        r.app.tabs.at = 2;
+        r.settle();
+        r.shot("tabs-page-colours.png");
+        r.app.prefs.page_tabs = false;
+        r.app.apply_prefs();
+        assert!(!r.app.tabs.page_colours);
+    }
+
     /// Entries of the menu go beside its button by the right button, are pressed there, move by a drag and come off.
     #[test]
     fn menu_entries_are_pinned_pressed_moved_and_taken_off() {

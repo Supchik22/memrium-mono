@@ -103,6 +103,8 @@ pub struct Prefs {
     pub tab_idle: u32,
     /// each desktop has its own tabs
     pub tabs_per_desktop: bool,
+    /// with the header following the page: the tabs behind the front one are in the colours of their own pages
+    pub page_tabs: bool,
     /// how the page of a new tab looks (a table in the file)
     pub newtab: crate::newtab::NewTab,
     /// what is turned on for single sites (kept last: a table in the file)
@@ -111,7 +113,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, newtab: Default::default(), sites: Default::default() }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, page_tabs: false, newtab: Default::default(), sites: Default::default() }
     }
 }
 
@@ -468,6 +470,7 @@ impl Web {
         self.show_marks = *self.prefs.marks_bar_mut();
         self.zooms.set_usual(self.prefs.zoom);
         self.tabs.still = !self.prefs.moving_tabs;
+        self.tabs.page_colours = self.prefs.page_tabs && self.prefs.header == "page";
         self.tabs.panel = self.prefs.panel();
         // (told again on the next frame)
         self.marks_told = None;
@@ -608,6 +611,9 @@ impl Web {
                 if prefs.header_at() == OWN {
                     colour.push(layout::form_row("Ready ones", swatches()));
                     colour.push(layout::form_row("Or type it", layout::field("web-header", None, "#rrggbb", |e: &mut Edit| &mut e.colour)));
+                }
+                if prefs.header == "page" {
+                    colour.push(layout::switch_row("Tabs behind in the colours of their pages", |e: &mut Edit| &mut e.p.page_tabs));
                 }
                 body.push(group("Header colour", colour));
                 let mut glass = vec![layout::switch_row("Header of liquid glass", |e: &mut Edit| &mut e.p.glass)];

@@ -88,6 +88,8 @@ pub struct Tabs {
     room: [f32; 2],
     /// no moving
     pub still: bool,
+    /// the tabs behind the front one are painted in the colours their pages asked for
+    pub page_colours: bool,
     pub panel: Panel,
 }
 
@@ -523,7 +525,9 @@ impl Tabs {
         // (the held one last, over its neighbours)
         let mut order: Vec<usize> = (0..self.list.len()).collect();
         order.sort_by_key(|&i| held.is_some_and(|(id, _)| id == self.list[i].id));
+        let usual_ink = ink;
         for i in order {
+            ui.ink = usual_ink;
             let t = &self.list[i];
             let r = match held {
                 Some((id, x)) if id == t.id => [x, TOP, each, height],
@@ -541,6 +545,11 @@ impl Tabs {
             self.rects.push((t.id, r));
             let front = i == self.at;
             let hov = over == Some(i);
+            // (a tab behind may be in the colour its page asked for, and is written on to read on that)
+            let page_tint = t.theme.filter(|_| self.page_colours && !front).map(|p| p.map(|v| v as f32 / 255.0));
+            let ink = page_tint.map_or(usual_ink, |base| crate::look::tinted(base).1);
+            // (icons and buttons take the ink of the ui: for this tab it is the one that reads on its colour)
+            ui.ink = ink;
             if front && c.glass.is_some() {
                 // a piece of glass of its own, standing free over the toolbar
                 let pane = [r[0] + 2.0, r[1], (r[2] - 4.0).max(0.0), r[3] - 4.0];
@@ -553,11 +562,15 @@ impl Tabs {
                 ui.fill([r[0], r[1], r[2], r[3] + curve], curve, c.bar, 1.0);
                 ui.pop_clip();
                 self.flares.draw(ui, [r[0], r[2]], STRIP, curve, scale, c.bar);
+            } else if let Some(base) = page_tint {
+                // a tab behind, in the colour its page asked for (a little lighter under the pointer)
+                let ground = if hov { [0, 1, 2].map(|k| base[k] + (if crate::look::light(base) { -0.06 } else { 0.08 })) } else { base };
+                ui.fill([r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], ui.corner(8.0), ground, 1.0);
             } else {
                 widgets::list_row(ui, [r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], ui.corner(8.0), 0x7ab0_0000 + t.id as u64, hov, false);
                 // a line between two tabs that have no shape of their own
                 let next = i + 1;
-                if !hov && next != self.at && over != Some(next) {
+                if !hov && next != self.at && over != Some(next) && !(self.page_colours && t.theme.is_some()) {
                     ui.fill([r[0] + r[2] - 0.5, r[1] + 8.0, 1.0, r[3] - 18.0], 0.5, ink, 0.22);
                 }
             }
@@ -601,6 +614,7 @@ impl Tabs {
                 }
             }
         }
+        ui.ink = usual_ink;
         let plus = [end_of_row + 8.0, TOP + 2.0, 28.0, 28.0];
         let on_plus = ui.hit(plus);
         if round_button(ui, plus[0] + 14.0, plus[1] + 14.0, "plus", Round::ink(28.0).glyph(16.0)) {
