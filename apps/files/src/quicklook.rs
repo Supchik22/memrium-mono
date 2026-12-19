@@ -19,6 +19,7 @@ const TEXT_LINES: usize = 300;
 const KEEP: usize = 12;
 /// how many things of a folder the preview lists
 const ROWS: usize = 300;
+const MARKDOWN_BYTES: usize = 400 * 1024;
 
 #[derive(Clone, Default)]
 pub struct Preview {
@@ -28,6 +29,8 @@ pub struct Preview {
     pub facts: Vec<(String, String)>,
     /// what a folder holds, folders first (the first `ROWS`; `more` are left out)
     pub list: Option<(Vec<Row>, usize)>,
+    /// a Markdown file, read and laid out (it keeps its own scroll)
+    pub markdown: Option<Arc<Mutex<chebrium::markdown::MarkdownView>>>,
 }
 
 /// One thing in a folder, as the preview lists it.
@@ -115,6 +118,11 @@ fn duration_of(path: &Path) -> Option<String> {
     let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
     let s = secs.round() as u64;
     Some(if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) })
+}
+
+/// A Markdown file is drawn as a page, not shown as its text.
+fn is_markdown(p: &Path) -> bool {
+    p.extension().is_some_and(|x| ["md", "markdown", "mdx"].iter().any(|m| x.eq_ignore_ascii_case(m)))
 }
 
 fn is_text(e: &Entry) -> bool {
@@ -234,6 +242,20 @@ pub fn make(e: &Entry) -> Preview {
         }
         _ => {}
     }
+    if is_markdown(&e.path) {
+        let mut buf = vec![0u8; MARKDOWN_BYTES];
+        let n = std::fs::File::open(&e.path).and_then(|mut f| std::io::Read::read(&mut f, &mut buf)).unwrap_or(0);
+        let mut view = chebrium::markdown::MarkdownView::new(&String::from_utf8_lossy(&buf[..n]));
+        // the pictures it names that lie beside it
+        let dir = e.path.parent().unwrap_or(Path::new("."));
+        for url in view.images_wanted().into_iter().take(12) {
+            let local = !url.contains("://") && !url.starts_with("data:");
+            if let Some(img) = local.then(|| fsops::path_of_uri(&format!("file:///{url}"))).flatten().map(|p| dir.join(p.strip_prefix("/").unwrap_or(&p))).filter(|p| p.is_file()).and_then(|p| image::open(p).ok()) {
+                view.set_image(&url, pic_of(img));
+            }
+        }
+        p.markdown = Some(Arc::new(Mutex::new(view)));
+    }
     let mime = memrium_core::mimeapps::mime_of(&e.path);
     let kind = if memrium_core::thumbs::is_memicon(&e.path) { "Icon document".to_string() } else { memrium_core::mimeapps::describe(&mime) };
     p.facts.push(("Type".into(), kind));
@@ -283,6 +305,13 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
             let (dw, dh) = (pw * k, ph * k);
             let r = [body[0] + (body[2] - dw) / 2.0, body[1] + (body[3] - dh) / 2.0, dw, dh];
             ui.picture(r, pic, [0.0, 0.0, pw, ph], t);
+        }
+        Some(Preview { markdown: Some(view), .. }) => {
+            let link = view.lock().ok().and_then(|mut v| v.show(ui, body));
+            // a web address goes to the browser; the rest of the links lead nowhere from here
+            if let Some(l) = link.filter(|l| l.starts_with("http://") || l.starts_with("https://")) {
+                let _ = std::process::Command::new("xdg-open").arg(l).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+            }
         }
         Some(Preview { list: Some((rows, more)), .. }) => {
             if rows.is_empty() {

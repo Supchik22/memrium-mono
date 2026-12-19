@@ -451,6 +451,15 @@ fn the_cards_draw() {
     let (rows, more) = made.list.expect("a folder lists its things");
     assert!(!rows.is_empty() && more == 0 && made.pic.is_none() && made.text.is_none());
     assert!(rows.windows(2).all(|w| w[0].is_dir >= w[1].is_dir), "folders come first");
+    // a Markdown file is drawn as a page
+    std::fs::write(dir.join("README.md"), "# Title\n\nSome **bold** text and a [link](https://example.com).\n\n- [x] done\n- [ ] todo\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n").unwrap();
+    rig.app.reload();
+    rig.settle(5);
+    let i = (0..rig.app.shown_len()).find(|&i| rig.app.at(i).name == "README.md").unwrap();
+    rig.app.select_only(i);
+    rig.settle(30);
+    rig.shot("quicklook-markdown");
+    assert!(quicklook::make(rig.app.at(i)).markdown.is_some());
     rig.app.quick = false;
     // a copy that asks about a taken name, with its progress card under the question
     std::fs::write(dir.join("Projects").join("notes.md"), "other").unwrap();
