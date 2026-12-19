@@ -157,8 +157,8 @@ impl Icons {
         let pic = self.get(url).and_then(|p| {
             let (data, w, h) = p.pixels();
             let (mask, side) = silhouette(data, w as u32, h as u32, filled)?;
-            let tone = if dark { 255 } else { 0 };
-            let bgra: Vec<u8> = mask.iter().flat_map(|&a| [tone * a / 255, tone * a / 255, tone * a / 255, a]).collect();
+            let tone: u32 = if dark { 255 } else { 0 };
+            let bgra: Vec<u8> = mask.iter().flat_map(|&a| { let v = (tone * a as u32 / 255) as u8; [v, v, v, a] }).collect();
             Some(Arc::new(Pic::from_bgra(side, side, bgra, false, true)))
         });
         self.patterns.borrow_mut().insert((host, dark), pic.clone());
