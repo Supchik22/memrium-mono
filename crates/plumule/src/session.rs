@@ -2,7 +2,7 @@
 //! the web). Nobody wants the engine between the pictures, so it rests: after a short while it is frozen (stopped, its
 //! memory is not touched), after a long one it is gone. The next picture thaws it, or starts it anew.
 
-use crate::engine::Engine;
+use crate::engine::{Engine, Profile};
 use crate::snapshot::{self, Snapshot};
 use chebrium::app::Waker;
 use chebrium::sleep::{Advice, Frozen, Idle};
@@ -24,11 +24,14 @@ pub struct Session {
     idle: Idle,
     /// the number of the next page: one that the engine has not seen
     next_page: u32,
+    profile: String,
 }
 
 impl Session {
-    pub fn new() -> Session {
-        Session { engine: None, frozen: None, idle: Idle::usual(), next_page: 1 }
+    /// A session with a profile of its own, `widget-web`: what its pages keep (logins, say) stays between runs of
+    /// the program that has it, and meets nothing of the browser or of other programs.
+    pub fn new(profile: &str) -> Session {
+        Session { engine: None, frozen: None, idle: Idle::usual(), next_page: 1, profile: profile.to_string() }
     }
 
     pub fn state(&self) -> State {
@@ -43,7 +46,7 @@ impl Session {
     pub fn take(&mut self, url: &str, w: u32, h: u32, scale: f64, patience: Duration) -> Result<Snapshot, String> {
         self.thaw();
         if self.engine.is_none() {
-            self.engine = Some(Engine::start(Waker::detached())?);
+            self.engine = Some(Engine::start_in(Waker::detached(), Profile::of(&self.profile))?);
             self.next_page = 1;
         }
         let page = self.next_page;
@@ -91,12 +94,6 @@ impl Session {
     }
 }
 
-impl Default for Session {
-    fn default() -> Session {
-        Session::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_session_that_took_nothing_is_away_and_rests_so() {
-        let mut s = Session::new();
+        let mut s = Session::new("test");
         assert_eq!(s.state(), State::Away);
         assert_eq!(s.rest(), State::Away);
     }
@@ -120,7 +117,7 @@ mod tests {
             std::fs::write(&f, format!("<body style='margin:0;background:{colour}'></body>")).unwrap();
             format!("file://{}", f.display())
         };
-        let mut s = Session::new();
+        let mut s = Session::new("test");
         let a = s.take(&page("a.html", "#ff0000"), 200, 100, 1.0, Duration::from_secs(30)).unwrap();
         assert_eq!(&a.bgra[..4], [0, 0, 255, 255]);
         assert_eq!(s.state(), State::Running);
@@ -133,5 +130,6 @@ mod tests {
         s.idle.pretend_used(END_AFTER);
         assert_eq!(s.rest(), State::Away);
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(Profile::of("test").data);
     }
 }

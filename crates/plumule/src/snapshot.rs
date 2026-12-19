@@ -2,7 +2,7 @@
 //! drawing for a moment the picture is taken and the engine goes away. For widgets that show a piece of the web and
 //! need not keep it alive.
 
-use crate::engine::{Engine, Said};
+use crate::engine::{Engine, Profile, Said};
 use chebrium::app::Waker;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -25,7 +25,8 @@ const QUIET: Duration = Duration::from_millis(1200);
 /// for the whole of it: a page that has not loaded by then is shown as far as it came. The engine is started for this
 /// one picture and goes away; a program that takes pictures again and again keeps a [`crate::session::Session`].
 pub fn take(url: &str, w: u32, h: u32, scale: f64, patience: Duration) -> Result<Snapshot, String> {
-    let mut engine = Engine::start(Waker::detached())?;
+    // (a page of a widget meets nothing of the browser, and leaves nothing)
+    let mut engine = Engine::start_in(Waker::detached(), Profile::temporary())?;
     take_in(&mut engine, PAGE, url, w, h, scale, patience)
 }
 

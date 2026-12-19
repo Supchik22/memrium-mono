@@ -1062,7 +1062,8 @@ impl App for Web {
             std::thread::sleep(std::time::Duration::from_secs(61));
             minute.wake();
         });
-        if self.store.keeps_session() {
+        // (only the main profile answers to other programs asking for tabs: they ask one place)
+        if self.store.keeps_session() && crate::engine::profile_name().is_none() {
             let (say, heard) = std::sync::mpsc::channel();
             let wake = waker.clone();
             match memrium_core::webtabs::listen(move |line| {
@@ -1678,11 +1679,24 @@ impl App for Web {
     }
 }
 
+/// The window's name for the Dock and the compositor: a site's own, or the browser's, which has the profile's in it (so
+/// that the windows of two profiles are not taken for one program, nor grouped as tabs).
+fn window_id(site: Option<&str>, profile: Option<&str>) -> String {
+    match (site, profile) {
+        (Some(id), _) => id.to_string(),
+        (None, Some(p)) => format!("memrium-web.{p}"),
+        (None, None) => "memrium-web".to_string(),
+    }
+}
+
 fn main() {
     let prefs_file = settings::Prefs::path();
     let prefs = settings::Prefs::load(&prefs_file);
     // (a name that is a file here is that file, as in other browsers)
     let mut args = std::env::args().skip(1).peekable();
+    // `--profile NAME`: the window of a profile of its own (own logins, history, bookmarks and tabs)
+    let profile = args.next_if(|a| a == "--profile").and_then(|_| args.next());
+    engine::use_profile(profile.as_deref());
     let site = args.next_if(|a| a == "--site").is_some();
     // (a name that is a file here is that file, as in other browsers)
     let open = args.next().and_then(|a| std::fs::canonicalize(&a).ok().map(|p| file_address(&p)).or_else(|| address(&a, prefs.search_url()))).unwrap_or_default();
@@ -1699,7 +1713,7 @@ fn main() {
     web.apply_prefs();
     // (kept from now on: only what is changed by hand is written)
     web.prefs_file = Some(prefs_file);
-    app::run(Config::new("Memrium Web", id.as_deref().unwrap_or("memrium-web")).size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
+    app::run(Config::new("Memrium Web", &window_id(id.as_deref(), engine::profile_name())).size(1180, 780).min_size(520, 360).decorations(Decorations::Client), web);
 }
 
 /// The system has little memory left: under a tenth of it is available (or under 1 GB).

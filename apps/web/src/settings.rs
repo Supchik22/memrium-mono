@@ -223,6 +223,8 @@ pub struct Page {
     scroll: f32,
     /// the home address while it is typed
     home: String,
+    /// the name of a profile that is being made, while it is typed
+    new_profile: String,
     /// what is looked for among the bookmarks or in the history
     search: String,
     /// the plate under the chosen section, gliding
@@ -253,6 +255,9 @@ struct Edit {
     open: Option<String>,
     remove: Option<(String, String)>,
     unblock: Option<String>,
+    /// a profile to open in a window of its own (`Some(None)`: the main one)
+    profile: Option<Option<String>>,
+    new_profile: String,
     update: bool,
     clear_history: bool,
 }
@@ -337,6 +342,51 @@ fn found<'a>(search: &'a mut String, hint: &'a str, rows: Vec<Node<'a, Edit>>, n
 }
 
 impl Web {
+    /// The browser's profiles: the main one and the named, which one this window is, and a name to make another.
+    fn profiles_group(&self) -> Node<'static, Edit> {
+        let here = crate::engine::profile_name().map(String::from);
+        let mut lines: Vec<Node<Edit>> = Vec::new();
+        let mut all: Vec<Option<String>> = vec![None];
+        all.extend(crate::engine::browser_profiles().into_iter().map(Some));
+        for name in all {
+            let label = name.clone().unwrap_or_else(|| chebrium::i18n::tr("Main").to_string());
+            let mut row = vec![layout::name(label).fill()];
+            if name == here {
+                row.push(layout::hint(chebrium::i18n::tr("this window").to_string()));
+            } else {
+                row.push(layout::button("Open", move |e: &mut Edit| e.profile = Some(name.clone())));
+            }
+            lines.push(layout::row(row));
+        }
+        lines.push(layout::form_row("New profile", layout::field("web-new-profile", None, "work", |e: &mut Edit| &mut e.new_profile)));
+        lines.push(layout::row(vec![layout::hint(String::new()).fill(), layout::button("Create and open", |e: &mut Edit| {
+            let name = e.new_profile.trim().to_string();
+            if crate::engine::valid_name(&name) {
+                e.profile = Some(Some(name));
+                e.new_profile.clear();
+            }
+        })]));
+        group("Profiles", lines)
+    }
+
+    /// A window of the browser on another profile: a program of its own, so nothing is shared with this one.
+    pub(crate) fn open_profile(&mut self, name: Option<&str>) {
+        let Ok(program) = std::env::current_exe() else { return };
+        let mut command = std::process::Command::new(program);
+        if let Some(name) = name.filter(|n| crate::engine::valid_name(n)) {
+            command.arg("--profile").arg(name);
+        }
+        match command.stdin(std::process::Stdio::null()).spawn() {
+            // (waited for in the background, so that it does not stay a zombie when it ends)
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(e) => eprintln!("memrium-web: the profile did not open: {e}"),
+        }
+    }
+
     /// The tab in front shows a page the browser draws itself.
     pub(crate) fn in_own_page(&self) -> bool {
         self.tabs.peek().is_some_and(|t| t.own.is_some())
@@ -472,6 +522,8 @@ impl Web {
             open: None,
             remove: None,
             unblock: None,
+            profile: None,
+            new_profile: self.settings.new_profile.clone(),
             update: false,
             clear_history: false,
         };
@@ -502,6 +554,8 @@ impl Web {
                     layout::switch_row("Bring back last tabs", |e: &mut Edit| &mut e.p.restore),
                     layout::switch_row("Each desktop has its own tabs", |e: &mut Edit| &mut e.p.tabs_per_desktop),
                 ]));
+                body.push(self.profiles_group());
+                body.push(layout::note("A profile keeps its own logins, history, bookmarks and tabs: nothing of one is seen by another. Each opens in a window of its own."));
                 body.push(group("Phone", vec![layout::switch_row("Sync with the paired phone", |e: &mut Edit| &mut e.sync), layout::hint(self.phones.status())]));
                 body.push(layout::note("Bookmarks, history and open tabs, over Memrium Link. The phone has a switch of its own."));
             }
@@ -694,6 +748,11 @@ impl Web {
         }
         if e.sync != self.phones.on {
             self.phones.switch(e.sync);
+            host.redraw = true;
+        }
+        self.settings.new_profile = e.new_profile.clone();
+        if let Some(name) = e.profile {
+            self.open_profile(name.as_deref());
             host.redraw = true;
         }
         if let Some(site) = e.unblock {

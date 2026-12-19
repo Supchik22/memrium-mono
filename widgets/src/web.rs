@@ -78,7 +78,7 @@ impl App for Web {
         self.answers = Some(answers);
         self.asks = Some(ask);
         std::thread::spawn(move || {
-            let mut session = Session::new();
+            let mut session = Session::new("widget-web");
             let mut next = Instant::now();
             loop {
                 if Instant::now() >= next {

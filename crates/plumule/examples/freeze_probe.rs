@@ -10,7 +10,7 @@ fn rss(pids: &[i32]) -> f64 {
 
 fn main() {
     let url = std::env::args().nth(1).unwrap_or_else(|| "https://example.com".into());
-    let mut engine = Engine::start(chebrium::app::Waker::detached()).expect("engine");
+    let mut engine = Engine::start_in(chebrium::app::Waker::detached(), plumule::engine::Profile::temporary()).expect("engine");
     take_in(&mut engine, 1, &url, 800, 600, 1.0, Duration::from_secs(40)).expect("picture");
     let mut all = descendants(engine.pid());
     all.push(engine.pid());
