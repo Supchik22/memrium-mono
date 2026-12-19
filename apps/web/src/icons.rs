@@ -28,12 +28,19 @@ pub struct Icons {
 /// Round corners (a fifth of the side) on an icon that is a plain opaque square, as an app icon is; the others (they have
 /// a shape of their own, or are see-through at the corners) are left as they are. Pixels are premultiplied BGRA.
 pub fn round_square(w: u32, h: u32, data: &mut [u8]) {
-    let (wf, hf) = (w as f32, h as f32);
     let at = |x: u32, y: u32| (y * w + x) as usize * 4 + 3;
     if w < 8 || h < 8 || data.len() != (w * h * 4) as usize || [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().any(|&(x, y)| data[at(x, y)] < 250) {
         return;
     }
-    let r = (wf.min(hf) * 0.22).max(2.0);
+    round_rect(w, h, data, (w.min(h) as f32 * 0.22).max(2.0));
+}
+
+/// Corners of radius `r` pixels, cut with a soft edge, on any picture (premultiplied BGRA).
+pub fn round_rect(w: u32, h: u32, data: &mut [u8], r: f32) {
+    if data.len() != (w * h * 4) as usize {
+        return;
+    }
+    let (wf, hf) = (w as f32, h as f32);
     for y in 0..h {
         for x in 0..w {
             // the distance outside a rounded rectangle, from the middle of the pixel

@@ -10,6 +10,7 @@ mod icons;
 mod language;
 mod look;
 mod newtab;
+mod thumbs;
 mod touch;
 mod noted;
 mod page;
@@ -179,6 +180,10 @@ fn mods(m: &Modifiers) -> u8 {
 }
 
 struct Web {
+    /// previews of pages for the new tab: kept, the one being taken, and when a loaded page is to be taken
+    thumbs: thumbs::Thumbs,
+    thumb_pending: Option<String>,
+    thumb_due: Option<(u32, std::time::Instant)>,
     /// big icons being fetched, by the address of the page they are of; and what came
     touch_asked: std::collections::HashSet<String>,
     touch: Option<(std::sync::mpsc::Sender<(String, u32, u32, Vec<u8>)>, std::sync::mpsc::Receiver<(String, u32, u32, Vec<u8>)>)>,
@@ -288,7 +293,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { thumbs: Default::default(), thumb_pending: None, thumb_due: None, touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -653,6 +658,23 @@ impl Web {
     }
 
     /// True when the engine said anything.
+    /// A page that has loaded and been looked at for a moment is asked for, once, as the preview of its site: only while the
+    /// new tab shows previews, for pages in front and not covered, and for a site not done in the last hours.
+    fn ask_for_preview(&mut self, host: &Host) {
+        let Some((tab, due)) = self.thumb_due else { return };
+        if std::time::Instant::now() < due {
+            return;
+        }
+        self.thumb_due = None;
+        let front = self.tabs.peek().filter(|t| t.id == tab && !t.asleep && !t.loading && t.own.is_none());
+        let site = front.and_then(|t| icons::site(&t.uri).map(String::from));
+        let busy = self.thumb_pending.is_some() || self.capture.asked.is_some() || self.page_full || host.covered;
+        if let Some(site) = site.filter(|s| !busy && self.prefs.newtab.tiles == newtab::Tiles::Preview && !self.thumbs.fresh(s)) {
+            self.thumb_pending = Some(site);
+            self.tell(format_args!("snap"));
+        }
+    }
+
     fn take(&mut self) -> bool {
         let Some(e) = &mut self.engine else { return false };
         let mut heard = false;
@@ -707,7 +729,19 @@ impl Web {
                     }
                 }
                 Said::Progress(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.progress = v),
-                Said::Loading(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.loading = v),
+                Said::Loading(id, v) => {
+                    self.tabs.get(id).into_iter().for_each(|t| t.loading = v);
+                    // (a page that has loaded is looked at again in a moment, for its preview)
+                    if !v && self.prefs.newtab.tiles == newtab::Tiles::Preview {
+                        self.thumb_due = Some((id, std::time::Instant::now() + std::time::Duration::from_millis(2500)));
+                        if let Some(w) = self.asked.waker.clone() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(2600));
+                                w.wake();
+                            });
+                        }
+                    }
+                }
                 Said::History { tab, back, forward } => self.tabs.get(tab).into_iter().for_each(|t| (t.back, t.forward) = (back, forward)),
                 Said::Pointer(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.over = v.clone()),
                 Said::Status(id, v) => self.tabs.get(id).into_iter().for_each(|t| t.status = v.clone()),
@@ -804,7 +838,14 @@ impl Web {
             self.extension_marked(n);
         }
         if let Some((data, w, h)) = snapped {
-            self.snapped(data, w, h);
+            if let Some(host) = self.thumb_pending.take() {
+                // (the picture asked for the new tab's preview, not for a capture)
+                if let Some(data) = data {
+                    self.thumbs.put(&host, &data, w, h);
+                }
+            } else {
+                self.snapped(data, w, h);
+            }
         }
         if weighed {
             self.keep_memory();
@@ -966,6 +1007,7 @@ impl Web {
                 // (the icons would tell where one has been)
                 let marked = self.store.bookmarks.iter().filter(|b| !b.removed).map(|b| b.url.as_str());
                 self.icons.forget_all_but(marked.chain(self.tabs.all().map(|t| t.uri.as_str())));
+                self.thumbs.clear();
             }
             Ask::Bookmark { url, title } => {
                 if self.store.bookmarked(&url) {
@@ -1177,6 +1219,7 @@ impl App for Web {
         self.ask_for_buffers(host);
         host.redraw |= self.take();
         host.redraw |= self.wallpaper.poll();
+        self.ask_for_preview(host);
         if let Some((_, rx)) = &self.touch {
             for (url, w, h, data) in rx.try_iter() {
                 self.icons.put_big(&url, w, h, data);
@@ -1739,10 +1782,11 @@ fn main() {
     // a site's program keeps no tabs and no history: the browser's files stay the browser's
     let store = if id.is_some() { Store::default() } else { Store::open(&engine::data_dir()) };
     let icons = icons::Icons::open(&engine::data_dir());
+    let thumbs = thumbs::Thumbs::open(&engine::data_dir());
     // (only the window that keeps the tabs watches: one notification for a change)
     let watches = if store.keeps_session() { watch::Watches::open(&engine::data_dir()) } else { Default::default() };
     let zooms = zoom::Zooms::open(&engine::data_dir());
-    let mut web = Web { watches, site: id.is_some(), open, store, icons, zooms, prefs, ..Default::default() };
+    let mut web = Web { thumbs, watches, site: id.is_some(), open, store, icons, zooms, prefs, ..Default::default() };
     web.shield.dir = Some(engine::data_dir().join("filters"));
     web.phones = sync::Phones::open(&engine::data_dir());
     web.apply_prefs();
@@ -1913,7 +1957,7 @@ mod window_tests {
     #[test]
     fn a_new_tab_shows_its_shortcuts_in_every_look() {
         use crate::newtab::Tiles;
-        for (name, tiles) in [("square", Tiles::Square), ("round", Tiles::Round), ("card", Tiles::Card), ("bare", Tiles::Bare)] {
+        for (name, tiles) in [("square", Tiles::Square), ("round", Tiles::Round), ("card", Tiles::Card), ("bare", Tiles::Bare), ("preview", Tiles::Preview)] {
             let mut r = Rig::new(true, Sheet::memrium());
             r.app.prefs_file = None;
             r.app.prefs.newtab.tiles = tiles;
@@ -1931,6 +1975,22 @@ mod window_tests {
             }
             r.app.icons.put("https://naurok.ua/", 32, 32, shaped);
             r.app.icons.put_big("https://github.com/", 64, 64, [20u8, 20, 20, 255].repeat(64 * 64));
+            if tiles == Tiles::Preview {
+                // pages as they were seen: a header, a picture and lines, in a few colours
+                let dir = std::env::temp_dir().join(format!("memrium-web-shot-{}", std::process::id()));
+                r.app.thumbs = thumbs::Thumbs::open(&dir);
+                for (i, host) in ["github.com", "youtube.com", "naurok.ua", "venice.ai"].iter().enumerate() {
+                    let (pw, ph) = (1100usize, 700usize);
+                    let mut page = Vec::with_capacity(pw * ph * 4);
+                    for y in 0..ph {
+                        for x in 0..pw {
+                            let px: [u8; 4] = if y < 70 { [60 + i as u8 * 30, 40, 30, 255] } else if (200..460).contains(&x) && (120..380).contains(&y) { [200, 140 + i as u8 * 20, 60, 255] } else if y % 40 < 8 && x > 520 { [120, 110, 100, 255] } else { [245, 245, 245, 255] };
+                            page.extend_from_slice(&px);
+                        }
+                    }
+                    r.app.thumbs.put(host, &page, pw as u32, ph as u32);
+                }
+            }
             r.app.tabs.current().own = Some(tabs::Own::NewTab);
             r.settle();
             r.shot(&format!("newtab-{name}.png"));

@@ -38,7 +38,7 @@ pub enum Got {
 pub struct Capture {
     pub aim: Option<Aim>,
     /// waiting for the engine's picture: what for, and the rectangle in the picture's pixels
-    asked: Option<(Kind, [f32; 4])>,
+    pub(crate) asked: Option<(Kind, [f32; 4])>,
     got: Option<Receiver<Got>>,
     pub waker: Option<Waker>,
 }

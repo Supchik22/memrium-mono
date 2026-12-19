@@ -65,6 +65,8 @@ pub enum Tiles {
     Card,
     /// the icon alone, large
     Bare,
+    /// a picture of the page as it was last seen, as in Vivaldi
+    Preview,
 }
 
 /// What is behind everything.
@@ -265,9 +267,10 @@ impl Web {
             ui.text(area[0] + area[2] / 2.0, area[1] + area[3] - 24.0, line, 12.0, false, ink, 0.5, Align::Center);
         }
         let f = look.size.factor();
-        let tile = [TILE[0] * f, TILE[1] * f];
+        let preview = look.tiles == Tiles::Preview;
+        let tile = if preview { [212.0 * f, 164.0 * f] } else { [TILE[0] * f, TILE[1] * f] };
         let mid = area[0] + area[2] / 2.0;
-        let columns = (((area[2] - 40.0) / tile[0]) as usize).clamp(2, COLUMNS + 1);
+        let columns = (((area[2] - 40.0) / tile[0]) as usize).clamp(2, if preview { COLUMNS } else { COLUMNS + 1 });
         let rows_wanted = look.rows.clamp(1, 4) as usize;
         let pages = offered_by(&self.store, columns * rows_wanted, look.shortcuts);
         let rows = pages.len().div_ceil(columns);
@@ -321,6 +324,10 @@ impl Web {
                     taken = Some(url.clone());
                 }
             }
+            if preview {
+                self.preview_tile(ui, r, url, name, over, ink);
+                continue;
+            }
             let cx = r[0] + r[2] / 2.0;
             let big = self.icons.is_big(url);
             let has = self.icons.get(url).is_some();
@@ -329,7 +336,7 @@ impl Web {
                 Tiles::Round => ([cx, r[1] + 36.0 * f], if big { 35.0 * f } else { 24.0 * f }, Some((50.0 * f, 25.0 * f)), 82.0 * f),
                 Tiles::Square => ([cx, r[1] + 36.0 * f], if big { 52.0 * f } else { 28.0 * f }, (!big).then_some((52.0 * f, 15.0 * f)), 82.0 * f),
                 Tiles::Card => ([cx, r[1] + 38.0 * f], if big { 44.0 * f } else { 28.0 * f }, None, 82.0 * f),
-                Tiles::Bare => ([cx, r[1] + 38.0 * f], if big { 56.0 * f } else { 34.0 * f }, None, 86.0 * f),
+                Tiles::Bare | Tiles::Preview => ([cx, r[1] + 38.0 * f], if big { 56.0 * f } else { 34.0 * f }, None, 86.0 * f),
             };
             if look.tiles == Tiles::Card {
                 ui.plate([r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(18.0), false, over);
@@ -362,6 +369,40 @@ impl Web {
     }
 
     /// Whether the minute on the clock of a new tab has gone by since it was drawn.
+    /// A shortcut as a card with the page's picture on it and its name below; without a picture, the site's colour and
+    /// its icon (or first letter) stand in until the page is seen.
+    fn preview_tile(&mut self, ui: &mut Ui<'_>, r: [f32; 4], url: &str, name: &str, over: bool, ink: [f32; 3]) {
+        let card = [r[0] + 5.0, r[1] + 3.0, r[2] - 10.0, r[3] - 8.0];
+        ui.plate(card, ui.corner(16.0), false, over);
+        let pad = 6.0;
+        let pic = [card[0] + pad, card[1] + pad, card[2] - 2.0 * pad, (card[2] - 2.0 * pad) * 0.625];
+        match self.thumbs.get(url) {
+            Some(p) => {
+                let (w, h) = (p.pixels().1 as f32, p.pixels().2 as f32);
+                ui.picture(pic, &p, [0.0, 0.0, w, h], 1.0);
+            }
+            None => {
+                let site = shown(url).0.to_string();
+                let c = letter_colour(&site);
+                ui.fill(pic, ui.corner(11.0), c, 0.9);
+                let at = [pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 2.0];
+                if self.icons.get(url).is_some() {
+                    let side = if self.icons.is_big(url) { 52.0 } else { 34.0 };
+                    ui.plate([at[0] - side * 0.75, at[1] - side * 0.75, side * 1.5, side * 1.5], side * 0.4, false, false);
+                    self.icons.draw(ui, url, at, side, "globe", 0.9);
+                } else {
+                    ui.text_raw(at[0], at[1] + 14.0, &letter_of(&site), 42.0, true, [1.0; 3], 0.95, Align::Center);
+                }
+            }
+        }
+        // the name, with the site's small icon before it
+        let icon = 14.0;
+        let label_x = card[0] + pad + icon + 6.0;
+        let name = fit(ui, name, 12.5, false, card[2] - 2.0 * pad - icon - 6.0);
+        self.icons.draw(ui, url, [card[0] + pad + icon / 2.0, card[1] + card[3] - 16.0], icon, "globe", 0.7);
+        ui.text_raw(label_x, card[1] + card[3] - 11.5, &name, 12.5, false, ink, 0.85, Align::Left);
+    }
+
     pub(crate) fn clock_stale(&mut self) -> bool {
         let minute = unsafe { libc::time(std::ptr::null_mut()) } / 60;
         std::mem::replace(&mut self.clock_minute, minute) != minute
