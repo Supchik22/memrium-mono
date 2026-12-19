@@ -251,15 +251,7 @@ impl Web {
         let look = self.prefs.newtab.clone();
         // the page comes up when the tab is new: what is on it rises a little and shows, the shortcuts one after another
         let tab_id = self.tabs.peek().map_or(0, |t| t.id);
-        let come = if self.prefs.moving_tabs {
-            let t = self.nt_born.entry(tab_id).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() / 0.45;
-            1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-        } else {
-            1.0
-        };
-        if come < 0.999 {
-            host.redraw = true;
-        }
+        let come = self.arrival(tab_id, host);
         let rise = (1.0 - come) * 18.0;
         // behind everything
         let picture = (look.ground == Ground::Image).then(|| self.wallpaper.get(&look.image, self.asked.waker.clone())).flatten();

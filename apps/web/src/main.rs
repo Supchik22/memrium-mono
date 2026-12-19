@@ -660,6 +660,19 @@ impl Web {
     }
 
     /// True when the engine said anything.
+    /// How far a browser page of tab `id` has come up (0 to 1) since it was first drawn: a tab that was just opened has it
+    /// rise into place; a frame is asked for while it does. With "Tabs move smoothly" off it is always there.
+    pub(crate) fn arrival(&mut self, id: u32, host: &mut Host) -> f32 {
+        if !self.prefs.moving_tabs {
+            return 1.0;
+        }
+        let t = self.nt_born.entry(id).or_insert_with(std::time::Instant::now).elapsed().as_secs_f32() / 0.45;
+        if t < 1.0 {
+            host.redraw = true;
+        }
+        1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+    }
+
     /// A page that has loaded and been looked at for a moment is asked for, once, as the preview of its site: only while the
     /// new tab shows previews, for pages in front and not covered, and for a site not done in the last hours.
     fn ask_for_preview(&mut self, host: &Host) {
@@ -1673,7 +1686,16 @@ impl App for Web {
                     host.redraw = true;
                 }
             }
-            _ if t.own == Some(tabs::Own::Settings) => self.settings_page(ui, self.page, c, host),
+            _ if t.own == Some(tabs::Own::Settings) => {
+                // a page opened from the menu rises into place out of the colour of the window
+                let come = self.arrival(t.id, host);
+                let page = self.page;
+                ui.fill(page, 0.0, c.bar, 1.0);
+                ui.push_clip(page);
+                self.settings_page(ui, [page[0], page[1] + (1.0 - come) * 22.0, page[2], page[3]], c, host);
+                ui.fill(page, 0.0, c.bar, (1.0 - come).powi(2));
+                ui.pop_clip();
+            }
             _ if t.own == Some(tabs::Own::NewTab) => self.new_tab_page(ui, self.page, c, host),
             (_, Some(why)) => {
                 ui.fill(self.page, 0.0, c.bar, 1.0);
@@ -1997,6 +2019,32 @@ mod window_tests {
             r.settle();
             r.shot(&format!("newtab-{name}.png"));
         }
+    }
+
+    /// A page opened from the menu comes up out of the window's colour (`WEB_SHOTS=/dir` saves its first frames).
+    #[test]
+    fn the_settings_page_rises_in_when_it_is_opened() {
+        let mut r = Rig::new(true, Sheet::memrium());
+        r.app.prefs_file = None;
+        let mut host = Host::default();
+        r.app.open_settings(None);
+        r.frame();
+        let first = r.buf.clone();
+        r.shot("settings-first.png");
+        assert!(r.app.nt_born.len() == 1);
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        r.frame();
+        r.frame();
+        r.shot("settings-settled.png");
+        assert_ne!(first, r.buf, "the first frame is not the settled one");
+        // with the motion off it is there at once
+        let mut q = Rig::new(true, Sheet::memrium());
+        q.app.prefs_file = None;
+        q.app.prefs.moving_tabs = false;
+        q.app.open_settings(None);
+        q.frame();
+        let tab = q.app.tabs.current().id;
+        assert_eq!(q.app.arrival(tab, &mut host), 1.0);
     }
 
     /// Entries of the menu go beside its button by the right button, are pressed there, move by a drag and come off.
