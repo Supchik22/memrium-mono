@@ -347,7 +347,7 @@ fn found<'a>(search: &'a mut String, hint: &'a str, rows: Vec<Node<'a, Edit>>, n
 impl Web {
     /// How the page of a new tab looks: what is on it, and what is behind.
     fn new_tab_group(&self) -> Node<'static, Edit> {
-        use crate::newtab::{Ground, Shortcuts, Size};
+        use crate::newtab::{Ground, Shortcuts, Size, Tiles};
         let n = &self.prefs.newtab;
         let mut lines: Vec<Node<Edit>> = vec![
             layout::switch_row("Show the name", |e: &mut Edit| &mut e.p.newtab.show_title),
@@ -360,6 +360,7 @@ impl Web {
         lines.push(layout::form_row("Shortcuts", layout::pick(&[(Shortcuts::Both, "Bookmarks and visited"), (Shortcuts::Visited, "Visited"), (Shortcuts::Bookmarks, "Bookmarks"), (Shortcuts::None, "None")], |e: &mut Edit| &mut e.p.newtab.shortcuts)));
         if n.shortcuts != Shortcuts::None {
             lines.push(layout::form_row("Rows", layout::pick(&[(1u32, "1"), (2, "2"), (3, "3"), (4, "4")], |e: &mut Edit| &mut e.p.newtab.rows)));
+            lines.push(layout::form_row("Look of a shortcut", layout::pick(&[(Tiles::Square, "App icon"), (Tiles::Round, "Round"), (Tiles::Card, "Card"), (Tiles::Bare, "Icon alone")], |e: &mut Edit| &mut e.p.newtab.tiles)));
             lines.push(layout::form_row("Size", layout::pick(&[(Size::Small, "Small"), (Size::Medium, "Medium"), (Size::Large, "Large")], |e: &mut Edit| &mut e.p.newtab.size)));
         }
         lines.push(layout::form_row("Background", layout::pick(&[(Ground::Default, "Usual"), (Ground::Colour, "Colour"), (Ground::Image, "Picture")], |e: &mut Edit| &mut e.p.newtab.ground)));

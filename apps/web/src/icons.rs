@@ -25,6 +25,32 @@ pub struct Icons {
     big: RefCell<std::collections::HashSet<String>>,
 }
 
+/// Round corners (a fifth of the side) on an icon that is a plain opaque square, as an app icon is; the others (they have
+/// a shape of their own, or are see-through at the corners) are left as they are. Pixels are premultiplied BGRA.
+pub fn round_square(w: u32, h: u32, data: &mut [u8]) {
+    let (wf, hf) = (w as f32, h as f32);
+    let at = |x: u32, y: u32| (y * w + x) as usize * 4 + 3;
+    if w < 8 || h < 8 || data.len() != (w * h * 4) as usize || [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().any(|&(x, y)| data[at(x, y)] < 250) {
+        return;
+    }
+    let r = (wf.min(hf) * 0.22).max(2.0);
+    for y in 0..h {
+        for x in 0..w {
+            // the distance outside a rounded rectangle, from the middle of the pixel
+            let (px, py) = (x as f32 + 0.5 - wf / 2.0, y as f32 + 0.5 - hf / 2.0);
+            let (dx, dy) = (px.abs() - (wf / 2.0 - r), py.abs() - (hf / 2.0 - r));
+            let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+            let cover = (0.5 - outside).clamp(0.0, 1.0);
+            if cover < 1.0 {
+                let i = (y * w + x) as usize * 4;
+                for c in &mut data[i..i + 4] {
+                    *c = (*c as f32 * cover).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 /// The top bit of the height in a file: the icon is a big one of the site's (an apple-touch-icon), which a favicon
 /// does not replace.
 const BIG: u32 = 1 << 31;
@@ -63,8 +89,10 @@ impl Icons {
         site(url).is_some_and(|h| self.big.borrow().contains(h))
     }
 
-    fn store(&self, url: &str, w: u32, h: u32, data: Vec<u8>, big: bool) {
+    fn store(&self, url: &str, w: u32, h: u32, mut data: Vec<u8>, big: bool) {
         let Some(host) = site(url) else { return };
+        // (an icon that is a plain square gets round corners, so that it sits well on a tile of any shape)
+        round_square(w, h, &mut data);
         if let Some(dir) = &self.dir {
             let mut bytes = Vec::with_capacity(8 + data.len());
             bytes.extend(w.to_le_bytes());
@@ -87,7 +115,11 @@ impl Icons {
         if let Some(known) = self.known.borrow().get(host) {
             return known.clone();
         }
-        let found = self.dir.as_ref().and_then(|d| std::fs::read(d.join(host)).ok()).and_then(|b| read(&b).map(|(w, h, big, d)| (big, Arc::new(Pic::from_bgra(w, h, d.to_vec(), false, true)))));
+        let found = self.dir.as_ref().and_then(|d| std::fs::read(d.join(host)).ok()).and_then(|b| read(&b).map(|(w, h, big, d)| {
+            let mut d = d.to_vec();
+            round_square(w, h, &mut d);
+            (big, Arc::new(Pic::from_bgra(w, h, d, false, true)))
+        }));
         if found.as_ref().is_some_and(|f| f.0) {
             self.big.borrow_mut().insert(host.to_string());
         }
@@ -123,6 +155,23 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_square_gets_round_corners_and_a_shaped_icon_is_left() {
+        let square = vec![255u8; 32 * 32 * 4];
+        let mut a = square.clone();
+        round_square(32, 32, &mut a);
+        // the corner is gone, the middle is as it was, the edge's middle too
+        assert_eq!(a[3], 0);
+        assert_eq!(&a[(16 * 32 + 16) * 4..][..4], [255; 4]);
+        assert_eq!(a[(16 * 32) * 4 + 3], 255);
+        // a corner that is see-through: not a plain square
+        let mut b = square.clone();
+        b[3] = 0;
+        let before = b.clone();
+        round_square(32, 32, &mut b);
+        assert_eq!(b, before);
+    }
 
     #[test]
     fn icons_belong_to_hosts_and_are_kept() {

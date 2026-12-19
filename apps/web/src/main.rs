@@ -1909,6 +1909,34 @@ mod window_tests {
         assert!(!r.app.page_full && !r.app.tabs.current().full);
     }
 
+    /// The page of a new tab in each look of its shortcuts (`WEB_SHOTS=/dir` saves the pictures).
+    #[test]
+    fn a_new_tab_shows_its_shortcuts_in_every_look() {
+        use crate::newtab::Tiles;
+        for (name, tiles) in [("square", Tiles::Square), ("round", Tiles::Round), ("card", Tiles::Card), ("bare", Tiles::Bare)] {
+            let mut r = Rig::new(true, Sheet::memrium());
+            r.app.prefs_file = None;
+            r.app.prefs.newtab.tiles = tiles;
+            r.app.prefs.newtab.clock = true;
+            for url in ["https://youtube.com/", "https://steamdb.info/", "https://venice.ai/", "https://github.com/", "https://naurok.ua/", "https://tiktok.com/", "https://wikipedia.org/"] {
+                r.app.store.visit(url);
+            }
+            // a plain white square (as Venice's), a coloured one with its own shape, and a big one
+            r.app.icons.put("https://venice.ai/", 32, 32, vec![255; 32 * 32 * 4]);
+            let mut shaped = vec![0u8; 32 * 32 * 4];
+            for y in 4..28 {
+                for x in 4..28 {
+                    shaped[(y * 32 + x) * 4..][..4].copy_from_slice(&[40, 120, 230, 255]);
+                }
+            }
+            r.app.icons.put("https://naurok.ua/", 32, 32, shaped);
+            r.app.icons.put_big("https://github.com/", 64, 64, [20u8, 20, 20, 255].repeat(64 * 64));
+            r.app.tabs.current().own = Some(tabs::Own::NewTab);
+            r.settle();
+            r.shot(&format!("newtab-{name}.png"));
+        }
+    }
+
     /// Entries of the menu go beside its button by the right button, are pressed there, move by a drag and come off.
     #[test]
     fn menu_entries_are_pinned_pressed_moved_and_taken_off() {

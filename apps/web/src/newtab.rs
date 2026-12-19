@@ -53,6 +53,20 @@ impl Size {
     }
 }
 
+/// How a shortcut is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tiles {
+    /// the icon on a round plate
+    Round,
+    /// the icon on a rounded square, as an app's
+    Square,
+    /// a card of its own for each, the icon and its name on it
+    Card,
+    /// the icon alone, large
+    Bare,
+}
+
 /// What is behind everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,6 +89,7 @@ pub struct NewTab {
     /// rows of tiles, 1 to 4
     pub rows: u32,
     pub size: Size,
+    pub tiles: Tiles,
     pub ground: Ground,
     /// `#rrggbb`, for `Ground::Colour`
     pub colour: String,
@@ -85,7 +100,7 @@ pub struct NewTab {
 
 impl Default for NewTab {
     fn default() -> NewTab {
-        NewTab { title: "Memrium".into(), show_title: true, search: true, clock: false, shortcuts: Shortcuts::Both, rows: 2, size: Size::Medium, ground: Ground::Default, colour: "#101010".into(), image: String::new(), dim: 35 }
+        NewTab { title: "Memrium".into(), show_title: true, search: true, clock: false, shortcuts: Shortcuts::Both, rows: 2, size: Size::Medium, tiles: Tiles::Square, ground: Ground::Default, colour: "#101010".into(), image: String::new(), dim: 35 }
     }
 }
 
@@ -146,6 +161,30 @@ fn read_picture(file: &str) -> Option<Pic> {
         bgra.extend_from_slice(&[p[2], p[1], p[0], 255]);
     }
     Some(Pic::from_bgra(w, h, bgra, true, true))
+}
+
+/// A colour for a site that has no icon: the same one each time, from its name, deep enough for white writing.
+fn letter_colour(name: &str) -> [f32; 3] {
+    let hash = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let hue = (hash % 360) as f32 / 60.0;
+    let (s, l) = (0.5_f32, 0.42_f32);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (hue % 2.0 - 1.0).abs());
+    let (r, g, b) = match hue as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    [r + m, g + m, b + m]
+}
+
+/// The first letter of a site's name, in capitals.
+fn letter_of(name: &str) -> String {
+    name.trim_start_matches("www.").chars().find(|c| c.is_alphanumeric()).map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
 }
 
 /// (hours, minutes) and the date in local time.
@@ -273,21 +312,43 @@ impl Web {
             let here = (pages.len() - row * columns).min(columns);
             let r = [mid - here as f32 * tile[0] / 2.0 + column as f32 * tile[0], y + 4.0 + row as f32 * tile[1], tile[0], tile[1]];
             let over = ui.hit(r);
-            widgets::list_row(ui, [r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(16.0), 0x7eb0_9e00 + i as u64, over, false);
+            if look.tiles != Tiles::Card {
+                widgets::list_row(ui, [r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(16.0), 0x7eb0_9e00 + i as u64, over, false);
+            }
             if over {
                 ui.want_cursor(Cursor::Pointer);
                 if ui.click {
                     taken = Some(url.clone());
                 }
             }
-            let at = [r[0] + r[2] / 2.0, r[1] + 36.0 * f];
-            let half = 25.0 * f;
-            ui.plate([at[0] - half, at[1] - half, half * 2.0, half * 2.0], half, false, over);
-            // (a big icon is a square with its own ground: it fills the plate as far as the round allows)
-            let side = if self.icons.is_big(url) { 35.0 * f } else { 24.0 * f };
-            self.icons.draw(ui, url, at, side, "globe", 0.75);
+            let cx = r[0] + r[2] / 2.0;
+            let big = self.icons.is_big(url);
+            let has = self.icons.get(url).is_some();
+            // where the icon is, how large, and the plate under it (a side, a corner) if any
+            let (at, side, plate, name_y) = match look.tiles {
+                Tiles::Round => ([cx, r[1] + 36.0 * f], if big { 35.0 * f } else { 24.0 * f }, Some((50.0 * f, 25.0 * f)), 82.0 * f),
+                Tiles::Square => ([cx, r[1] + 36.0 * f], if big { 52.0 * f } else { 28.0 * f }, (!big).then_some((52.0 * f, 15.0 * f)), 82.0 * f),
+                Tiles::Card => ([cx, r[1] + 38.0 * f], if big { 44.0 * f } else { 28.0 * f }, None, 82.0 * f),
+                Tiles::Bare => ([cx, r[1] + 38.0 * f], if big { 56.0 * f } else { 34.0 * f }, None, 86.0 * f),
+            };
+            if look.tiles == Tiles::Card {
+                ui.plate([r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(18.0), false, over);
+            }
+            if has {
+                if let Some((s, corner)) = plate {
+                    ui.plate([at[0] - s / 2.0, at[1] - s / 2.0, s, s], corner, false, over);
+                }
+                self.icons.draw(ui, url, at, side, "globe", 0.75);
+            } else {
+                // no icon: the first letter, on a colour that is the site's own
+                let name_host = shown(url).0.to_string();
+                let s = plate.map_or(side + 14.0 * f, |p| p.0);
+                let corner = if look.tiles == Tiles::Round { s / 2.0 } else { plate.map_or(s * 0.28, |p| p.1) };
+                ui.fill([at[0] - s / 2.0, at[1] - s / 2.0, s, s], corner, letter_colour(&name_host), 1.0);
+                ui.text_raw(at[0], at[1] + s * 0.17, &letter_of(&name_host), s * 0.48, true, [1.0; 3], 0.95, Align::Center);
+            }
             let name = fit(ui, name, 12.5, false, r[2] - 16.0);
-            ui.text_raw(at[0], r[1] + 82.0 * f, &name, 12.5, false, ink, 0.85, Align::Center);
+            ui.text_raw(cx, r[1] + name_y, &name, 12.5, false, ink, 0.85, Align::Center);
         }
         ui.pop_clip();
         if let Some(url) = taken {
