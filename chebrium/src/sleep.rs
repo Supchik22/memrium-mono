@@ -159,14 +159,30 @@ const SCOPE_PREFIX: &str = "memrium-helper-";
 /// systemd. It must be so from the start: memory stays charged to the cgroup it was taken in, so a helper moved to a
 /// scope later can be frozen but its memory cannot be pushed out to swap. `name` tells what the helper is for.
 pub fn helper_command(program: &std::path::Path, name: &str) -> std::process::Command {
-    let systemd = std::env::var_os("MEMRIUM_NO_SCOPES").is_none() && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| std::path::Path::new(&d).join("systemd").exists());
-    if !systemd {
+    if !scopes_work() {
         return std::process::Command::new(program);
     }
     let unit = format!("{SCOPE_PREFIX}{name}-{}-{}.scope", std::process::id(), UNIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let mut command = std::process::Command::new("systemd-run");
     command.args(["--user", "--scope", "--quiet", "--collect", "--unit"]).arg(unit).arg("--").arg(program);
     command
+}
+
+/// Can a scope be made here? Asked once (by making one for `true`): a user's systemd that does not answer would make every
+/// helper fail to start, and then it is better to start them as plain processes.
+fn scopes_work() -> bool {
+    static WORK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WORK.get_or_init(|| {
+        std::env::var_os("MEMRIUM_NO_SCOPES").is_none()
+            && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|d| std::path::Path::new(&d).join("systemd").exists())
+            && std::process::Command::new("systemd-run")
+                .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+    })
 }
 
 static UNIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
