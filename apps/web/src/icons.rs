@@ -140,17 +140,26 @@ impl Icons {
         if let Some(known) = self.known.borrow().get(host) {
             return known.clone();
         }
-        let found = self.dir.as_ref().and_then(|d| std::fs::read(d.join(host)).ok()).and_then(|b| read(&b).map(|(w, h, big, d)| {
-            let mut d = d.to_vec();
-            round_square(w, h, &mut d);
-            (big, Arc::new(Pic::from_bgra(w, h, d, false, true)))
-        }));
+        // (the icon of a site is told under the address it was visited at: `www.` before the name or not, it is one site)
+        let found = [Some(host.to_string()), host.strip_prefix("www.").map(String::from), (!host.starts_with("www.")).then(|| format!("www.{host}"))]
+            .into_iter()
+            .flatten()
+            .find_map(|h| self.read_file(&h));
         if found.as_ref().is_some_and(|f| f.0) {
             self.big.borrow_mut().insert(host.to_string());
         }
         let pic = found.map(|f| f.1);
         self.known.borrow_mut().insert(host.to_string(), pic.clone());
         pic
+    }
+
+    /// The icon kept for exactly this host, and whether it is a big one.
+    fn read_file(&self, host: &str) -> Option<(bool, Arc<Pic>)> {
+        let bytes = std::fs::read(self.dir.as_ref()?.join(host)).ok()?;
+        let (w, h, big, d) = read(&bytes)?;
+        let mut d = d.to_vec();
+        round_square(w, h, &mut d);
+        Some((big, Arc::new(Pic::from_bgra(w, h, d, false, true))))
     }
 
     /// Forgets the icons of every site but those of `kept` (the files tell where one has been).
@@ -180,6 +189,18 @@ impl Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_with_or_without_www_has_the_same_icon() {
+        let dir = std::env::temp_dir().join(format!("memrium-web-www-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Icons::open(&dir).put("https://www.a.org/", 1, 1, vec![1, 2, 3, 255]);
+        Icons::open(&dir).put("https://b.org/", 1, 1, vec![1, 2, 3, 255]);
+        let icons = Icons::open(&dir);
+        assert!(icons.get("https://a.org/x").is_some() && icons.get("https://www.b.org/").is_some());
+        assert!(icons.get("https://c.org/").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_plain_square_gets_round_corners_and_a_shaped_icon_is_left() {
