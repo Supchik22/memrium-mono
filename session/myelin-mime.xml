@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A note of Memrium Myelin made to be given to somebody: Markdown with its own ending, so the desktop opens it in Myelin. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="text/x-myelin-note">
+    <comment>Myelin note</comment>
+    <comment xml:lang="uk">Нотатка Myelin</comment>
+    <sub-class-of type="text/markdown"/>
+    <generic-icon name="text-x-generic"/>
+    <icon name="memrium-myelin"/>
+    <glob pattern="*.myelmd"/>
+  </mime-type>
+</mime-info>

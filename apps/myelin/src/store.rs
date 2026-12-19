@@ -134,6 +134,21 @@ pub fn link_path(rel: &str) -> String {
     }).collect()
 }
 
+/// The ending of a note made to be given to somebody: the same Markdown, but its own type of file, so the system opens
+/// it in Myelin (`text/x-myelin-note`, see `session/myelin-mime.xml`).
+pub const SHARE_EXT: &str = "myelmd";
+
+/// A file that is a note to give away.
+pub fn is_shared(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case(SHARE_EXT))
+}
+
+/// Where a note to give away is put: the downloads folder, else home.
+fn share_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    std::env::var_os("XDG_DOWNLOAD_DIR").map(PathBuf::from).filter(|d| d.is_dir()).or_else(|| Some(home.join("Downloads")).filter(|d| d.is_dir())).unwrap_or(home)
+}
+
 fn is_note(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown") || e.eq_ignore_ascii_case("txt"))
 }
@@ -264,6 +279,30 @@ impl Store {
         }
         out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out
+    }
+
+    /// A copy of a note as a file to give away (`Title.myelmd`, in the downloads folder); returns where it is.
+    pub fn export(&self, note: &Path) -> std::io::Result<PathBuf> {
+        let stem = note.file_stem().map_or("Note".to_string(), |s| s.to_string_lossy().into_owned());
+        let to = unique(&share_dir(), &stem, SHARE_EXT);
+        fs::copy(note, &to)?;
+        Ok(to)
+    }
+
+    /// A note that came from outside (a `.myelmd` somebody sent, or any Markdown file): copied among the notes, and the
+    /// copy's path is given. One that is among the notes already is left where it is.
+    pub fn import(&mut self, file: &Path) -> std::io::Result<PathBuf> {
+        if file.starts_with(&self.root) && is_note(file) {
+            return Ok(file.to_path_buf());
+        }
+        let text = fs::read_to_string(file)?;
+        let stem = file.file_stem().map_or("Note".to_string(), |s| s.to_string_lossy().into_owned());
+        let stem = clean_name(&stem);
+        let to = unique(&self.root, if stem.is_empty() { "Note" } else { &stem }, "md");
+        fs::create_dir_all(&self.root)?;
+        fs::write(&to, text)?;
+        self.reload();
+        Ok(to)
     }
 
     /// A new empty note in `folder`; returns its path.
@@ -545,5 +584,31 @@ mod tests {
         assert!(!Store::matches(&n, "rome paris"));
         assert!(Store::matches(&n, "#travel"));
         assert!(!Store::matches(&n, "#trav"));
+    }
+
+    #[test]
+    fn a_note_to_give_away_comes_back_in_as_a_note() {
+        let dir = std::env::temp_dir().join(format!("myelin-share-{}", std::process::id()));
+        let (mine, theirs) = (dir.join("mine"), dir.join("theirs"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&mine).unwrap();
+        fs::create_dir_all(&dir.join("dl")).unwrap();
+        std::env::set_var("XDG_DOWNLOAD_DIR", dir.join("dl"));
+        let mut a = Store::open(mine.clone());
+        let made = a.create("").unwrap();
+        let p = a.save(&made, "# Plan\n- [ ] x\n").unwrap();
+        let sent = a.export(&p).unwrap();
+        assert!(is_shared(&sent) && sent.ends_with("dl/Plan.myelmd"), "{sent:?}");
+        // a second one does not take the first one's name
+        assert!(a.export(&p).unwrap().ends_with("dl/Plan 2.myelmd"));
+        // the other person
+        let mut b = Store::open(theirs.clone());
+        let got = b.import(&sent).unwrap();
+        assert_eq!((got.parent().unwrap(), got.extension().unwrap()), (theirs.as_path(), std::ffi::OsStr::new("md")));
+        assert_eq!(fs::read_to_string(&got).unwrap(), "# Plan\n- [ ] x\n");
+        assert_eq!(b.notes.len(), 1);
+        // one that is among the notes is not copied again
+        assert_eq!(b.import(&got).unwrap(), got);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

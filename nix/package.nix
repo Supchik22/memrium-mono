@@ -69,6 +69,21 @@ rustPlatform.buildRustPackage {
     StartupWMClass=memrium-files
     DESKTOP
 
+    # Myelin opens its notes that were given away (`.myelmd`): their type, and the program that is the one for it
+    install -Dm644 session/myelin-mime.xml $out/share/mime/packages/memrium-myelin.xml
+    cat > $out/share/applications/memrium-myelin.desktop <<DESKTOP
+    [Desktop Entry]
+    Name=Memrium Myelin
+    Comment=Notes in Markdown
+    Exec=$out/bin/memrium_myelin %f
+    Icon=memrium-myelin
+    Terminal=false
+    Type=Application
+    Categories=Office;Utility;
+    MimeType=text/x-myelin-note;
+    StartupWMClass=memrium-myelin
+    DESKTOP
+
     for f in $out/bin/memrium_*; do
       wrapProgram "$f" \
         --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath libs} \

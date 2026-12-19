@@ -88,6 +88,7 @@ mod cmd {
     pub const MARKDOWN: u32 = 55;
     pub const LOREM: u32 = 56;
     pub const SETTINGS: u32 = 57;
+    pub const SHARE: u32 = 58;
     /// "Move to" a folder: this plus the folder's index (+ 0 = the top level)
     pub const MOVE_TO: u32 = 1000;
 }
@@ -931,6 +932,16 @@ impl Notes {
                 if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
                     let files = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
                     let _ = std::process::Command::new(files).arg(&p).spawn();
+                }
+            }
+            cmd::SHARE => {
+                // a copy as `.myelmd` in the downloads folder, shown in Files to be sent from there
+                if let Some(p) = self.menu_note.take().or_else(|| self.open.clone()) {
+                    self.save_now();
+                    if let Ok(to) = self.store.export(&p) {
+                        let files = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_files"))).filter(|p| p.exists()).unwrap_or_else(|| "memrium_files".into());
+                        let _ = std::process::Command::new(files).arg(&to).spawn();
+                    }
                 }
             }
             cmd::RESTORE => {
@@ -1897,6 +1908,7 @@ impl App for Notes {
                     Item::sep(),
                     Item::new(cmd::PIN, "Pin Note").icon("pin").enabled(has),
                     Item::new(cmd::SHOW_IN_FILES, "Show in Files").enabled(has),
+                    Item::new(cmd::SHARE, "Make a File to Give…").icon("upload").enabled(has),
                     Item::new(cmd::DELETE, "Delete Note").icon("trash-2").enabled(has),
                 ],
             ),
@@ -1941,11 +1953,16 @@ fn main() {
         app::run(Config::new("Quick Note", "memrium-myelin").size(440, 340).min_size(300, 220).decorations(Decorations::Client), quick);
         return;
     }
-    let open = args.first().filter(|a| *a == "--open").and_then(|_| args.get(1)).map(PathBuf::from);
-    let root = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(store::default_root);
+    let mut open = args.first().filter(|a| *a == "--open").and_then(|_| args.get(1)).map(PathBuf::from);
+    // a file as the argument (double-clicked in Files: a `.myelmd` somebody sent) is a note to open, not the folder
+    let file = args.first().map(PathBuf::from).filter(|p| p.is_file());
+    let root = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from).filter(|p| !p.is_file()).unwrap_or_else(store::default_root);
     remind::keep_running();
     let mut app = Notes::new(root, true);
     app.pics.at_once = false;
+    if let Some(file) = file {
+        open = app.store.import(&file).ok();
+    }
     if let Some(note) = open {
         app.open_note(&note);
         app.focus = Focus::Editor;
