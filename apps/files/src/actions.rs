@@ -526,7 +526,18 @@ impl FilesApp {
                     self.fm.note = chebrium::i18n::trf("Path copied: {}", &[p.display().to_string()]);
                 }
             }
-            cmd::PROPERTIES => self.props = one.and_then(|p| self.entry_of(&p)),
+            cmd::PROPERTIES => {
+                // the window of its own (`memrium_props`) when it is installed beside us, else the card in this window
+                let program = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("memrium_props"))).filter(|p| p.exists());
+                match (program, one.clone().filter(|p| !crate::pseudo_path(p))) {
+                    (Some(program), Some(path)) => {
+                        let _ = std::process::Command::new(program).arg(&path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || {
+                            let _ = c.wait();
+                        }));
+                    }
+                    (_, one) => self.props = one.and_then(|p| self.entry_of(&p)),
+                }
+            }
             cmd::G_BACK => self.go_back(),
             cmd::G_FWD => self.go_forward(),
             cmd::G_UP if self.mixed() => {

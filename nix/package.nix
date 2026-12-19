@@ -54,6 +54,10 @@ rustPlatform.buildRustPackage {
     sed "s|@BIN@|$out/bin|" session/portal/org.freedesktop.impl.portal.desktop.memrium.service.in \
       > $out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.memrium.service
 
+    # org.freedesktop.FileManager1 ("Show in folder", "Properties" of other programs): the bus starts the small service on demand
+    sed "s|@BIN@|$out/bin|" session/filemanager/org.freedesktop.FileManager1.service.in \
+      > $out/share/dbus-1/services/org.freedesktop.FileManager1.service
+
     # Files as the program that opens folders
     mkdir -p $out/share/applications
     cat > $out/share/applications/memrium-files.desktop <<DESKTOP

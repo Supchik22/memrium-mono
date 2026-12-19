@@ -1330,7 +1330,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (chooser, start) = Chooser::from_args(&args);
     // a file given instead of a folder (a "Show in folder" from another program): its folder opens with it selected
-    let file = if chooser.is_none() { args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).find(|p| p.is_file()) } else { None };
+    // (`--select <path>` does the same for a folder too: `FileManager1.ShowItems`)
+    let selected = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)).map(PathBuf::from).filter(|p| p.exists());
+    let file = if chooser.is_none() { selected.or_else(|| args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).find(|p| p.is_file())) } else { None };
     let computer = chooser.is_none() && args.iter().any(|a| a == fsops::COMPUTER);
     let start = if computer { Some(PathBuf::from(fsops::COMPUTER)) } else { start };
     let start = start.or_else(|| file.as_ref().and_then(|f| f.parent().map(|d| d.to_path_buf()))).unwrap_or_else(fsops::home);

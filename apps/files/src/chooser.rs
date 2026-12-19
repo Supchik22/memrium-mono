@@ -144,6 +144,10 @@ impl Chooser {
                     })
                 }
                 "--multiple" => c.multiple = true,
+                // (`--select <path>` is read by `main`: the file or folder to show in its folder)
+                "--select" => {
+                    value();
+                }
                 "--title" => c.title = value(),
                 "--accept" => c.accept = value(),
                 "--name" => c.name = value(),
