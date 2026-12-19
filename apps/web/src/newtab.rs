@@ -333,30 +333,30 @@ impl Web {
                 continue;
             }
             let cx = r[0] + r[2] / 2.0;
-            let big = self.icons.is_big(url);
-            let has = self.icons.get(url).is_some();
-            // where the icon is, how large, and the plate under it (a side, a corner) if any
-            let (at, side, plate, name_y) = match look.tiles {
-                Tiles::Round => ([cx, r[1] + 36.0 * f], if big { 35.0 * f } else { 24.0 * f }, Some((50.0 * f, 25.0 * f)), 82.0 * f),
-                Tiles::Square => ([cx, r[1] + 36.0 * f], if big { 52.0 * f } else { 28.0 * f }, (!big).then_some((52.0 * f, 15.0 * f)), 82.0 * f),
-                Tiles::Card => ([cx, r[1] + 38.0 * f], if big { 44.0 * f } else { 28.0 * f }, None, 82.0 * f),
-                Tiles::Bare | Tiles::Preview => ([cx, r[1] + 38.0 * f], if big { 56.0 * f } else { 34.0 * f }, None, 86.0 * f),
+            // the plate's side and corner, where the icon is, and where the name
+            let (plate, corner, at, name_y) = match look.tiles {
+                Tiles::Round => (50.0 * f, 25.0 * f, [cx, r[1] + 36.0 * f], 82.0 * f),
+                Tiles::Square => (54.0 * f, 15.0 * f, [cx, r[1] + 37.0 * f], 82.0 * f),
+                Tiles::Card => (46.0 * f, 13.0 * f, [cx, r[1] + 38.0 * f], 82.0 * f),
+                Tiles::Bare | Tiles::Preview => (58.0 * f, 16.0 * f, [cx, r[1] + 38.0 * f], 86.0 * f),
             };
             if look.tiles == Tiles::Card {
                 ui.plate([r[0] + 4.0, r[1] + 2.0, r[2] - 8.0, r[3] - 8.0], ui.corner(18.0), false, over);
             }
-            if has {
-                if let Some((s, corner)) = plate {
-                    ui.plate([at[0] - s / 2.0, at[1] - s / 2.0, s, s], corner, false, over);
-                }
-                self.icons.draw(ui, url, at, side, "globe", 0.75);
-            } else {
+            let box_ = [at[0] - plate / 2.0, at[1] - plate / 2.0, plate, plate];
+            if self.icons.get(url).is_none() {
                 // no icon: the first letter, on a colour that is the site's own
                 let name_host = shown(url).0.to_string();
-                let s = plate.map_or(side + 14.0 * f, |p| p.0);
-                let corner = if look.tiles == Tiles::Round { s / 2.0 } else { plate.map_or(s * 0.28, |p| p.1) };
-                ui.fill([at[0] - s / 2.0, at[1] - s / 2.0, s, s], corner, letter_colour(&name_host), 1.0);
-                ui.text_raw(at[0], at[1] + s * 0.17, &letter_of(&name_host), s * 0.48, true, [1.0; 3], 0.95, Align::Center);
+                ui.fill(box_, corner, letter_colour(&name_host), 1.0);
+                ui.text_raw(at[0], at[1] + plate * 0.17, &letter_of(&name_host), plate * 0.48, true, [1.0; 3], 0.95, Align::Center);
+            } else if self.icons.filled(url) {
+                // an icon that fills its square stands as it is (its corners are round already)
+                self.icons.draw(ui, url, at, plate * if look.tiles == Tiles::Round { 0.84 } else { 1.0 }, "globe", 1.0);
+            } else {
+                // any other is put on white, so that its colours are the ones it was drawn for
+                let white = if over { 0.92 } else { 1.0 };
+                ui.fill(box_, corner, [white; 3], 1.0);
+                self.icons.draw(ui, url, at, plate * 0.6, "globe", 1.0);
             }
             let name = fit(ui, name, 12.5, false, r[2] - 16.0);
             ui.text_raw(cx, r[1] + name_y, &name, 12.5, false, ink, 0.85, Align::Center);

@@ -23,6 +23,8 @@ pub struct Icons {
     known: RefCell<HashMap<String, Option<Arc<Pic>>>>,
     /// the hosts whose icon is a big one
     big: RefCell<std::collections::HashSet<String>>,
+    /// by host: whether the icon fills its square (see `filled`)
+    filled: RefCell<HashMap<String, bool>>,
 }
 
 /// Round corners (a fifth of the side) on an icon that is a plain opaque square, as an app icon is; the others (they have
@@ -73,7 +75,7 @@ fn read(bytes: &[u8]) -> Option<(u32, u32, bool, &[u8])> {
 
 impl Icons {
     pub fn open(data_dir: &std::path::Path) -> Icons {
-        Icons { dir: Some(data_dir.join("icons")), known: Default::default(), big: Default::default() }
+        Icons { dir: Some(data_dir.join("icons")), known: Default::default(), big: Default::default(), filled: Default::default() }
     }
 
     /// A favicon, as the engine tells it: it does not replace a big icon the site has.
@@ -87,6 +89,21 @@ impl Icons {
     /// A big icon of the site (an apple-touch-icon): drawn larger, and kept over the favicon.
     pub fn put_big(&self, url: &str, w: u32, h: u32, data: Vec<u8>) {
         self.store(url, w, h, data, true);
+    }
+
+    /// Whether the icon fills its square (most of it is opaque, as an app's icon): such an icon is shown as it is, any other
+    /// (a logo with see-through ground, a round one) needs a plate behind it. No icon: `false`.
+    pub fn filled(&self, url: &str) -> bool {
+        let Some(host) = site(url) else { return false };
+        if let Some(&known) = self.filled.borrow().get(host) {
+            return known;
+        }
+        let Some(pic) = self.get(url) else { return false };
+        let (data, w, h) = pic.pixels();
+        let opaque = data.chunks_exact(4).filter(|p| p[3] >= 250).count();
+        let result = w > 0 && h > 0 && opaque * 100 >= w * h * 82;
+        self.filled.borrow_mut().insert(host.to_string(), result);
+        result
     }
 
     /// Whether the site of `url` has a big icon.
@@ -111,6 +128,7 @@ impl Icons {
                 }
             }
         }
+        self.filled.borrow_mut().remove(host);
         if big {
             self.big.borrow_mut().insert(host.to_string());
         }
