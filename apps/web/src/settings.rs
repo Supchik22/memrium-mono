@@ -103,13 +103,15 @@ pub struct Prefs {
     pub tab_idle: u32,
     /// each desktop has its own tabs
     pub tabs_per_desktop: bool,
+    /// how the page of a new tab looks (a table in the file)
+    pub newtab: crate::newtab::NewTab,
     /// what is turned on for single sites (kept last: a table in the file)
     pub sites: std::collections::BTreeMap<String, crate::sites::SiteRules>,
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, sites: Default::default() }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, newtab: Default::default(), sites: Default::default() }
     }
 }
 
@@ -245,6 +247,7 @@ struct Edit {
     layout_at: usize,
     header_at: usize,
     clear: f32,
+    dim: f32,
     share: f32,
     home: String,
     colour: String,
@@ -342,6 +345,35 @@ fn found<'a>(search: &'a mut String, hint: &'a str, rows: Vec<Node<'a, Edit>>, n
 }
 
 impl Web {
+    /// How the page of a new tab looks: what is on it, and what is behind.
+    fn new_tab_group(&self) -> Node<'static, Edit> {
+        use crate::newtab::{Ground, Shortcuts, Size};
+        let n = &self.prefs.newtab;
+        let mut lines: Vec<Node<Edit>> = vec![
+            layout::switch_row("Show the name", |e: &mut Edit| &mut e.p.newtab.show_title),
+        ];
+        if n.show_title {
+            lines.push(layout::form_row("Name", layout::field("web-nt-title", None, "Memrium", |e: &mut Edit| &mut e.p.newtab.title)));
+        }
+        lines.push(layout::switch_row("Show the search box", |e: &mut Edit| &mut e.p.newtab.search));
+        lines.push(layout::switch_row("Show the time", |e: &mut Edit| &mut e.p.newtab.clock));
+        lines.push(layout::form_row("Shortcuts", layout::pick(&[(Shortcuts::Both, "Bookmarks and visited"), (Shortcuts::Visited, "Visited"), (Shortcuts::Bookmarks, "Bookmarks"), (Shortcuts::None, "None")], |e: &mut Edit| &mut e.p.newtab.shortcuts)));
+        if n.shortcuts != Shortcuts::None {
+            lines.push(layout::form_row("Rows", layout::pick(&[(1u32, "1"), (2, "2"), (3, "3"), (4, "4")], |e: &mut Edit| &mut e.p.newtab.rows)));
+            lines.push(layout::form_row("Size", layout::pick(&[(Size::Small, "Small"), (Size::Medium, "Medium"), (Size::Large, "Large")], |e: &mut Edit| &mut e.p.newtab.size)));
+        }
+        lines.push(layout::form_row("Background", layout::pick(&[(Ground::Default, "Usual"), (Ground::Colour, "Colour"), (Ground::Image, "Picture")], |e: &mut Edit| &mut e.p.newtab.ground)));
+        match n.ground {
+            Ground::Colour => lines.push(layout::form_row("Colour", layout::field("web-nt-colour", None, "#rrggbb", |e: &mut Edit| &mut e.p.newtab.colour))),
+            Ground::Image => {
+                lines.push(layout::form_row("Picture file", layout::field("web-nt-image", None, "/home/you/Pictures/wallpaper.jpg", |e: &mut Edit| &mut e.p.newtab.image)));
+                lines.push(layout::form_row("Darken", layout::slider_unit(0.0..=80.0, "%", |e: &mut Edit| &mut e.dim)));
+            }
+            Ground::Default => {}
+        }
+        group("New tab page", lines)
+    }
+
     /// The browser's profiles: the main one and the named, which one this window is, and a name to make another.
     fn profiles_group(&self) -> Node<'static, Edit> {
         let here = crate::engine::profile_name().map(String::from);
@@ -512,6 +544,7 @@ impl Web {
             layout_at: usize::from(prefs.compact()),
             header_at: prefs.header_at(),
             clear: prefs.glass_clear as f32,
+            dim: prefs.newtab.dim as f32,
             share: prefs.front_share as f32,
             home: self.settings.home.clone(),
             colour: prefs.header.clone(),
@@ -578,6 +611,7 @@ impl Web {
                     glass.push(layout::form_row("See-through", layout::slider_unit(10.0..=90.0, "%", |e: &mut Edit| &mut e.clear)));
                 }
                 body.push(group("Liquid glass", glass));
+                body.push(self.new_tab_group());
                 body.push(group("Buttons", vec![
                     layout::switch_row("Back and forward", |e: &mut Edit| &mut e.p.history_buttons),
                     layout::switch_row("Reload", |e: &mut Edit| &mut e.p.reload_button),
@@ -718,6 +752,9 @@ impl Web {
         }
         if e.clear != before.glass_clear as f32 {
             e.p.glass_clear = e.clear.round() as u32;
+        }
+        if e.dim != before.newtab.dim as f32 {
+            e.p.newtab.dim = e.dim.round() as u32;
         }
         if e.share != before.front_share as f32 {
             e.p.front_share = e.share.round() as u32;

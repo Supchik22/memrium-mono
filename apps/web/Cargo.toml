@@ -27,4 +27,4 @@ memrium-core = { path = "../../core" }
 memrium-vision = { path = "../../crates/vision" }
 rqrr = { version = "0.11", default-features = false }
 # the icon of a site installed as a program, and cut-outs
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
