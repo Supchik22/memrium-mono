@@ -434,6 +434,23 @@ fn the_cards_draw() {
     rig.app.select_only(i);
     rig.settle(30);
     rig.shot("quicklook-picture");
+    // a folder lists what is in it (an empty one says so)
+    std::fs::create_dir_all(dir.join("Projects/docs")).unwrap();
+    for (n, body) in [("main.rs", "fn main() {}"), ("README.md", "# hi"), ("Cargo.toml", "[package]"), ("logo.png", "x"), ("big.zip", "xxxxxxxxxxxxxxxxxxxxxxxx")] {
+        std::fs::write(dir.join("Projects").join(n), body).unwrap();
+    }
+    let none = quicklook::make(&Entry { name: "Music".into(), path: dir.join("Music"), is_dir: true, size: 0, modified: 0, hidden: false, kind: memrium_core::fsops::Kind::Dir, app: None });
+    assert!(none.list.is_some_and(|(r, m)| r.is_empty() && m == 0));
+    rig.app.reload();
+    rig.settle(5);
+    let i = (0..rig.app.shown_len()).find(|&i| rig.app.at(i).name == "Projects").unwrap();
+    rig.app.select_only(i);
+    rig.settle(30);
+    rig.shot("quicklook-folder");
+    let made = quicklook::make(rig.app.at(i));
+    let (rows, more) = made.list.expect("a folder lists its things");
+    assert!(!rows.is_empty() && more == 0 && made.pic.is_none() && made.text.is_none());
+    assert!(rows.windows(2).all(|w| w[0].is_dir >= w[1].is_dir), "folders come first");
     rig.app.quick = false;
     // a copy that asks about a taken name, with its progress card under the question
     std::fs::write(dir.join("Projects").join("notes.md"), "other").unwrap();

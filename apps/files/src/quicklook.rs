@@ -17,6 +17,8 @@ const MAX_SIDE: u32 = 1600;
 const TEXT_BYTES: usize = 48 * 1024;
 const TEXT_LINES: usize = 300;
 const KEEP: usize = 12;
+/// how many things of a folder the preview lists
+const ROWS: usize = 300;
 
 #[derive(Clone, Default)]
 pub struct Preview {
@@ -24,6 +26,17 @@ pub struct Preview {
     pub text: Option<Vec<String>>,
     /// name/value lines: dimensions, length, what a folder holds
     pub facts: Vec<(String, String)>,
+    /// what a folder holds, folders first (the first `ROWS`; `more` are left out)
+    pub list: Option<(Vec<Row>, usize)>,
+}
+
+/// One thing in a folder, as the preview lists it.
+#[derive(Clone)]
+pub struct Row {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub kind: Kind,
 }
 
 #[derive(Default)]
@@ -112,16 +125,25 @@ pub fn make(e: &Entry) -> Preview {
     let mut p = Preview::default();
     if e.is_dir {
         let (mut dirs, mut files, mut bytes) = (0usize, 0usize, 0u64);
+        let mut rows: Vec<Row> = Vec::new();
         for x in std::fs::read_dir(&e.path).into_iter().flatten().flatten().take(20_000) {
-            match x.metadata() {
-                Ok(m) if m.is_dir() => dirs += 1,
-                Ok(m) => {
-                    files += 1;
-                    bytes += m.len();
-                }
-                Err(_) => {}
+            let Ok(m) = x.metadata() else { continue };
+            let name = x.file_name().to_string_lossy().into_owned();
+            if m.is_dir() {
+                dirs += 1;
+            } else {
+                files += 1;
+                bytes += m.len();
+            }
+            // (what is hidden stays out of the list, as in the window)
+            if !name.starts_with('.') {
+                rows.push(Row { kind: fsops::kind_of(&name, m.is_dir()), name, is_dir: m.is_dir(), size: m.len() });
             }
         }
+        rows.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        let more = rows.len().saturating_sub(ROWS);
+        rows.truncate(ROWS);
+        p.list = Some((rows, more));
         p.facts.push(("Contains".into(), chebrium::i18n::trf("{} folders, {} files", &[dirs.to_string(), files.to_string()])));
         if bytes > 0 {
             p.facts.push(("Files here".into(), fsops::human_size(bytes)));
@@ -261,6 +283,36 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
             let (dw, dh) = (pw * k, ph * k);
             let r = [body[0] + (body[2] - dw) / 2.0, body[1] + (body[3] - dh) / 2.0, dw, dh];
             ui.picture(r, pic, [0.0, 0.0, pw, ph], t);
+        }
+        Some(Preview { list: Some((rows, more)), .. }) => {
+            if rows.is_empty() {
+                let (cx, cy) = (body[0] + body[2] / 2.0, body[1] + body[3] / 2.0 - 10.0);
+                ui.glyph(cx, cy - 20.0, 44.0, "folder", ui.accent, 0.5 * t);
+                ui.text(cx, cy + 36.0, "Empty folder", 13.0, false, ink, 0.55 * t, Align::Center);
+            } else {
+                let lh = 30.0;
+                let n = rows.len() + usize::from(*more > 0);
+                let area = widgets::scroll_area(ui, body, n as f32 * lh + 8.0, scroll);
+                for i in area.rows(lh, n) {
+                    let y = area.y(4.0 + i as f32 * lh);
+                    if i % 2 == 1 {
+                        ui.fill([body[0], y, body[2] - widgets::BAR_ZONE, lh], 6.0, ink, 0.035 * t);
+                    }
+                    let Some(r) = rows.get(i) else {
+                        ui.text(body[0] + 14.0, y + 20.0, &chebrium::i18n::trf("… and {} more", &[more.to_string()]), 12.5, false, ink, 0.55 * t, Align::Left);
+                        continue;
+                    };
+                    let tint = if r.is_dir { ui.accent } else { r.kind.tint(ui.accent) };
+                    ui.glyph(body[0] + 24.0, y + lh / 2.0, 17.0, if r.is_dir { "folder" } else { r.kind.icon() }, tint, t);
+                    let right = body[0] + body[2] - widgets::BAR_ZONE - 12.0;
+                    if !r.is_dir {
+                        ui.text_raw(right, y + 20.0, &fsops::human_size(r.size), 12.0, false, ink, 0.5 * t, Align::Right);
+                    }
+                    let name = fit(ui, &r.name, 13.5, false, body[2] - 140.0 - widgets::BAR_ZONE);
+                    ui.text_raw(body[0] + 46.0, y + 20.0, &name, 13.5, r.is_dir, ink, 0.9 * t, Align::Left);
+                }
+                area.end(ui);
+            }
         }
         Some(Preview { text: Some(lines), .. }) => {
             let lh = 17.0;
