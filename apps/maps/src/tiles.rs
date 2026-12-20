@@ -233,8 +233,10 @@ impl Drop for Tiles {
     }
 }
 
-/// Tiles one download takes at once (over one connection).
-const BATCH: usize = 8;
+/// Tiles one download takes at once (over one connection), and how many of them go in parallel on it. (The tile servers
+/// ask for no more than two connections: two downloaders, each with one.)
+const BATCH: usize = 16;
+const PARALLEL: usize = 8;
 
 fn worker(shared: Arc<Shared>, tx: Sender<Done>, waker: Arc<Mutex<Option<chebrium::app::Waker>>>, source: Source, net: bool) {
     let wake = || {
@@ -269,19 +271,15 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, waker: Arc<Mutex<Option<chebriu
             }
         };
         if net {
-            let done = download(source, &keys);
-            let mut q = shared.q.lock().unwrap();
-            for (k, _) in &done {
-                q.busy.remove(k);
-            }
-            drop(q);
-            for (k, r) in done {
+            // each tile goes to the map as soon as it is there, not when the last of its batch is
+            download(source, &keys, |k, r| {
+                shared.q.lock().unwrap().busy.remove(&k);
                 let _ = tx.send(match r {
                     Ok(t) => Done::Tile(k, t),
                     Err(e) => Done::Failed(k, e),
                 });
-            }
-            wake();
+                wake();
+            });
             continue;
         }
         let key = keys[0];
@@ -303,29 +301,28 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, waker: Arc<Mutex<Option<chebriu
     }
 }
 
-/// Download several tiles together (one connection), keep them on disk; an old copy stands in for a failed one.
-fn download(source: Source, keys: &[Key]) -> Vec<(Key, Result<Tile, String>)> {
+/// Download several tiles together (one connection), keep them on disk; an old copy stands in for a failed one. `done` is
+/// called for each tile when it has come.
+fn download(source: Source, keys: &[Key], mut done: impl FnMut(Key, Result<Tile, String>)) {
     if source == Source::Fake {
-        return keys.iter().map(|&k| (k, Ok(fake_tile(k)))).collect();
+        keys.iter().for_each(|&k| done(k, Ok(fake_tile(k))));
+        return;
     }
     let urls: Vec<String> = keys.iter().map(|k| format!("{TILE_URL}/{}/{}/{}.png", k.0, k.1, k.2)).collect();
-    let got = net::fetch_many(&urls, Duration::from_secs(30));
-    keys.iter()
-        .zip(got)
-        .map(|(&k, r)| {
-            let path = cache_path(k);
-            let t = match r {
-                Ok(bytes) => decode(&bytes).inspect(|_| {
-                    let _ = net::write_atomic(&path, &bytes);
-                }),
-                Err(e) => match std::fs::read(&path) {
-                    Ok(bytes) => decode(&bytes),
-                    Err(_) => Err(e.msg),
-                },
-            };
-            (k, t)
-        })
-        .collect()
+    net::fetch_stream(&urls, Duration::from_secs(30), PARALLEL, |i, r| {
+        let k = keys[i];
+        let path = cache_path(k);
+        let t = match r {
+            Ok(bytes) => decode(&bytes).inspect(|_| {
+                let _ = net::write_atomic(&path, &bytes);
+            }),
+            Err(e) => match std::fs::read(&path) {
+                Ok(bytes) => decode(&bytes),
+                Err(_) => Err(e.msg),
+            },
+        };
+        done(k, t);
+    });
 }
 
 pub fn cache_path(k: Key) -> PathBuf {

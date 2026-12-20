@@ -20,6 +20,8 @@ struct Rig {
     host: Host,
     dark: bool,
     buf: Vec<u8>,
+    /// device pixels per logical one (`TMP_SCALE=2.5` for pictures of real HiDPI quality)
+    scale: f32,
 }
 
 impl Rig {
@@ -38,17 +40,19 @@ impl Rig {
         app.debounce = Duration::ZERO;
         let mut host = Host::default();
         host.appearance.decor = Decor::Mac;
-        host.scale = 1.0;
-        let mut r = Rig { _one: one, app, state: State::default(), gfx: Gfx::new(), host, dark, buf: Vec::new() };
+        let scale = std::env::var("TMP_SCALE").ok().and_then(|s| s.parse::<f32>().ok()).unwrap_or(1.0);
+        host.scale = scale;
+        let mut r = Rig { _one: one, app, state: State::default(), gfx: Gfx::new(), host, dark, buf: Vec::new(), scale };
         r.frame();
         r
     }
 
     fn frame(&mut self) {
-        let mut buf = vec![0u8; W * H * 4];
+        let (pw, ph) = ((W as f32 * self.scale) as usize, (H as f32 * self.scale) as usize);
+        let mut buf = vec![0u8; pw * ph * 4];
         {
-            let mut canvas = Canvas::new(&mut buf, W, H);
-            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+            let mut canvas = Canvas::new(&mut buf, pw, ph);
+            let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx).scaled(self.scale);
             let dt = self.state.begin_frame();
             let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(self.dark, [0.23, 0.55, 1.0]), dt);
             self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
@@ -86,13 +90,14 @@ impl Rig {
         let dir = std::env::var("TMP_SHOT_DIR").ok().or_else(|| std::env::var("TMP_SHOT").ok().map(|p| std::path::Path::new(&p).parent().map(|d| d.display().to_string()).unwrap_or_default()));
         if let Some(dir) = dir {
             let path = std::path::Path::new(&dir).join(name);
-            image::save_buffer(&path, &self.rgba(), W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+            image::save_buffer(&path, &self.rgba(), (W as f32 * self.scale) as u32, (H as f32 * self.scale) as u32, image::ColorType::Rgba8).unwrap();
             eprintln!("saved {}", path.display());
         }
     }
 
     fn pixel(&self, x: usize, y: usize) -> [u8; 3] {
-        let i = (y * W + x) * 4;
+        let pw = (W as f32 * self.scale) as usize;
+        let i = ((y as f32 * self.scale) as usize * pw + (x as f32 * self.scale) as usize) * 4;
         [self.buf[i + 2], self.buf[i + 1], self.buf[i]]
     }
 }
@@ -430,4 +435,85 @@ fn the_card_draws_the_flat_map_like_the_processor() {
     let close = cpu.chunks_exact(4).zip(px.chunks_exact(4)).filter(|(a, b)| (0..3).all(|c| (a[c] as i32 - b[c] as i32).abs() <= 24)).count();
     let share = close as f64 / (W * H) as f64;
     assert!(share > 0.85, "{:.2} of the pixels agree", share);
+}
+
+#[test]
+fn a_place_is_added_by_a_click_named_changed_listed_and_deleted() {
+    let mut r = Rig::new(false);
+    let dir = std::env::temp_dir().join(format!("memrium-maps-places-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("my-map.json");
+    r.app.mine = mydata::Mine::load(file.clone());
+    r.frames(2);
+    // "P" starts adding: the next click on the map is the place
+    r.app.key(Key::Char('p'), KeyMods::default(), &mut r.host);
+    assert!(r.app.adding);
+    r.click([400.0, 400.0]);
+    assert!(!r.app.adding);
+    assert_eq!(r.app.mine.places().len(), 1);
+    let id = r.app.picked;
+    assert_ne!(id, 0);
+    let spot = r.app.mine.get(id).unwrap().clone();
+    // (the click was at the window's centre, so the place is near the view's centre)
+    let (clon, clat) = r.app.cam.lonlat();
+    assert!((spot.lon - clon).abs() < 0.01 && (spot.lat - clat).abs() < 0.01, "{spot:?} {clon} {clat}");
+    r.frames(2);
+    r.shot("maps-place-card.png");
+    // typing the name: the field has the focus at once
+    for c in "Home".chars() {
+        r.state.key(Key::Char(c), KeyMods::default());
+        r.frame();
+    }
+    r.state.key(Key::Enter, KeyMods::default());
+    r.frames(2);
+    assert_eq!(r.app.mine.get(id).unwrap().name, "Home");
+    // a colour and a picture on the card
+    let card = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).spot.expect("the card is open");
+    // (the colour row is the fourth from the top: 16 pad + 36 + 10 + 32 + 10 + 34 + 10 + 15)
+    r.click([card[0] + card[2] - 16.0 - 11.0, card[1] + 16.0 + 36.0 + 10.0 + 32.0 + 10.0 + 34.0 + 10.0 + 15.0]);
+    assert_eq!(r.app.mine.get(id).unwrap().colour, "pink");
+    // the marker is on the map and a press on it chooses the place
+    r.app.picked = 0;
+    r.frames(2);
+    let l = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app);
+    let marker = l.markers.iter().find(|m| m.0 == id).expect("a marker").1;
+    r.click([marker[0] + marker[2] / 2.0, marker[1] + 10.0]);
+    assert_eq!(r.app.picked, id);
+    r.shot("maps-place-marker.png");
+    // the list shows it, and a press on its row flies there
+    r.app.picked = 0;
+    r.app.places_open = true;
+    r.frames(3);
+    r.shot("maps-places-list.png");
+    let list = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).list.expect("the list is open");
+    r.click([list[0] + 100.0, list[1] + 46.0 + 20.0]);
+    assert_eq!(r.app.picked, id);
+    assert!(!r.app.places_open);
+    // it is written to its file, in the format that says its version
+    r.app.mine.flush();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"version\": 1") && text.contains("\"Home\"") && text.contains("\"pink\""), "{text}");
+    // Delete on the card removes it
+    r.frames(2);
+    let card = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).spot.unwrap();
+    r.click([card[0] + card[2] - 16.0 - 30.0, card[1] + card[3] - 16.0 - 17.0]);
+    assert!(r.app.mine.places().is_empty(), "{:?}", r.app.mine.places());
+    assert_eq!(r.app.picked, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_pin_of_a_search_result_can_be_kept_as_a_place() {
+    let mut r = Rig::new(true);
+    r.app.pin = Some((r.app.cam.center, "Maidan".into()));
+    r.frames(2);
+    let b = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).pin_btn.expect("the pin has a button");
+    r.click([b[0] + 14.0, b[1] + 12.0]);
+    assert!(r.app.pin.is_none());
+    assert_eq!(r.app.mine.places().len(), 1);
+    assert_eq!(r.app.mine.places()[0].name, "Maidan");
+    // (a named place does not ask for its name again)
+    assert!(!r.app.focus_name);
+    r.frames(2);
+    r.shot("maps-place-card-dark.png");
 }

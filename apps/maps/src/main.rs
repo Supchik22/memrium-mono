@@ -12,10 +12,12 @@ mod geo;
 mod gpu;
 mod ground;
 mod mesh;
+mod mydata;
 mod net;
 mod osm;
 mod overlay;
 mod pick;
+mod places;
 mod render;
 mod search;
 mod settings;
@@ -162,6 +164,16 @@ pub struct Maps {
     focus_search: bool,
     /// a chosen place, marked with a pin
     pin: Option<([f64; 2], String)>,
+    /// the person's own places (and, later, routes)
+    pub(crate) mine: mydata::Mine,
+    /// the next click on the map adds a place
+    pub(crate) adding: bool,
+    pub(crate) places_open: bool,
+    pub(crate) places_scroll: f32,
+    /// the saved place whose card is open (0: none)
+    pub(crate) picked: u64,
+    /// the card just opened for a new place: its name is typed at once
+    pub(crate) focus_name: bool,
     frame: Option<render::Frame>,
     pic: Option<Arc<Pic>>,
     frame_key: Option<FrameKey>,
@@ -237,6 +249,12 @@ impl Maps {
             search_editing: false,
             focus_search: false,
             pin: None,
+            mine: mydata::Mine::default(),
+            adding: false,
+            places_open: false,
+            places_scroll: 0.0,
+            picked: 0,
+            focus_name: false,
             frame: None,
             pic: None,
             frame_key: None,
@@ -320,6 +338,24 @@ impl Maps {
         let dip = (dist_px / w as f64).max(1.0).log2().min(8.0);
         self.fly = Some(Fly { from: self.cam, to_center: to, to_zoom: zoom.clamp(camera::MIN_ZOOM, camera::MAX_ZOOM), t: 0.0, dip });
         self.glide = [0.0; 2];
+    }
+
+    /// A place of the person's own at `at` (Mercator), its card open with the name ready to be typed.
+    fn add_place(&mut self, at: [f64; 2], name: &str) {
+        let (lon, lat) = geo::to_lonlat(geo::normalise(at));
+        self.adding = false;
+        if let Some(id) = self.mine.add(lon, lat, name) {
+            self.picked = id;
+            self.selected = 0;
+            self.focus_name = name.is_empty();
+        }
+    }
+
+    /// The place just found, kept among the person's own.
+    fn save_pin(&mut self) {
+        if let Some((at, name)) = self.pin.take() {
+            self.add_place(at, &name);
+        }
     }
 
     fn choose_place(&mut self, p: &search::Place) {
@@ -433,7 +469,11 @@ impl Maps {
             self.wheel = 0.0;
             self.smooth = [0.0; 2];
         }
-        if ui.click && on_map && !resizing {
+        if ui.click && on_map && !resizing && self.adding {
+            if let Some(at) = View::new(self.cam, w, h, 1.0).screen_to_merc(m[0] as f64, m[1] as f64) {
+                self.add_place(at, "");
+            }
+        } else if ui.click && on_map && !resizing {
             if ui.double {
                 self.zoom_by(1.0, Some([m[0] as f64, m[1] as f64]));
             }
@@ -480,6 +520,9 @@ impl Maps {
                 if d.moved <= 4.0 && !ui.double && self.three_d {
                     let under = self.pick(m);
                     self.selected = if under != 0 && self.selected != under { under } else { 0 };
+                    if self.selected != 0 {
+                        self.picked = 0;
+                    }
                 }
             }
         }
@@ -617,6 +660,9 @@ impl App for Maps {
                 Item::new(7, "Dark Map").checked(self.dark_map),
                 Item::sep(),
                 Item::new(8, "Search").key("Ctrl+F"),
+                Item::sep(),
+                Item::new(9, "Add Place").key("P").checked(self.adding),
+                Item::new(10, "My Places").key("B").checked(self.places_open),
             ],
         )]
     }
@@ -631,6 +677,8 @@ impl App for Maps {
             6 => self.buildings_on = !self.buildings_on,
             7 => self.dark_map = !self.dark_map,
             8 => self.focus_search = true,
+            9 => self.adding = !self.adding,
+            10 => self.places_open = !self.places_open,
             _ => {}
         }
         host.redraw = true;
@@ -702,6 +750,8 @@ impl App for Maps {
             Key::Char('f') if mods.ctrl => self.focus_search = true,
             Key::Char('/') => self.focus_search = true,
             Key::Char('l') => self.layers_open = !self.layers_open,
+            Key::Char('p') => self.adding = !self.adding,
+            Key::Char('b') => self.places_open = !self.places_open,
             Key::Char('q') if mods.ctrl => host.quit = true,
             Key::Left if mods.shift || mods.ctrl => self.turn_by(-15.0, 0.0),
             Key::Right if mods.shift || mods.ctrl => self.turn_by(15.0, 0.0),
@@ -712,7 +762,13 @@ impl App for Maps {
             Key::Up => pan(self, 0.0, step),
             Key::Down => pan(self, 0.0, -step),
             Key::Esc => {
-                if self.layers_open {
+                if self.adding {
+                    self.adding = false;
+                } else if self.places_open {
+                    self.places_open = false;
+                } else if self.picked != 0 {
+                    self.picked = 0;
+                } else if self.layers_open {
                     self.layers_open = false;
                 } else if self.results_open {
                     self.results_open = false;
@@ -803,6 +859,7 @@ impl App for Maps {
         if moving || ui.click || !self.layers_pop.at_rest() || loading {
             host.redraw = true;
         }
+        self.mine.flush();
         // remember the view once it rests
         if self.persist && !moving {
             let now = self.current_saved();
@@ -828,6 +885,7 @@ fn main() {
     let saved = settings::load();
     let tile_source = if std::env::var_os("MEMRIUM_MAPS_FAKE").is_some() { tiles::Source::Fake } else { tiles::Source::Osm };
     let building_source = if tile_source == tiles::Source::Fake { buildings::Source::Fake } else { buildings::Source::Overpass };
-    let maps = Maps::new(tile_source, building_source, saved);
+    let mut maps = Maps::new(tile_source, building_source, saved);
+    maps.mine = mydata::Mine::load(mydata::path());
     app::run(Config::new("Memrium Maps", "memrium-maps").size(1200, 800).min_size(560, 420).decorations(Decorations::Client), maps);
 }
