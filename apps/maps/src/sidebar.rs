@@ -64,7 +64,7 @@ fn paper(ui: &Ui<'_>) -> [f32; 3] {
 
 fn background(ui: &mut Ui<'_>, m: &Maps, r: [f32; 4]) {
     if m.glass_side {
-        panel(ui, r, 18.0);
+        crate::overlay::glass_panel(ui, r, 18.0);
     } else {
         let p = paper(ui);
         let ink = ui.ink;

@@ -108,9 +108,17 @@ impl Layout {
     }
 }
 
-/// A glass panel over the map with a faint wash of paper, so text on it reads over any map. No shadow round it: the
-/// map is the ground and the glass lies on it (a painter without glass gets the plain one).
+/// A flat backing for a control on the map: paper at a high opacity with a hairline rim, no glass, no shadow (so the
+/// controls read at once over any map and do not compete with it).
 pub fn panel(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
+    let ink = ui.ink;
+    let paper = if ui.dark { [0.10, 0.11, 0.13] } else { [1.0, 1.0, 1.0] };
+    ui.fill(r, radius, paper, if ui.dark { 0.88 } else { 0.92 });
+    ui.ring(r, radius, 1.0, ink, if ui.dark { 0.12 } else { 0.08 });
+}
+
+/// The glass kind (the glass sidebar uses it): the map shows through, blurred, with a faint wash of paper. No shadow.
+pub fn glass_panel(ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
     let paper = if ui.dark { [0.08, 0.09, 0.11] } else { [1.0, 1.0, 1.0] };
     if ui.bare_glass(r, radius, 1.0) {
         ui.fill(r, radius, paper, if ui.dark { 0.12 } else { 0.18 });
