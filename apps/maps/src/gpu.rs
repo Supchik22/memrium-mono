@@ -352,7 +352,7 @@ impl State {
                 if let Some(e) = self.textures.get_mut(k) {
                     e.used = frame;
                 } else {
-                    let tex = upload_texture(gpu, &tile.px, crate::tiles::SIDE as u32);
+                    let tex = upload_texture(gpu, &tile.px, tile.side as u32);
                     let bind = tile_bind(device, &self.p.tile_layout, &tex, &self.tile_sampler);
                     self.textures.insert(*k, GpuTex { bind, used: frame });
                 }

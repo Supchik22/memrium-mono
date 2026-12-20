@@ -204,7 +204,10 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
     let pressed_on_ui = ui.click && l.hit(ui.mouse, m);
     m.last_mouse = ui.mouse;
 
-    // ---- the places saved on the map, then the one just found
+    // ---- the names on the map, then the places saved on it, then the one just found
+    let mut names = std::mem::take(&mut m.labels);
+    names.draw(ui, m, host.scale);
+    m.labels = names;
     places::draw_markers(ui, m, l);
     if let Some((pm, name)) = m.pin.clone() {
         let v = View::new(m.cam, w as f64, h as f64, 1.0);

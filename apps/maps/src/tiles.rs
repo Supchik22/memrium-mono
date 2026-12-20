@@ -22,10 +22,24 @@ const NET_WORKERS: usize = 2;
 const DISK_WORKERS: usize = 2;
 const TILE_URL: &str = "https://tile.openstreetmap.org";
 
-/// A decoded tile: 256 x 256 opaque pixels, `0xAARRGGBB` (BGRA bytes in memory).
+/// A decoded tile: `side` x `side` opaque pixels (256 for a picture from OSM, more for one drawn here), `0xAARRGGBB`
+/// (BGRA bytes in memory).
 pub struct Tile {
     pub px: Vec<u32>,
+    pub side: usize,
+    /// drawn in the dark look (our own tiles are drawn in the look that was asked; a picture from OSM is turned over later)
+    pub night: bool,
 }
+
+impl Tile {
+    /// A 256-pixel tile.
+    pub fn plain(px: Vec<u32>) -> Tile {
+        Tile { px, side: SIDE, night: false }
+    }
+}
+
+/// The look our own tiles are being drawn in just now (the workers read it).
+pub static NIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Where tiles come from.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -34,6 +48,8 @@ pub enum Source {
     Osm,
     /// drawn here (tests and demos without network)
     Fake,
+    /// our own map: vector tiles (`vector.rs`) drawn in our style (`style.rs`)
+    Vector,
 }
 
 /// The tiles one frame may use, at hand without locking.
@@ -115,7 +131,9 @@ impl Tiles {
             return;
         }
         self.started = true;
-        for i in 0..DISK_WORKERS + NET_WORKERS {
+        // (vector tiles come from a server that has no limit of two: more of them at once)
+        let nets = if self.source == Source::Vector { 6 } else { NET_WORKERS };
+        for i in 0..DISK_WORKERS + nets {
             let (shared, tx, waker, source) = (self.shared.clone(), self.tx.clone(), self.waker.clone(), self.source);
             let net = i >= DISK_WORKERS;
             std::thread::Builder::new()
@@ -174,9 +192,18 @@ impl Tiles {
 
     /// What a frame can draw from, in the dark or light look.
     pub fn snapshot(&mut self, dark: bool) -> Snapshot {
+        if self.source == Source::Vector {
+            // our tiles are drawn in the look that is on: when it changes they are drawn again (from the disk, quickly)
+            NIGHT.store(dark, std::sync::atomic::Ordering::Relaxed);
+            let before = self.mem.len();
+            self.mem.retain(|_, e| e.light.night == dark);
+            if self.mem.len() != before {
+                self.version += 1;
+            }
+        }
         let mut s = HashMap::with_capacity(self.mem.len());
         for (k, e) in self.mem.iter_mut() {
-            let t = if dark { e.dark.get_or_insert_with(|| Arc::new(darken(&e.light))).clone() } else { e.light.clone() };
+            let t = if dark && self.source != Source::Vector { e.dark.get_or_insert_with(|| Arc::new(darken(&e.light))).clone() } else { e.light.clone() };
             s.insert(*k, t);
         }
         s
@@ -253,7 +280,7 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, waker: Arc<Mutex<Option<chebriu
                     return;
                 }
                 let mut keys = Vec::new();
-                while keys.len() < if net { BATCH } else { 1 } {
+                while keys.len() < if net && source != Source::Vector { BATCH } else { 1 } {
                     let next = if net { q.net.pop_front() } else { q.disk.pop_front() };
                     let Some(k) = next else { break };
                     if net && !q.wanted.contains(&k) {
@@ -286,7 +313,7 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, waker: Arc<Mutex<Option<chebriu
         let done = match load(source, key, false) {
             Ok(t) => Done::Tile(key, t),
             // not on disk, or old: hand it to a downloader (it stays busy meanwhile)
-            Err(_) if source == Source::Osm => {
+            Err(_) if source == Source::Osm || source == Source::Vector => {
                 let mut q = shared.q.lock().unwrap();
                 q.net.push_back(key);
                 drop(q);
@@ -308,6 +335,10 @@ fn download(source: Source, keys: &[Key], mut done: impl FnMut(Key, Result<Tile,
         keys.iter().for_each(|&k| done(k, Ok(fake_tile(k))));
         return;
     }
+    if source == Source::Vector {
+        keys.iter().for_each(|&k| done(k, load(source, k, true)));
+        return;
+    }
     let urls: Vec<String> = keys.iter().map(|k| format!("{TILE_URL}/{}/{}/{}.png", k.0, k.1, k.2)).collect();
     net::fetch_stream(&urls, Duration::from_secs(30), PARALLEL, |i, r| {
         let k = keys[i];
@@ -325,6 +356,11 @@ fn download(source: Source, keys: &[Key], mut done: impl FnMut(Key, Result<Tile,
     });
 }
 
+#[cfg(test)]
+pub fn load_for_test(source: Source, k: Key) -> Result<Tile, String> {
+    load(source, k, false)
+}
+
 pub fn cache_path(k: Key) -> PathBuf {
     net::cache_root().join("tiles").join(k.0.to_string()).join(k.1.to_string()).join(format!("{}.png", k.2))
 }
@@ -333,6 +369,12 @@ pub fn cache_path(k: Key) -> PathBuf {
 fn load(source: Source, k: Key, download: bool) -> Result<Tile, String> {
     if source == Source::Fake {
         return Ok(fake_tile(k));
+    }
+    if source == Source::Vector {
+        // the data of the deepest tile the server has that covers this one, drawn into its part of it
+        let (pk, win) = crate::vector::parent_of(k);
+        let v = crate::vector::load(pk, download).map_err(|e| e.msg)?;
+        return Ok(crate::style::tile(k, &v, win, NIGHT.load(std::sync::atomic::Ordering::Relaxed)));
     }
     let path = cache_path(k);
     let age = net::age(&path);
@@ -361,7 +403,7 @@ pub fn decode(bytes: &[u8]) -> Result<Tile, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
     let img = if img.width() as usize != SIDE || img.height() as usize != SIDE { image::imageops::resize(&img, SIDE as u32, SIDE as u32, image::imageops::FilterType::Triangle) } else { img };
     let px = img.pixels().map(|p| pack(p[0], p[1], p[2])).collect();
-    Ok(Tile { px })
+    Ok(Tile::plain(px))
 }
 
 #[inline]
@@ -385,7 +427,7 @@ pub fn darken(t: &Tile) -> Tile {
             pack(f(r), f(g), f(b).saturating_add(6))
         })
         .collect();
-    Tile { px }
+    Tile { px, side: t.side, night: t.night }
 }
 
 /// The made-up city's street grid: one street every 2^-17 of the world (about 300 m at the equator).
@@ -487,7 +529,7 @@ pub fn fake_tile(k: Key) -> Tile {
             px[j * SIDE + i] = pack(c[0], c[1], c[2]);
         }
     }
-    Tile { px }
+    Tile::plain(px)
 }
 
 pub fn hash(a: i64, b: i64) -> u64 {

@@ -171,14 +171,17 @@ fn scale_px(c: u32, k: f32) -> u32 {
 /// Bilinear sample of a tile at texel coordinates (0..256, texel centres at +0.5), clamped at the edges.
 #[inline]
 fn bilinear(t: &Tile, x: f32, y: f32) -> u32 {
-    let (x, y) = (x - 0.5, y - 0.5);
+    // (a sharper tile has more texels in the same 0..256)
+    let up = t.side as f32 / SIDE as f32;
+    let (x, y) = (x * up - 0.5, y * up - 0.5);
     let (fx, fy) = (floor32(x), floor32(y));
     let (wx, wy) = (((x - fx as f32) * 256.0) as u32, ((y - fy as f32) * 256.0) as u32);
-    let max = SIDE as i32 - 1;
+    let side = t.side;
+    let max = side as i32 - 1;
     let (x0, y0) = (fx.clamp(0, max) as usize, fy.clamp(0, max) as usize);
     let (x1, y1) = ((fx + 1).clamp(0, max) as usize, (fy + 1).clamp(0, max) as usize);
     let p = &t.px;
-    let (a, b, c, d) = (p[y0 * SIDE + x0], p[y0 * SIDE + x1], p[y1 * SIDE + x0], p[y1 * SIDE + x1]);
+    let (a, b, c, d) = (p[y0 * side + x0], p[y0 * side + x1], p[y1 * side + x0], p[y1 * side + x1]);
     let lerp = |a: u32, b: u32, w: u32| -> u32 {
         // two channels at a time (R and B, then G)
         let rb = ((a & 0x00FF_00FF) * (256 - w) + (b & 0x00FF_00FF) * w) >> 8 & 0x00FF_00FF;
@@ -275,7 +278,7 @@ fn ground_row(s: &Scene, j: usize, out: &mut [u32], notes: &mut TileNotes) {
             Some((t, k, ox, oy)) => {
                 let (mut lx, mut ly) = ((ox + fx as f32) * k, (oy + fy as f32) * k);
                 let (sx, sy) = ((dtx as f32) * k, (dty as f32) * k);
-                if crisp && k == 1.0 {
+                if crisp && k == 1.0 && t.side == SIDE {
                     for o in span.iter_mut() {
                         *o = t.px[(ly as usize).min(SIDE - 1) * SIDE + (lx as usize).min(SIDE - 1)];
                         lx += sx;

@@ -295,9 +295,34 @@ pub fn load_bytes(k: Key, allow_net: bool) -> Result<Vec<u8>, net::NetError> {
     }
 }
 
-/// A tile, decoded.
-pub fn load(k: Key, allow_net: bool) -> Result<VTile, net::NetError> {
-    decode(&load_bytes(k, allow_net)?).map_err(|e| net::NetError { msg: e, busy: false })
+/// The tiles decoded lately, for what is drawn from them on the screen (the names): the most recent ones.
+static RECENT: Mutex<Vec<(Key, Arc<VTile>)>> = Mutex::new(Vec::new());
+const RECENT_CAP: usize = 96;
+
+/// A tile, decoded (and kept among the recent ones: `peek`).
+pub fn load(k: Key, allow_net: bool) -> Result<Arc<VTile>, net::NetError> {
+    if let Some(t) = peek(k) {
+        return Ok(t);
+    }
+    let t = Arc::new(decode(&load_bytes(k, allow_net)?).map_err(|e| net::NetError { msg: e, busy: false })?);
+    let mut r = RECENT.lock().unwrap();
+    r.retain(|(key, _)| *key != k);
+    r.push((k, t.clone()));
+    if r.len() > RECENT_CAP {
+        r.remove(0);
+    }
+    Ok(t)
+}
+
+/// A tile that was decoded lately, if it still is among the recent ones.
+pub fn peek(k: Key) -> Option<Arc<VTile>> {
+    let mut r = RECENT.lock().unwrap();
+    let i = r.iter().position(|(key, _)| *key == k)?;
+    // (the one used moves to the back: it goes last)
+    let item = r.remove(i);
+    let t = item.1.clone();
+    r.push(item);
+    Some(t)
 }
 
 /// The tile of zoom `z` that covers what tile `k` covers when the server has no tiles that deep, and where in it

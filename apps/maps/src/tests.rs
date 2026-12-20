@@ -517,3 +517,27 @@ fn the_pin_of_a_search_result_can_be_kept_as_a_place() {
     r.frames(2);
     r.shot("maps-place-card-dark.png");
 }
+
+/// Our own map, from the vector tiles on the disk (read once with `style::tests::kyiv_in_both_looks`), with the names:
+/// the middle of Kyiv in both looks. `TMP_SCALE=2.5` for a sharp screen.
+#[test]
+#[ignore]
+fn the_own_vector_map_with_names_in_both_looks() {
+    let real = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap().join(".cache");
+    for (dark, zoom) in [(false, 16.3), (true, 16.3), (false, 14.2), (false, 17.6)] {
+        let mut r = Rig::new(dark);
+        std::env::set_var("XDG_CACHE_HOME", &real);
+        r.app.tiles = tiles::Tiles::new(tiles::Source::Vector);
+        r.app.tiles.sync = true;
+        r.app.cam = camera::Camera::new(30.5234, 50.4501, zoom);
+        r.app.zoom_goal = zoom;
+        // (the frame the rig drew before is kept for a view that has not changed: this one has other tiles)
+        r.app.tiles.version = 1000;
+        r.app.dark_map = true;
+        r.frames(3);
+        let (cx, cy) = geo::tile_of(geo::to_merc(30.5234, 50.4501), 16);
+        eprintln!("cam {:?} zoom {} goal {}; direct load of (16,{cx},{cy}): {:?}", r.app.cam.lonlat(), r.app.cam.zoom, r.app.zoom_goal, tiles::load_for_test(tiles::Source::Vector, (16, cx, cy)).map(|t| t.side));
+        eprintln!("tiles in memory: {}, last error: {:?}, cache {:?}", r.app.tiles.len(), r.app.tiles.last_error, crate::net::cache_root());
+        r.shot(&format!("maps-vector-{}-z{}.png", if dark { "dark" } else { "light" }, zoom as u32));
+    }
+}

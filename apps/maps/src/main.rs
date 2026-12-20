@@ -9,6 +9,7 @@
 mod buildings;
 mod camera;
 mod geo;
+mod labels;
 mod gpu;
 mod ground;
 mod mesh;
@@ -24,6 +25,7 @@ mod route;
 mod search;
 mod settings;
 mod terrain;
+mod style;
 mod tiles;
 mod vector;
 mod card;
@@ -158,6 +160,7 @@ pub struct Maps {
     elev_known: bool,
     /// device px per logical px of the window
     card_scale: f32,
+    pub labels: labels::Labels,
     pub store: buildings::Store,
     search: search::Search,
     query: String,
@@ -208,6 +211,10 @@ pub struct Maps {
 }
 
 impl Maps {
+    pub fn tile_source(&self) -> tiles::Source {
+        self.tiles.source
+    }
+
     pub fn new(tile_source: tiles::Source, building_source: buildings::Source, saved: settings::Saved) -> Maps {
         let mut cam = Camera::new(saved.lon, saved.lat, saved.zoom);
         cam.bearing = saved.bearing;
@@ -244,6 +251,7 @@ impl Maps {
             elev: 0.0,
             elev_known: false,
             card_scale: 1.0,
+            labels: labels::Labels::default(),
             store: buildings::Store::new(building_source),
             search: search::Search::new(),
             query: String::new(),
@@ -886,7 +894,7 @@ impl Maps {
 
 fn main() {
     let saved = settings::load();
-    let tile_source = if std::env::var_os("MEMRIUM_MAPS_FAKE").is_some() { tiles::Source::Fake } else { tiles::Source::Osm };
+    let tile_source = if std::env::var_os("MEMRIUM_MAPS_FAKE").is_some() { tiles::Source::Fake } else if std::env::var_os("MEMRIUM_MAPS_RASTER").is_some() { tiles::Source::Osm } else { tiles::Source::Vector };
     let building_source = if tile_source == tiles::Source::Fake { buildings::Source::Fake } else { buildings::Source::Overpass };
     let mut maps = Maps::new(tile_source, building_source, saved);
     maps.mine = mydata::Mine::load(mydata::path());
