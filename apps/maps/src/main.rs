@@ -851,6 +851,10 @@ impl App for Maps {
     }
 
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        // the backings are squircles: corners smoothed (the theme's own setting, when it asks for less, is raised)
+        if chebrium::canvas::corner_smoothing() < 0.8 {
+            chebrium::canvas::set_corner_smoothing(0.85);
+        }
         // the map is the sheet right of the sidebar
         self.ox = if sidebar::rect(self, size).is_some() { sidebar::SIDE_W } else { 0.0 };
         self.size = [size[0] - self.ox, size[1]];

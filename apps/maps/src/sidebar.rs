@@ -94,7 +94,7 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &crate::overlay::
     // the button that closes it, or opens it again
     let b = l.side_btn;
     if l.side.is_none() {
-        panel(ui, b, b[3] / 2.0);
+        panel(ui, b, 11.0);
     }
     if round_button(ui, b[0] + b[2] / 2.0, b[1] + b[3] / 2.0, "panel-left", Round::ink(30.0).glyph(16.0).on(l.side.is_some())) {
         m.sidebar = !m.sidebar;
@@ -208,7 +208,7 @@ fn explore(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
             }
             let c = [x, y, w, 30.0];
             let hot = ui.hit(c);
-            ui.fill(c, 15.0, ink, if hot { 0.11 } else { 0.065 });
+            ui.fill(c, 10.0, ink, if hot { 0.11 } else { 0.065 });
             ui.glyph(c[0] + 16.0, c[1] + 15.0, 14.0, icon, accent, 0.95);
             ui.text_raw(c[0] + 30.0, c[1] + 19.5, &text, 12.5, false, ink, 0.88, Align::Left);
             if hot {
@@ -283,12 +283,12 @@ fn directions(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
         ui.fill(badge, 13.0, if which == 0 { accent } else { [0.9, 0.3, 0.28] }, 1.0);
         ui.text(badge[0] + 13.0, badge[1] + 18.0, if which == 0 { "A" } else { "B" }, 12.5, true, [1.0; 3], 1.0, Align::Center);
         let pill = [body[0] + 42.0, y, body[2] - 42.0 - 40.0, 34.0];
-        ui.fill(pill, 17.0, ink, 0.07);
+        ui.fill(pill, 11.0, ink, 0.07);
         let key = if which == 0 { "dir-from" } else { "dir-to" };
         let mut text = m.dir.texts[which as usize].clone();
         let f = [pill[0] + 6.0, pill[1] + 3.0, pill[2] - 12.0, pill[3] - 6.0];
         let before = text.clone();
-        ui.text_field(f, key, &mut text);
+        ui.text_field_bare(f, key, &mut text);
         if text != before {
             // (what was typed is not a place yet)
             if which == 0 {
@@ -485,7 +485,7 @@ pub fn markers(ui: &mut Ui<'_>, m: &Maps, side: Option<[f32; 4]>) {
 pub fn search_field(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, s: [f32; 4]) {
     let _ = host;
     let ink = ui.ink;
-    crate::overlay::panel(ui, s, s[3] / 2.0);
+    crate::overlay::panel(ui, s, 11.0);
     ui.glyph(s[0] + 18.0, s[1] + s[3] / 2.0, 15.0, "search", ink, 0.6);
     let field = [s[0] + 32.0, s[1] + 3.0, s[2] - 32.0 - if m.query.is_empty() { 8.0 } else { 34.0 }, s[3] - 6.0];
     if m.focus_search {
@@ -495,7 +495,7 @@ pub fn search_field(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, s: [f32; 4])
         ui.begin_edit("search", &m.query.clone());
     }
     let mut q = m.query.clone();
-    ui.text_field(field, "search", &mut q);
+    ui.text_field_bare(field, "search", &mut q);
     m.query = q;
     let editing = ui.edit_text("search").is_some();
     let dir_editing = [ui.edit_text("dir-from").is_some(), ui.edit_text("dir-to").is_some()];

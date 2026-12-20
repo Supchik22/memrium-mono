@@ -213,13 +213,13 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
 
     // ---- behind the window buttons
     if let Some(r) = l.lights.filter(|_| l.side.is_none()) {
-        panel(ui, r, r[3] / 2.0);
+        panel(ui, r, 11.0);
     }
     crate::sidebar::markers(ui, m, l.side);
     crate::sidebar::draw(ui, host, m, l);
     // ---- the toolbar: the menus (folded into one button) and the title, the search
     let t = l.title;
-    panel(ui, t, t[3] / 2.0);
+    panel(ui, t, 11.0);
     let menus = chebrium::app::App::menus(m);
     let used = chrome::header_menus(ui, host, &menus, t[0] + 6.0, t[1] + t[3] / 2.0, 0.0);
     let tx = t[0] + 6.0 + used.max(30.0) + 6.0;
@@ -230,10 +230,10 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
 
     // ---- 2D / 3D
     let r = l.mode;
-    panel(ui, r, r[3] / 2.0);
+    panel(ui, r, 11.0);
     let t = ui.ease(K_MODE, if m.three_d { 1.0 } else { 0.0 }, 16.0);
     let half = (r[2] - 4.0) / 2.0;
-    ui.fill([r[0] + 2.0 + t * half, r[1] + 2.0, half, r[3] - 4.0], (r[3] - 4.0) / 2.0, accent, 0.92);
+    ui.fill([r[0] + 2.0 + t * half, r[1] + 2.0, half, r[3] - 4.0], 9.0, accent, 0.92);
     for (i, label) in ["2D", "3D"].iter().enumerate() {
         let seg = [r[0] + 2.0 + i as f32 * half, r[1], half, r[3]];
         let on = (i == 1) == m.three_d;
@@ -270,7 +270,7 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
         }
     }
     let c = l.compass;
-    panel(ui, c, 18.0);
+    panel(ui, c, 12.0);
     let px = (36.0 * host.scale.max(1.0)).round() as u32;
     let key = (m.cam.bearing.rem_euclid(360.0) * 2.0).round() as i32;
     if m.compass.as_ref().is_none_or(|(k, d, p)| *k != key || *d != ui.dark || p.w != px) {
@@ -291,7 +291,7 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
         }
     }
     let z = l.zoom;
-    panel(ui, z, 18.0);
+    panel(ui, z, 14.0);
     if round_button(ui, z[0] + 18.0, z[1] + 19.0, "plus", Round::ink(32.0).glyph(17.0).enabled(m.zoom_goal < crate::camera::MAX_ZOOM)) {
         m.zoom_by(1.0, None);
     }
