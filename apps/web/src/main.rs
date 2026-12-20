@@ -1817,10 +1817,7 @@ impl App for Web {
             // (a page on a surface of its own cannot be blurred from here: glass over it would be see-through and unreadable)
             menu.solid = covered;
             // (in the header's colours, when asked for: the ground the bar has, written on as the header is)
-            menu.tint = self.tint.filter(|_| self.prefs.menu_follows).map(|base| {
-                let (colors, ink) = look::tinted(base);
-                (colors.bar, ink, !look::light(base))
-            });
+            menu.tint = self.tint.filter(|_| self.prefs.menu_follows).map(look::menu_ground);
             let out = menu.draw(ui, held, size);
             host.redraw = true;
             let marked = menu.marked.take();
@@ -2135,7 +2132,7 @@ mod window_tests {
     fn a_menu_can_follow_the_colours_of_the_header() {
         let mut r = Rig::new(false, Sheet::memrium());
         r.app.prefs_file = None;
-        r.app.prefs.header = "#1b2838".into();
+        r.app.prefs.header = std::env::var("MENU_HEADER").unwrap_or("#1b2838".into());
         r.app.prefs.menu_follows = true;
         r.app.apply_prefs();
         r.settle();

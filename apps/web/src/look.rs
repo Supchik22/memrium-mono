@@ -97,6 +97,18 @@ pub fn tinted(base: [f32; 3]) -> (Colors, [f32; 3]) {
     (Colors { frame, frame_alpha: 0.96, bar, glass: None }, ink)
 }
 
+/// The ground and ink of a menu for a header painted `base`: its hue, but quiet enough to read on. A bright or loud colour
+/// gives a pale sheet with dark writing, a dark one a deeper sheet with light writing; the colour itself would be a wall.
+/// Returns (ground, ink, ground is dark).
+pub fn menu_ground(base: [f32; 3]) -> ([f32; 3], [f32; 3], bool) {
+    let l = luma(base);
+    if l >= 0.45 {
+        (mix(base, [1.0; 3], 0.88), [0.1, 0.1, 0.12], false)
+    } else {
+        (mix(base, [0.0; 3], ((l - 0.1) * 2.2).clamp(0.0, 0.6)), [0.96, 0.96, 0.97], true)
+    }
+}
+
 /// `#rrggbb` (the `#` may be left out).
 pub fn parse_color(text: &str) -> Option<[f32; 3]> {
     let t = text.trim().trim_start_matches('#');
