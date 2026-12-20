@@ -53,6 +53,24 @@ pub fn light(c: [f32; 3]) -> bool {
     0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.6
 }
 
+fn luma(c: [f32; 3]) -> f32 {
+    0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+}
+
+/// `base` moved toward white (on a dark ground) or black (on a light one) until it differs in lightness from every colour
+/// in `from` by at least `least`: a tab in its page's colour that would melt into the bar or the tab in front stands out.
+pub fn apart(base: [f32; 3], from: &[[f32; 3]], least: f32) -> [f32; 3] {
+    let up = from.iter().map(|c| luma(*c)).sum::<f32>() / from.len().max(1) as f32 <= luma(base) + 0.02 || !light(from[0]);
+    let target = if up { [1.0; 3] } else { [0.0; 3] };
+    for step in 0..=14 {
+        let c = mix(base, target, step as f32 * 0.035);
+        if from.iter().all(|f| (luma(c) - luma(*f)).abs() >= least) {
+            return c;
+        }
+    }
+    mix(base, target, 0.5)
+}
+
 /// Writing follows the ground it is on, not the theme's light or dark: where the window's colour (a style file may fix it)
 /// is dark in a light theme, or the other way, the ink and the kind of controls are those of the ground.
 pub fn follow_ground(ui: &mut Ui<'_>, ground: [f32; 3]) {

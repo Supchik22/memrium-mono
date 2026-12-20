@@ -552,6 +552,7 @@ impl Tabs {
             let hov = over == Some(i);
             // (a tab behind may be in the colour its page asked for, and is written on to read on that)
             let page_tint = t.theme.filter(|_| self.page_colours && !front).map(|p| p.map(|v| v as f32 / 255.0));
+            let page_tint = page_tint.map(|base| crate::look::apart(base, &[c.frame, c.bar], 0.1));
             let ink = page_tint.map_or(usual_ink, |base| crate::look::tinted(base).1);
             // (icons and buttons take the ink of the ui: for this tab it is the one that reads on its colour)
             ui.ink = ink;
@@ -569,6 +570,7 @@ impl Tabs {
                 self.flares.draw(ui, [r[0], r[2]], STRIP, curve, scale, c.bar);
             } else if let Some(base) = page_tint {
                 // a tab behind, in the colour its page asked for (a little lighter under the pointer)
+                let base = crate::look::apart(base, &[c.frame, c.bar], 0.1);
                 let ground = if hov { [0, 1, 2].map(|k| base[k] + (if crate::look::light(base) { -0.06 } else { 0.08 })) } else { base };
                 ui.fill([r[0] + 3.0, r[1] + 1.0, r[2] - 6.0, r[3] - 6.0], ui.corner(8.0), ground, 1.0);
             } else {

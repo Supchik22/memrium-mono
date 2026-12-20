@@ -2134,7 +2134,7 @@ mod window_tests {
         r.app.prefs.page_tabs = true;
         r.app.apply_prefs();
         assert!(r.app.tabs.page_colours);
-        for (title, colour) in [("Steam", [27u8, 40, 56]), ("Chess", [49, 46, 43]), ("Docs", [250, 250, 250])] {
+        for (title, colour) in [("Steam", [13u8, 17, 23]), ("Chess", [16, 16, 18]), ("Docs", [250, 250, 250])] {
             let id = r.app.tabs.add();
             let t = r.app.tabs.get(id).unwrap();
             (t.title, t.uri, t.theme) = (title.into(), format!("https://{}.example/", title.to_lowercase()), Some(colour));
