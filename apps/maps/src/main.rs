@@ -28,6 +28,8 @@ mod terrain;
 mod style;
 mod tiles;
 mod vector;
+mod vmesh;
+mod earcut;
 mod card;
 #[cfg(test)]
 mod tests;
@@ -646,6 +648,7 @@ impl Maps {
 impl App for Maps {
     fn start(&mut self, waker: Waker) {
         self.tiles.set_waker(waker.clone());
+        vmesh::set_waker(waker.clone());
         self.terrain.set_waker(waker.clone());
         self.store.set_waker(waker.clone());
         self.search.set_waker(waker.clone());

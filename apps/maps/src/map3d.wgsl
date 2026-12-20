@@ -27,6 +27,8 @@ struct Globals {
     accent: vec4<f32>,
     // wire colour
     wire: vec4<f32>,
+    // the colours of the vector map (vmesh.rs)
+    pal: array<vec4<f32>, 48>,
 };
 
 struct Item {
@@ -335,4 +337,109 @@ fn fs_line(v: LineOut) -> @location(0) vec4<f32> {
     let d = length(v.world - g.eye.xyz);
     let a = v.alpha * (1.0 - smoothstep(g.fog.x * 0.6, g.fog.y * 0.8, d));
     return vec4<f32>(c * a, a);
+}
+
+
+// ---- the vector map: tiles drawn as shapes and lines, at the exact size they are shown
+// An item is a tile: `model` puts its 0..1 coordinates on the world (a scale and an offset), `extra.x` is the world
+// pixels per metre. Nothing is stretched, a road's width is worked out here from the zoom.
+
+struct VFillOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+};
+
+fn local_of(world: vec2<f32>) -> vec2<f32> {
+    return (world - it.model[3].xy) / it.model[0].x;
+}
+
+@vertex
+fn vs_vfill(@location(0) v: vec4<f32>) -> VFillOut {
+    var o: VFillOut;
+    let w = (it.model * vec4<f32>(v.xy, 0.0, 1.0)).xy;
+    o.pos = g.vp * vec4<f32>(w, 0.0, 1.0);
+    o.local = v.xy;
+    let c = g.pal[u32(v.z + 0.5)];
+    o.colour = vec4<f32>(c.rgb, v.w);
+    return o;
+}
+
+@fragment
+fn fs_vfill(v: VFillOut) -> @location(0) vec4<f32> {
+    // (what lies over the tile's edge belongs to the tile next to it)
+    if (v.local.x < 0.0 || v.local.y < 0.0 || v.local.x > 1.0 || v.local.y > 1.0) {
+        discard;
+    }
+    return vec4<f32>(v.colour.rgb * v.colour.a, v.colour.a);
+}
+
+struct VSegOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec2<f32>,
+    @location(1) pa: vec2<f32>,
+    @location(2) pb: vec2<f32>,
+    // half width, colour number, opacity, run so far (px)
+    @location(3) info: vec4<f32>,
+    // dash, gap (px)
+    @location(4) dash: vec2<f32>,
+};
+
+@vertex
+fn vs_vseg(@builtin(vertex_index) vi: u32, @location(0) ab: vec4<f32>, @location(1) p1: vec4<f32>, @location(2) p2: vec4<f32>) -> VSegOut {
+    var corners = array<vec2<f32>, 6>(vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0));
+    let c = corners[vi];
+    let pa = (it.model * vec4<f32>(ab.xy, 0.0, 1.0)).xy;
+    let pb = (it.model * vec4<f32>(ab.zw, 0.0, 1.0)).xy;
+    let scale = it.model[0].x;
+    let fill_w = max(p1.z * it.extra.x, p1.w);
+    var w = fill_w + p2.x;
+    var visible = 1.0;
+    // an outline is left out of a road too narrow to have one (a bridge keeps it)
+    if (p2.x > 0.0 && p2.x < 2.5 && fill_w < 2.0) {
+        visible = 0.0;
+    }
+    let hw = 0.5 * w;
+    let reach = hw + 1.0;
+    let d = pb - pa;
+    let len = max(length(d), 1e-4);
+    let dir = d / len;
+    let nrm = vec2<f32>(-dir.y, dir.x);
+    let xy = mix(pa, pb, c.x) + dir * (c.x * 2.0 - 1.0) * reach + nrm * c.y * reach;
+    var o: VSegOut;
+    o.pos = g.vp * vec4<f32>(xy, 0.0, 1.0);
+    if (visible < 0.5) {
+        o.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    }
+    o.world = xy;
+    o.pa = pa;
+    o.pb = pb;
+    o.info = vec4<f32>(hw, p1.y, p2.w, p1.x * scale);
+    o.dash = p2.yz;
+    return o;
+}
+
+@fragment
+fn fs_vseg(v: VSegOut) -> @location(0) vec4<f32> {
+    let l = local_of(v.world);
+    if (l.x < 0.0 || l.y < 0.0 || l.x > 1.0 || l.y > 1.0) {
+        discard;
+    }
+    let d = v.pb - v.pa;
+    let len = max(length(d), 1e-4);
+    let dir = d / len;
+    let t = clamp(dot(v.world - v.pa, dir), 0.0, len);
+    let dist = length(v.world - (v.pa + dir * t));
+    var a = clamp(v.info.x - dist + 0.5, 0.0, 1.0);
+    if (v.dash.x > 0.0) {
+        let run = v.info.w + t;
+        let cycle = v.dash.x + v.dash.y;
+        a = a * select(0.0, 1.0, run - floor(run / cycle) * cycle < v.dash.x);
+    }
+    if (a <= 0.0) {
+        discard;
+    }
+    let c = g.pal[u32(v.info.y + 0.5)];
+    let alpha = a * v.info.z;
+    return vec4<f32>(c.rgb * alpha, alpha);
 }

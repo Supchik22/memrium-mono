@@ -297,7 +297,7 @@ pub fn load_bytes(k: Key, allow_net: bool) -> Result<Vec<u8>, net::NetError> {
 
 /// The tiles decoded lately, for what is drawn from them on the screen (the names): the most recent ones.
 static RECENT: Mutex<Vec<(Key, Arc<VTile>)>> = Mutex::new(Vec::new());
-const RECENT_CAP: usize = 96;
+const RECENT_CAP: usize = 200;
 
 /// A tile, decoded (and kept among the recent ones: `peek`).
 pub fn load(k: Key, allow_net: bool) -> Result<Arc<VTile>, net::NetError> {

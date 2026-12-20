@@ -541,3 +541,30 @@ fn the_own_vector_map_with_names_in_both_looks() {
         r.shot(&format!("maps-vector-{}-z{}.png", if dark { "dark" } else { "light" }, zoom as u32));
     }
 }
+
+/// The flat map drawn from vector data by the card at several zooms and a turn (needs the card and the real cache).
+#[test]
+#[ignore]
+fn the_card_draws_the_vector_map_sharp_at_any_zoom_and_turn() {
+    let real = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap().join(".cache");
+    for (dark, zoom, bearing) in [(false, 16.3, 0.0), (true, 16.3, 0.0), (false, 18.4, 25.0), (false, 12.7, 0.0), (false, 19.6, 0.0)] {
+        let mut r = Rig::new(dark);
+        std::env::set_var("XDG_CACHE_HOME", &real);
+        r.host.gpu_layer = true;
+        r.app.tiles = tiles::Tiles::new(tiles::Source::Vector);
+        r.app.cam = camera::Camera::new(30.5234, 50.4501, zoom);
+        r.app.cam.bearing = bearing;
+        r.app.zoom_goal = zoom;
+        r.app.dark_map = true;
+        for _ in 0..60 {
+            r.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if vmesh::get((zoom.floor().min(14.0) as u8, geo::tile_of(geo::to_merc(30.5234, 50.4501), zoom.floor().min(14.0) as u8).0, geo::tile_of(geo::to_merc(30.5234, 50.4501), zoom.floor().min(14.0) as u8).1)).is_some() {
+                break;
+            }
+        }
+        r.frames(3);
+        let Some(px) = card_frame(&mut r) else { return };
+        save_rgba(&format!("maps-gpuvec-{}-z{}-b{}.png", if dark { "dark" } else { "light" }, zoom, bearing as u32), &px);
+    }
+}

@@ -4,7 +4,7 @@
 
 use crate::camera::View;
 use crate::ground::{self, Cell};
-use crate::gpu::{self, ChunkItem, Frame3d, Globals, GroundItem};
+use crate::gpu::{self, ChunkItem, Frame3d, Globals, GroundItem, VecItem};
 use crate::terrain::Heights;
 use crate::{buildings, geo, mesh, Maps};
 use chebrium::scene::SceneLayer;
@@ -55,8 +55,10 @@ impl Maps {
         let t_ground = std::time::Instant::now();
         // ---- the ground
         let far = v.d * if self.cam.pitch > 1.0 { 7.0 } else { 3.0 };
-        let cells = ground::select(&v, far);
-        let snap = self.tiles_on.then(|| self.tiles.snapshot(night));
+        // the flat view of our own map is drawn from the vector data itself, at any zoom without stretching
+        let vector_tiles = if self.flat_vector() { self.vector_tiles(&v, ppm) } else { None };
+        let cells = if vector_tiles.is_some() { Vec::new() } else { ground::select(&v, far) };
+        let snap = (self.tiles_on && vector_tiles.is_none()).then(|| self.tiles.snapshot(night));
         let mut wanted: Vec<crate::tiles::Key> = Vec::new();
         let mut used: Vec<crate::tiles::Key> = Vec::new();
         let mut dem_keys: Vec<crate::terrain::Key> = Vec::new();
@@ -116,7 +118,7 @@ impl Maps {
             let model = gpu::to_gpu(&gpu::model_cell(&v, mesh.origin, mesh.mpu, ppm, self.elev));
             items.push(GroundItem { cell: *c, stamp, mesh, tex, uv, model });
         }
-        if self.tiles_on {
+        if self.tiles_on && vector_tiles.is_none() {
             self.tiles.touch(&used);
             self.tiles.want(&wanted);
         }
@@ -241,8 +243,15 @@ impl Maps {
             ambient: if night { [0.62, 0.68, 0.85, 0.5] } else { [1.0, 0.99, 0.97, 0.8] },
             accent: [accent[0], accent[1], accent[2], 1.0],
             wire: if night { [0.62, 0.66, 0.74, 1.0] } else { [0.16, 0.17, 0.19, 1.0] },
+            pal: crate::vmesh::table(night),
         };
-        let plain = Maps::paper(dark);
+        let plain = if vector_tiles.is_some() {
+            let l = crate::style::palette(night).land;
+            [l[0] as f32 / 255.0, l[1] as f32 / 255.0, l[2] as f32 / 255.0]
+        } else {
+            Maps::paper(dark)
+        };
+        let vector = vector_tiles.unwrap_or_default();
         // a new version when anything drawn differs
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         bytemuck::bytes_of(&globals).hash(&mut hs);
@@ -251,6 +260,9 @@ impl Maps {
         }
         for c in &chunks {
             (c.id, c.stamp).hash(&mut hs);
+        }
+        for t in &vector {
+            (t.key, Arc::as_ptr(&t.mesh) as usize).hash(&mut hs);
         }
         (w.to_bits(), h.to_bits()).hash(&mut hs);
         let hash = hs.finish();
@@ -261,10 +273,111 @@ impl Maps {
         self.stats.tris = chunks.iter().map(|c| c.mesh.idx.len() / 3).sum();
         self.stats.buildings = self.store.count();
         if let Ok(mut s) = self.scene.lock() {
-            s.frame = Some(Frame3d { globals, ground: items, chunks, plain, shadows });
+            s.frame = Some(Frame3d { vector, globals, ground: items, chunks, plain, shadows });
         }
         let scene: Arc<std::sync::Mutex<dyn chebrium::scene::Scene>> = self.scene.clone();
         SceneLayer { scene, version: self.scene_version, dest: [0.0, 0.0, w as f32, h as f32], ground: plain }
+    }
+
+    /// Is the view one the vector map draws itself: our own map, seen from above, not on its way to 3D?
+    fn flat_vector(&self) -> bool {
+        self.tiles.source == crate::tiles::Source::Vector && self.tiles_on && self.rise < 0.01 && self.cam.pitch < 0.5 && !self.three_d
+    }
+
+    /// The vector tiles this view shows, the coarse ones first. A tile that has not come yet is stood in for by the
+    /// coarser tile that has (and by finer ones when zooming out), so the map is never bare and nothing blinks.
+    fn vector_tiles(&self, v: &View, ppm: f64) -> Option<Vec<VecItem>> {
+        let n_of = |z: u8| (1u64 << z) as f64;
+        let zt = ((self.cam.zoom + 0.3).floor().max(0.0) as u8).min(crate::vector::MAX_ZOOM);
+        let n = n_of(zt);
+        // the area on the screen, in tiles
+        let (w, h) = (v.w, v.h);
+        let mut x = (f64::MAX, f64::MIN);
+        let mut y = (f64::MAX, f64::MIN);
+        for (sx, sy) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)] {
+            let m = v.screen_to_merc(sx, sy)?;
+            x = (x.0.min(m[0]), x.1.max(m[0]));
+            y = (y.0.min(m[1]), y.1.max(m[1]));
+        }
+        let (tx0, tx1) = ((x.0 * n).floor() as i64, (x.1 * n).floor() as i64);
+        let (ty0, ty1) = (((y.0 * n).floor() as i64).max(0), ((y.1 * n).floor() as i64).min(n as i64 - 1));
+        if (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 400 {
+            return None;
+        }
+        let ctr = [self.cam.center[0] * n, self.cam.center[1] * n];
+        // (key with the unwrapped column, for where it stands; the key proper wraps)
+        let mut need: Vec<(f64, i64, i64)> = Vec::new();
+        for ty in ty0..=ty1 {
+            for tx in tx0..=tx1 {
+                need.push((((tx as f64 + 0.5 - ctr[0]).powi(2) + (ty as f64 + 0.5 - ctr[1]).powi(2)), tx, ty));
+            }
+        }
+        need.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let wrap = |tx: i64, z: u8| tx.rem_euclid(1i64 << z) as u32;
+        // ask for them, then for the coarser ones above them (for the next zoom out)
+        let mut ask: Vec<crate::tiles::Key> = need.iter().map(|&(_, tx, ty)| (zt, wrap(tx, zt), ty as u32)).collect();
+        if zt > 0 {
+            let mut up: Vec<crate::tiles::Key> = Vec::new();
+            for &(_, tx, ty) in &need {
+                let k = (zt - 1, wrap(tx >> 1, zt - 1), (ty >> 1) as u32);
+                if !up.contains(&k) {
+                    up.push(k);
+                }
+            }
+            ask.extend(up);
+        }
+        crate::vmesh::want(&ask);
+
+        // what is drawn: per needed tile its own mesh, else the nearest coarser one, else finer ones
+        let mut drawn: Vec<(u8, i64, i64)> = Vec::new();
+        let mut seen: HashSet<(u8, i64, i64)> = HashSet::new();
+        let mut push = |z: u8, tx: i64, ty: i64, drawn: &mut Vec<(u8, i64, i64)>| {
+            if seen.insert((z, tx, ty)) {
+                drawn.push((z, tx, ty));
+            }
+        };
+        for &(_, tx, ty) in &need {
+            if crate::vmesh::get((zt, wrap(tx, zt), ty as u32)).is_some() {
+                push(zt, tx, ty, &mut drawn);
+                continue;
+            }
+            let mut found = false;
+            for up in 1..=zt.min(10) {
+                let (z, ax, ay) = (zt - up, tx >> up, ty >> up);
+                if crate::vmesh::get((z, wrap(ax, z), ay as u32)).is_some() {
+                    push(z, ax, ay, &mut drawn);
+                    found = true;
+                    break;
+                }
+            }
+            if !found && zt < crate::vector::MAX_ZOOM {
+                for down in 1..=2u8.min(crate::vector::MAX_ZOOM - zt) {
+                    let z = zt + down;
+                    let k = 1i64 << down;
+                    for j in 0..k {
+                        for i in 0..k {
+                            let (cx, cy) = (tx * k + i, ty * k + j);
+                            if crate::vmesh::get((z, wrap(cx, z), cy as u32)).is_some() {
+                                push(z, cx, cy, &mut drawn);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // the coarse first, the fine over them
+        drawn.sort_by_key(|d| d.0);
+        let mut out = Vec::with_capacity(drawn.len());
+        for (z, tx, ty) in drawn {
+            let Some(mesh) = crate::vmesh::get((z, wrap(tx, z), ty as u32)) else { continue };
+            let size = 1.0 / n_of(z);
+            let s = size * v.ws;
+            let ox = (tx as f64 * size - self.cam.center[0]) * v.ws;
+            let oy = (ty as f64 * size - self.cam.center[1]) * v.ws;
+            let model = gpu::to_gpu(&[[s, 0.0, 0.0, ox], [0.0, s, 0.0, oy], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            out.push(VecItem { key: (z, wrap(tx, z), ty as u32), mesh, model, ppm: ppm as f32 });
+        }
+        Some(out)
     }
 
     /// Device pixels per logical pixel of the card's frame (wires keep their width on sharp screens).

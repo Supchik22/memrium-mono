@@ -8,38 +8,38 @@ use crate::tiles::Tile;
 use crate::vector::{self, Feature, Geom, Key, Layer, VTile};
 use resvg::tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
-type Rgb = [u8; 3];
+pub(crate) type Rgb = [u8; 3];
 
 /// Every colour of the map, in one look.
 pub struct Palette {
-    land: Rgb,
-    wood: Rgb,
-    grass: Rgb,
-    farm: Rgb,
-    sand: Rgb,
-    ice: Rgb,
-    wet: Rgb,
-    rock: Rgb,
-    residential: Rgb,
-    commercial: Rgb,
-    industrial: Rgb,
-    civic: Rgb,
-    cemetery: Rgb,
-    park: Rgb,
-    water: Rgb,
-    building: Rgb,
-    building_edge: Rgb,
-    runway: Rgb,
+    pub(crate) land: Rgb,
+    pub(crate) wood: Rgb,
+    pub(crate) grass: Rgb,
+    pub(crate) farm: Rgb,
+    pub(crate) sand: Rgb,
+    pub(crate) ice: Rgb,
+    pub(crate) wet: Rgb,
+    pub(crate) rock: Rgb,
+    pub(crate) residential: Rgb,
+    pub(crate) commercial: Rgb,
+    pub(crate) industrial: Rgb,
+    pub(crate) civic: Rgb,
+    pub(crate) cemetery: Rgb,
+    pub(crate) park: Rgb,
+    pub(crate) water: Rgb,
+    pub(crate) building: Rgb,
+    pub(crate) building_edge: Rgb,
+    pub(crate) runway: Rgb,
     /// (fill, casing) of the road classes
-    motorway: [Rgb; 2],
-    trunk: [Rgb; 2],
-    primary: [Rgb; 2],
-    secondary: [Rgb; 2],
-    tertiary: [Rgb; 2],
-    minor: [Rgb; 2],
-    path: Rgb,
-    rail: Rgb,
-    boundary: Rgb,
+    pub(crate) motorway: [Rgb; 2],
+    pub(crate) trunk: [Rgb; 2],
+    pub(crate) primary: [Rgb; 2],
+    pub(crate) secondary: [Rgb; 2],
+    pub(crate) tertiary: [Rgb; 2],
+    pub(crate) minor: [Rgb; 2],
+    pub(crate) path: Rgb,
+    pub(crate) rail: Rgb,
+    pub(crate) boundary: Rgb,
 }
 
 pub fn palette(dark: bool) -> Palette {
@@ -308,14 +308,14 @@ fn draw_aeroway(pm: &mut Pixmap, l: &Layer, f: &Frame, pal: &Palette, mpp: f64, 
 
 /// A road class: how wide it is (metres), the least it is drawn (pixels), the colours, and where it stands in the order
 /// (the biggest are on top).
-struct Class {
-    rank: u8,
-    metres: f64,
-    min: f32,
-    colours: Option<[Rgb; 2]>,
+pub(crate) struct Class {
+    pub rank: u8,
+    pub metres: f64,
+    pub min: f32,
+    pub colours: Option<[Rgb; 2]>,
 }
 
-fn class_of(feat: &Feature, pal: &Palette) -> Option<Class> {
+pub(crate) fn class_of(feat: &Feature, pal: &Palette) -> Option<Class> {
     let c = |rank, metres, min, colours| Some(Class { rank, metres, min, colours });
     match feat.str("class") {
         "motorway" => c(9, 16.0, 1.6, Some(pal.motorway)),

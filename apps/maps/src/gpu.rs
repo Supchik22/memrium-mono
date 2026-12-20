@@ -37,6 +37,7 @@ pub struct Globals {
     pub ambient: [f32; 4],
     pub accent: [f32; 4],
     pub wire: [f32; 4],
+    pub pal: [[[f32; 4]; 16]; 3],
 }
 
 #[repr(C)]
@@ -68,8 +69,18 @@ pub struct ChunkItem {
     pub model: [[f32; 4]; 4],
 }
 
+/// A vector tile to draw (flat, in the 2D view).
+pub struct VecItem {
+    pub key: (u8, u32, u32),
+    pub mesh: Arc<crate::vmesh::VMesh>,
+    pub model: [[f32; 4]; 4],
+    /// world pixels per metre
+    pub ppm: f32,
+}
+
 /// Everything one frame shows.
 pub struct Frame3d {
+    pub vector: Vec<VecItem>,
     pub globals: Globals,
     pub ground: Vec<GroundItem>,
     pub chunks: Vec<ChunkItem>,
@@ -83,6 +94,8 @@ struct Pipelines {
     ground: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
+    vfill: wgpu::RenderPipeline,
+    vseg: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     uniforms_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
@@ -96,6 +109,14 @@ struct GpuGround {
 
 struct GpuTex {
     bind: wgpu::BindGroup,
+    used: u64,
+}
+
+struct GpuVec {
+    fills: Option<wgpu::Buffer>,
+    fill_count: u32,
+    segs: Option<wgpu::Buffer>,
+    seg_count: u32,
     used: u64,
 }
 
@@ -129,6 +150,7 @@ struct State {
     grounds: HashMap<(Cell, u64), GpuGround>,
     textures: HashMap<(u8, u32, u32, bool), GpuTex>,
     chunks: HashMap<(u64, u64), GpuChunk>,
+    vecs: HashMap<(u8, u32, u32), GpuVec>,
     frame: u64,
 }
 
@@ -232,6 +254,13 @@ impl Pipelines {
         let ground = make("map ground", "vs_ground", "fs_ground", &[ground_vb], None, depth(true, wgpu::CompareFunction::GreaterEqual));
         let solid = make("map solid", "vs_solid", "fs_solid", &[solid_vb.clone()], None, depth(true, wgpu::CompareFunction::GreaterEqual));
         let lines = make("map wires", "vs_line", "fs_line", &[line_vb], Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), depth(false, wgpu::CompareFunction::GreaterEqual));
+        const FILL: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
+        const SEG: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+        let fill_vb = wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &FILL };
+        let seg_vb = wgpu::VertexBufferLayout { array_stride: 48, step_mode: wgpu::VertexStepMode::Instance, attributes: &SEG };
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let vfill = make("map vector fills", "vs_vfill", "fs_vfill", &[fill_vb], over, depth(false, wgpu::CompareFunction::Always));
+        let vseg = make("map vector lines", "vs_vseg", "fs_vseg", &[seg_vb], over, depth(false, wgpu::CompareFunction::Always));
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("map shadow"),
             layout: Some(&shadow_pl),
@@ -249,7 +278,7 @@ impl Pipelines {
             multiview: None,
             cache: None,
         });
-        Pipelines { sky, ground, solid, lines, shadow, uniforms_layout, shadow_layout, tile_layout }
+        Pipelines { sky, ground, solid, lines, vfill, vseg, shadow, uniforms_layout, shadow_layout, tile_layout }
     }
 }
 
@@ -304,6 +333,7 @@ impl State {
             grounds: HashMap::new(),
             textures: HashMap::new(),
             chunks: HashMap::new(),
+            vecs: HashMap::new(),
             frame: 0,
         }
     }
@@ -370,12 +400,25 @@ impl State {
                 self.chunks.insert(key, GpuChunk { verts, idx, count: m.idx.len() as u32, lines, line_count: m.lines.len() as u32, used: frame });
             }
         }
+        for t in &f.vector {
+            if let Some(e) = self.vecs.get_mut(&t.key) {
+                // (a mesh made again under the same key is rare: it is told by its size)
+                if e.fill_count as usize == t.mesh.fills.len() && e.seg_count as usize == t.mesh.segs.len() {
+                    e.used = frame;
+                    continue;
+                }
+            }
+            let m = &t.mesh;
+            let fills = (!m.fills.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("map vector fills"), contents: bytemuck::cast_slice(&m.fills), usage: wgpu::BufferUsages::VERTEX }));
+            let segs = (!m.segs.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("map vector lines"), contents: bytemuck::cast_slice(&m.segs), usage: wgpu::BufferUsages::VERTEX }));
+            self.vecs.insert(t.key, GpuVec { fills, fill_count: m.fills.len() as u32, segs, seg_count: m.segs.len() as u32, used: frame });
+        }
         self.forget(frame);
 
         // the per-draw blocks, one buffer
         let align = device.limits().min_uniform_buffer_offset_alignment as usize;
         let stride = std::mem::size_of::<Item>().div_ceil(align) * align;
-        let count = 1 + f.ground.len() + f.chunks.len();
+        let count = 1 + f.ground.len() + f.chunks.len() + f.vector.len();
         let mut bytes = vec![0u8; stride * count];
         let put = |bytes: &mut Vec<u8>, i: usize, item: Item| bytes[i * stride..i * stride + std::mem::size_of::<Item>()].copy_from_slice(bytemuck::bytes_of(&item));
         put(&mut bytes, 0, Item { model: identity(), ..Item::default() });
@@ -386,6 +429,9 @@ impl State {
         }
         for (i, c) in f.chunks.iter().enumerate() {
             put(&mut bytes, 1 + f.ground.len() + i, Item { model: c.model, ..Item::default() });
+        }
+        for (i, t) in f.vector.iter().enumerate() {
+            put(&mut bytes, 1 + f.ground.len() + f.chunks.len() + i, Item { model: t.model, uv: [0.0; 4], extra: [t.ppm, 0.0, 0.0, 0.0] });
         }
         let items = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("map items"), contents: &bytes, usage: wgpu::BufferUsages::UNIFORM });
         let uniforms = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -452,6 +498,23 @@ impl State {
                 pass.draw_indexed(0..self.ground_count, 0, 0..1);
             }
 
+            // the flat vector map: each tile, the coarse ones first
+            for (i, t) in f.vector.iter().enumerate() {
+                let Some(gv) = self.vecs.get(&t.key) else { continue };
+                let off_v = off(1 + f.ground.len() + f.chunks.len() + i);
+                pass.set_bind_group(0, &uniforms, &[off_v]);
+                if let Some(b) = &gv.fills {
+                    pass.set_pipeline(&self.p.vfill);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..gv.fill_count, 0..1);
+                }
+                if let Some(b) = &gv.segs {
+                    pass.set_pipeline(&self.p.vseg);
+                    pass.set_vertex_buffer(0, b.slice(..));
+                    pass.draw(0..6, 0..gv.seg_count);
+                }
+            }
+
             pass.set_pipeline(&self.p.solid);
             for (i, c) in f.chunks.iter().enumerate() {
                 let Some(gc) = self.chunks.get(&(c.id, c.stamp)) else { continue };
@@ -479,6 +542,7 @@ impl State {
         // ground grids come and go as the view moves: only the recent ones stay
         self.grounds.retain(|_, v| frame.saturating_sub(v.used) < 30);
         self.chunks.retain(|_, v| !old(v.used));
+        self.vecs.retain(|_, v| !old(v.used));
         if self.textures.len() > MAX_TEXTURES {
             let mut by_age: Vec<(u64, (u8, u32, u32, bool))> = self.textures.iter().filter(|(_, v)| v.used != frame).map(|(k, v)| (v.used, *k)).collect();
             by_age.sort_unstable_by_key(|a| a.0);
