@@ -85,7 +85,16 @@ pub fn follow_ground(ui: &mut Ui<'_>, ground: [f32; 3]) {
 pub fn tinted(base: [f32; 3]) -> (Colors, [f32; 3]) {
     let bright = light(base);
     let ink = if bright { [0.09, 0.09, 0.11] } else { [0.96, 0.96, 0.97] };
-    (Colors { frame: mix(base, [0.0; 3], if bright { 0.1 } else { 0.28 }), frame_alpha: 0.96, bar: base, glass: None }, ink)
+    let frame = mix(base, [0.0; 3], if bright { 0.1 } else { 0.28 });
+    // (a page colour near black leaves no room to go darker for the strip: the front tab and the bar are lifted instead)
+    let gap = luma(base) - luma(frame);
+    let bar = if gap < 0.1 {
+        let l = luma(base);
+        mix(base, [1.0; 3], ((0.1 - gap) / (1.0 - l)).clamp(0.0, 0.3))
+    } else {
+        base
+    };
+    (Colors { frame, frame_alpha: 0.96, bar, glass: None }, ink)
 }
 
 /// `#rrggbb` (the `#` may be left out).
