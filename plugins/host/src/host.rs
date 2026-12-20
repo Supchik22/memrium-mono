@@ -3,7 +3,7 @@
 use crate::manifest::{self, Manifest};
 use crate::run::{Loaded, Runner};
 use crate::store::Store;
-use memrium_core::plugins::{Action, Answer, Ask, Command};
+use memrium_core::plugins::{claims, Action, Answer, Ask, Command, Looked};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -117,8 +117,53 @@ impl Host {
         rest.is_empty().then(String::new).or_else(|| rest.starts_with(char::is_whitespace).then(|| rest.trim().to_string()))
     }
 
+    /// Where a picture an extension made waits for the program to take it.
+    fn keep_picture(bytes: &[u8]) -> Option<PathBuf> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("memrium-plugin-looks");
+        std::fs::create_dir_all(&dir).ok()?;
+        // (what no one took, from earlier, goes)
+        for old in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 600) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let path = dir.join(format!("{}-{}.img", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::write(&path, bytes).ok()?;
+        Some(path)
+    }
+
+    /// Quick Look: the extension that names the kind of this file shows it. The extension is handed the name, the type
+    /// and the start of the file: the person's pressing Space on it is what hands it over.
+    fn look(&mut self, path: PathBuf, mime: String) -> Answer {
+        use std::io::Read;
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return Answer::Failed("no file".into()) };
+        let Ok(meta) = std::fs::metadata(&path) else { return Answer::Failed("no such file".into()) };
+        if !meta.is_file() || mime.len() > 100 {
+            return Answer::Failed("not a file".into());
+        }
+        let Some(m) = self.installed().into_iter().find(|m| m.extends.iter().any(|e| e == "quicklook") && claims(&m.types, &name, &mime)) else {
+            return Answer::Absent("no extension shows this kind".into());
+        };
+        let mut head = Vec::new();
+        if std::fs::File::open(&path).and_then(|f| f.take(crate::run::HEAD as u64).read_to_end(&mut head)).is_err() {
+            return Answer::Failed("the file cannot be read".into());
+        }
+        let id = m.id.clone();
+        self.with_kind(&id, "quicklook", |r, x| {
+            Ok(r.preview(x, &name, &mime, meta.len(), head)?.and_then(|made| {
+                if made.is_empty() {
+                    return Err("it has nothing to show of this file".into());
+                }
+                let picture = made.picture.as_deref().and_then(Self::keep_picture);
+                Ok(Answer::Looked(Looked { plugin: id.clone(), picture, text: made.text, markdown: made.markdown, facts: made.facts }))
+            }))
+        })
+    }
+
     pub fn answer(&mut self, ask: Ask) -> Answer {
         match ask {
+            Ask::Look { path, mime } => self.look(path, mime),
             Ask::Search { query } if query.len() <= 500 => {
                 let mut out = Vec::new();
                 for m in self.installed().into_iter().filter(|m| m.extends.iter().any(|e| e == "launcher")) {

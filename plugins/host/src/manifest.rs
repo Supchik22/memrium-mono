@@ -19,6 +19,10 @@ pub struct Manifest {
     /// a launcher source: what the person types to reach it (without `launcher.all` it sees nothing else)
     #[serde(default)]
     pub keyword: Option<String>,
+    /// a Quick Look extension: the kinds of file it shows, extensions (`ics`), MIME types (`text/calendar`) or families
+    /// (`audio/*`)
+    #[serde(default)]
+    pub types: Vec<String>,
     #[serde(default, rename = "permission")]
     pub permissions: Vec<Permission>,
 }
@@ -48,6 +52,19 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     if m.extends.iter().any(|e| e == "launcher") && m.keyword.is_none() && !m.permissions.iter().any(|p| p.name == "launcher.all") {
         return Err("a launcher source needs a keyword, or the permission `launcher.all`".into());
     }
+    if m.extends.iter().any(|e| e == "quicklook") {
+        let kind = |t: &str| {
+            let ok = |s: &str| !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-'));
+            match t.split_once('/') {
+                Some((a, "*")) => ok(a),
+                Some((a, b)) => ok(a) && ok(b),
+                None => ok(t),
+            }
+        };
+        if m.types.is_empty() || m.types.len() > 32 || !m.types.iter().all(|t| kind(t)) {
+            return Err("a Quick Look extension names its kinds in `types`: extensions in small letters, MIME types or families such as audio/*".into());
+        }
+    }
     for p in &m.permissions {
         if !known(&p.name) {
             return Err(format!("unknown permission `{}`", p.name));
@@ -69,6 +86,16 @@ mod tests {
         assert!(parse(head).is_err());
         assert!(parse(&format!("{head}keyword = \"emoji\"\n")).is_ok());
         assert!(parse(&format!("{head}keyword = \"Emo ji\"\n")).is_err());
+    }
+
+    #[test]
+    fn a_quicklook_extension_names_its_kinds() {
+        let head = "id = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"1\"\nextends = [\"quicklook\"]\n";
+        assert!(parse(head).is_err());
+        assert!(parse(&format!("{head}types = [\"ics\", \"text/calendar\", \"audio/*\"]\n")).is_ok());
+        for bad in ["[\"ICS\"]", "[\"*\"]", "[\"a/b/c\"]", "[\"\"]", "[]"] {
+            assert!(parse(&format!("{head}types = {bad}\n")).is_err(), "{bad}");
+        }
     }
 
     const HEAD: &str = "id = \"a\"\nname = \"A\"\nversion = \"1\"\napi = \"1\"\nextends = [\"notes\"]\n";

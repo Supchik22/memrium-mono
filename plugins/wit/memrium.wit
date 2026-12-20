@@ -245,3 +245,37 @@ world browser-extension {
     import host;
     export browser;
 }
+
+/// Exported by an extension that shows a kind of file in Quick Look (the manifest names the kinds in `types`). The
+/// person pressed Space on the file: that is what hands it over, for this call only. It sees the start of the file and
+/// its name, never the rest of the disk.
+interface preview {
+    record file {
+        name: string,
+        mime: string,
+        /// the real size
+        size: u64,
+        /// the start of the file, up to 8 MiB
+        head: list<u8>,
+    }
+
+    record fact { name: string, value: string }
+
+    record shown {
+        /// a PNG, JPEG or WebP picture
+        picture: option<list<u8>>,
+        /// lines, drawn with their numbers
+        text: option<list<string>>,
+        /// laid out as a page (CommonMark and GitHub's tables, task lists and alerts)
+        markdown: option<string>,
+        /// name and value lines along the foot of the card
+        facts: list<fact>,
+    }
+
+    show: func(file: file) -> result<shown, string>;
+}
+
+world preview-extension {
+    import host;
+    export preview;
+}

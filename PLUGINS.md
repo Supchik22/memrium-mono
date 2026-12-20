@@ -1,5 +1,17 @@
 # Memrium extensions
 
+**Status, 2026-12-20:** a fourth extension point works: **Quick Look** (`plugins/icalook`: Space on a `.ics` shows its events
+as a page). A Quick Look extension declares `extends = ["quicklook"]` and `types` (extensions such as `ics`, MIME types such
+as `text/calendar`, or families such as `audio/*`), and exports `show`: it is handed the name, the type, the real size and
+the first 8 MiB of the file, and answers with a picture (PNG, JPEG or WebP), lines of text, a Markdown page and name/value
+facts. Pressing Space on the file is what hands it over, for that call only; the extension reaches nothing else. It is asked
+before what is built in, and when it says it has nothing, or crashes, the built-in preview is shown. The card says
+"Shown by <id>". It works wherever `memrium-quicklook` is used (Files, the list of downloads in the browser). The host
+checks the answer (a picture is only what its first bytes say, 8 MiB at most; 300 lines; 256 KiB of Markdown; 12 facts) and
+the program decodes a picture with limits of its own. Build with `plugins/icalook/build.sh`, then
+`memrium_plugins install plugins/icalook/target/package`. Tested in the host with the real sandbox, and end to end with the
+host running (`cargo test -p memrium-quicklook -- --ignored`); not seen live.
+
 **Status, 2026-12-16:** a third extension point works: **the browser** (`plugins/ask-claude`, what used to be built
 into it). A browser extension declares `extends = ["browser"]` and exports `commands` and `handle`; it gets no page by
 itself: the person runs its command and drags over an area, the program keeps the picture, and the extension may have it
@@ -187,7 +199,8 @@ extension is kept in a log that its author can read (Settings, the extension's p
 | every one | a menu command with a shortcut, an action on selected text, its own settings |
 | launcher | a source of search results |
 | notes | a block type, an action on a note, import and export |
-| Files | a context-menu action, a preview and a thumbnail for a file type |
+| Quick Look (Files, the browser, any program that uses it) | a preview for a file type (done); a thumbnail for it is not |
+| Files | a context-menu action |
 | browser | scripts and styles for named sites, a button by the address, request blocking |
 
 Browser extensions are our own format. Extensions of Chrome or Firefox do not run. A page is only reachable from

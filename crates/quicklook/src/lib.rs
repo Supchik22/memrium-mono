@@ -255,6 +255,10 @@ pub fn make(e: &Entry) -> Preview {
         }
         return p;
     }
+    // an extension that names this kind shows it (when it cannot, what is built in goes on)
+    if let Some(p) = by_extension(e) {
+        return p;
+    }
     p.facts.push(("Size".into(), fsops::human_size(e.size)));
     match e.kind {
         // a saved icon document: the icon in four looks side by side
@@ -357,6 +361,43 @@ pub fn make(e: &Entry) -> Preview {
     let kind = if memrium_core::thumbs::is_memicon(&e.path) { "Icon document".to_string() } else { memrium_core::mimeapps::describe(&mime) };
     p.facts.push(("Type".into(), kind));
     p
+}
+
+/// The picture an extension made, read with limits (it is outside code: a small file may claim a huge picture).
+fn decode_limited(path: &Path) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// What an extension showed, as a preview of the file: its own lines first, then the size and the type as for any file.
+fn looked(e: &Entry, l: memrium_core::plugins::Looked) -> Preview {
+    let mut p = Preview::default();
+    if let Some(file) = &l.picture {
+        p.pic = decode_limited(file).map(pic_of);
+        let _ = std::fs::remove_file(file);
+    }
+    p.text = l.text;
+    if let Some(md) = l.markdown {
+        p.markdown = Some(Arc::new(Mutex::new(chebrium::markdown::MarkdownView::new(&md))));
+    }
+    p.facts.push(("Size".into(), fsops::human_size(e.size)));
+    p.facts.extend(l.facts);
+    p.facts.push(("Type".into(), memrium_core::mimeapps::describe(&memrium_core::mimeapps::mime_of(&e.path))));
+    p.facts.push(("Shown by".into(), l.plugin));
+    p
+}
+
+/// The preview an installed extension makes of `e`, when one names its kind and has something to show.
+fn by_extension(e: &Entry) -> Option<Preview> {
+    let mime = memrium_core::mimeapps::mime_of(&e.path);
+    let l = memrium_core::plugins::look(&e.path, &mime)?;
+    let p = looked(e, l);
+    (p.pic.is_some() || p.text.is_some() || p.markdown.is_some()).then_some(p)
 }
 
 /// What the Quick Look card wants done after a frame.
@@ -527,6 +568,44 @@ mod tests {
         let p = wait(&Source::bytes("../../x/pic.png", png));
         assert!(p.pic.is_some());
         assert!(p.facts.iter().any(|(k, v)| k == "Dimensions" && v == "7 × 5"));
+    }
+
+    #[test]
+    fn what_an_extension_showed_becomes_a_preview_and_its_picture_is_taken() {
+        let dir = std::env::temp_dir().join(format!("memrium-quicklook-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(6, 4)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let (good, bad) = (dir.join("a.img"), dir.join("b.img"));
+        std::fs::write(&good, &png).unwrap();
+        std::fs::write(&bad, b"not a picture").unwrap();
+        let e = Source::bytes("plan.ics", b"x".to_vec()).entry().unwrap();
+        let said = |picture: &Path| memrium_core::plugins::Looked { plugin: "icalook".into(), picture: Some(picture.to_path_buf()), text: Some(vec!["one".into()]), markdown: Some("# Hi".into()), facts: vec![("Events".into(), "2".into())] };
+        let p = looked(&e, said(&good));
+        assert!(p.pic.is_some() && p.markdown.is_some() && p.text.is_some());
+        assert!(!good.exists(), "the picture file is taken");
+        assert!(p.facts.iter().any(|(k, v)| k == "Events" && v == "2") && p.facts.iter().any(|(k, v)| k == "Shown by" && v == "icalook"));
+        // what is not a picture is no picture, and its file goes too
+        assert!(looked(&e, said(&bad)).pic.is_none());
+        assert!(!bad.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With a host running and `plugins/icalook` installed (XDG_DATA_HOME and XDG_RUNTIME_DIR pointing at a scratch place):
+    /// the whole way, from a file to the page an extension made of it.
+    #[test]
+    #[ignore = "needs memrium_plugins running with icalook installed"]
+    fn a_calendar_is_shown_by_its_extension() {
+        let dir = std::env::temp_dir().join(format!("memrium-quicklook-e2e-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("plan.ics");
+        std::fs::write(&file, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20261224T120000Z\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
+        let p = make(&entry_of(&file).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(p.markdown.is_some(), "the extension's page");
+        assert!(p.text.is_none(), "not the plain text of the built-in preview");
+        assert!(p.facts.iter().any(|(k, v)| k == "Shown by" && v == "icalook"), "{:?}", p.facts);
+        assert!(p.facts.iter().any(|(k, v)| k == "Events" && v == "1"));
     }
 
     #[test]

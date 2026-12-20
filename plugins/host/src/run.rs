@@ -29,6 +29,14 @@ mod browse {
     });
 }
 
+mod look {
+    wasmtime::component::bindgen!({
+        path: "../wit",
+        world: "preview-extension",
+        with: { "memrium:plugin/host": super::memrium::plugin::host, "memrium:plugin/types": super::memrium::plugin::types },
+    });
+}
+
 use browse::exports::memrium::plugin::browser as b;
 use exports::memrium::plugin::notes::Shown;
 use memrium::plugin::types as w;
@@ -37,6 +45,12 @@ const MEMORY: usize = 64 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(10);
 const TICKS: u64 = 200;
 const MAX_HITS: usize = 8;
+/// How much of a file a Quick Look extension is handed, and the most it may answer with.
+pub const HEAD: usize = 8 * 1024 * 1024;
+const PICTURE: usize = 8 * 1024 * 1024;
+const LINES: usize = 300;
+const MARKDOWN: usize = 256 * 1024;
+const FACTS: usize = 12;
 /// Requests one call may make.
 const FETCHES: u8 = 4;
 
@@ -119,6 +133,26 @@ impl memrium::plugin::host::Host for Reach {
     fn parse_sentence(&mut self, _: String) -> Result<Vec<memrium::plugin::host::Token>, w::Failure> {
         Err(if self.granted.iter().any(|g| g == "models.syntax") { w::Failure::Unavailable } else { w::Failure::Denied })
     }
+}
+
+/// What a Quick Look extension made of a file, kept to sane sizes.
+#[derive(Debug, Default)]
+pub struct Made {
+    pub picture: Option<Vec<u8>>,
+    pub text: Option<Vec<String>>,
+    pub markdown: Option<String>,
+    pub facts: Vec<(String, String)>,
+}
+
+impl Made {
+    pub fn is_empty(&self) -> bool {
+        self.picture.is_none() && self.text.is_none() && self.markdown.is_none()
+    }
+}
+
+/// A PNG, a JPEG or a WebP (what the first bytes say; the program that draws it decodes it with limits of its own).
+fn is_picture(b: &[u8]) -> bool {
+    b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(&[0xFF, 0xD8, 0xFF]) || (b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP")
 }
 
 pub struct Runner {
@@ -253,6 +287,29 @@ impl Runner {
             .take(MAX_HITS)
             .map(|h| p::Hit { plugin: plugin.to_string(), id: cut(h.id, 200), title: cut(h.title, 200), subtitle: h.subtitle.map(|t| cut(t, 200)), icon: h.icon.map(|t| cut(t, 60)) })
             .collect())
+    }
+
+    fn start_preview(&self, x: &Loaded) -> Result<(Wasm<Reach>, look::PreviewExtension)> {
+        let mut store = self.wasm(x, false);
+        let mut linker = Linker::new(&self.engine);
+        look::PreviewExtension::add_to_linker::<_, HasSelf<Reach>>(&mut linker, |r| r)?;
+        let guest = look::PreviewExtension::instantiate(&mut store, &x.component, &linker)?;
+        Ok((store, guest))
+    }
+
+    /// What a Quick Look extension shows of a file: `head` is the start of it. A picture that is not one, and sizes past
+    /// the limits, are left out.
+    pub fn preview(&self, x: &Loaded, name: &str, mime: &str, size: u64, head: Vec<u8>) -> Result<std::result::Result<Made, String>> {
+        use look::exports::memrium::plugin::preview as v;
+        let (mut s, g) = self.start_preview(x)?;
+        let shown = g.memrium_plugin_preview().call_show(&mut s, &v::File { name: name.to_string(), mime: mime.to_string(), size, head })?;
+        let cut = |t: String, n: usize| t.chars().take(n).collect::<String>();
+        Ok(shown.map(|sh| Made {
+            picture: sh.picture.filter(|p| p.len() <= PICTURE && is_picture(p)),
+            text: sh.text.map(|lines| lines.into_iter().take(LINES).map(|l| cut(l, 400)).collect()),
+            markdown: sh.markdown.map(|m| cut(m, MARKDOWN)),
+            facts: sh.facts.into_iter().take(FACTS).map(|f| (cut(f.name, 40), cut(f.value, 200))).collect(),
+        }))
     }
 
     fn start_browser(&self, x: &Loaded, pressing: bool) -> Result<(Wasm<Reach>, browse::BrowserExtension)> {

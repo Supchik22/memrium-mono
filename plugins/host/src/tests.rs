@@ -86,6 +86,49 @@ fn emoji_answers_only_to_its_keyword_and_copies() {
 }
 
 #[test]
+fn icalook_shows_a_calendar_and_only_what_it_names() {
+    use memrium_core::plugins::Looked;
+    let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../icalook/target/package");
+    if !built.join("plugin.wasm").exists() {
+        eprintln!("skipped: plugins/icalook is not built");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("memrium-plugins-test-icalook-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let to = root.join("plugins/icalook");
+    std::fs::create_dir_all(&to).unwrap();
+    for name in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(built.join(name), to.join(name)).unwrap();
+    }
+    let files = root.join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(files.join("plan.ics"), "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20261224T120000Z\nLOCATION:Cafe\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
+    std::fs::write(files.join("empty.ics"), "nothing here").unwrap();
+    std::fs::write(files.join("notes.txt"), "BEGIN:VEVENT").unwrap();
+    let mut host = Host::new(root.join("plugins"), root.join("data")).unwrap();
+    let look = |host: &mut Host, name: &str, mime: &str| host.answer(Ask::Look { path: files.join(name), mime: mime.into() });
+
+    let Answer::Looked(Looked { plugin, markdown, facts, picture, .. }) = look(&mut host, "plan.ics", "text/calendar") else { panic!() };
+    assert_eq!((plugin.as_str(), picture), ("icalook", None));
+    let md = markdown.expect("a page");
+    assert!(md.contains("## Lunch") && md.contains("**Where** Cafe") && md.contains("2026-12-24 12:00"), "{md}");
+    assert!(facts.contains(&("Events".to_string(), "1".to_string())));
+    // by its type alone, without the extension in the name
+    std::fs::copy(files.join("plan.ics"), files.join("plan")).unwrap();
+    assert!(matches!(look(&mut host, "plan", "text/calendar"), Answer::Looked(_)));
+    // it says it has nothing: the program goes on with what it has itself
+    assert!(matches!(look(&mut host, "empty.ics", "text/calendar"), Answer::Failed(_)));
+    // a kind it does not name is not handed to it; nor is a folder, nor what is not there
+    assert!(matches!(look(&mut host, "notes.txt", "text/plain"), Answer::Absent(_)));
+    assert!(matches!(host.answer(Ask::Look { path: files.clone(), mime: "inode/directory".into() }), Answer::Failed(_)));
+    assert!(matches!(look(&mut host, "gone.ics", "text/calendar"), Answer::Failed(_)));
+    // it is not a notes or a launcher extension
+    assert!(matches!(host.answer(Ask::Actions), Answer::Actions(a) if a.is_empty()));
+    assert!(matches!(host.answer(Ask::Search { query: "plan".into() }), Answer::Hits(h) if h.is_empty()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn ask_claude_takes_an_area_asks_and_marks() {
     use memrium_core::plugins::{Effect, Input, Turn};
     let built = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ask-claude/target/package");

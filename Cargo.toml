@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["plugins/rozbir", "plugins/emoji"]
+exclude = ["plugins/rozbir", "plugins/emoji", "plugins/icalook"]
 members = ["shell", "chebrium", "core", "secrets", "widgets", "apps/monitor", "apps/archive", "apps/calc", "apps/convert", "apps/files", "apps/icons", "apps/paint", "apps/snake", "apps/term", "apps/view", "apps/endorphin", "apps/legramium", "apps/maps", "apps/blink", "apps/chess", "apps/lightsout", "apps/tictactoe", "apps/packages", "apps/myelin", "apps/diple", "apps/web", "apps/phone", "apps/mixer", "crates/vision", "crates/plumule", "crates/markdown", "crates/quicklook", "plugins/host"]
 # `cargo build` at the top builds what gets installed: the compositor, the programs in apps/, the secret service and
 # the desktop widgets. A new program must be listed in both `members` and here, or it is left out of the installation

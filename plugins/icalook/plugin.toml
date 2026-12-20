@@ -1,0 +1,7 @@
+id = "icalook"
+name = "iCal Look"
+version = "0.1.0"
+api = "1"
+extends = ["quicklook"]
+# what Space shows for these files
+types = ["ics", "text/calendar"]

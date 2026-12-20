@@ -1,0 +1,19 @@
+[package]
+license = "MPL-2.0"
+name = "icalook"
+version = "0.1.0"
+edition = "2021"
+description = "Quick Look of a calendar file (.ics): a Memrium extension."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wit-bindgen = "0.44"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]
