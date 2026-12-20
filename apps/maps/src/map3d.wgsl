@@ -361,7 +361,7 @@ fn vs_vfill(@location(0) v: vec4<f32>) -> VFillOut {
     o.pos = g.vp * vec4<f32>(w, 0.0, 1.0);
     o.local = v.xy;
     let c = g.pal[u32(v.z + 0.5)];
-    o.colour = vec4<f32>(c.rgb, v.w);
+    o.colour = vec4<f32>(c.rgb, v.w * c.a);
     return o;
 }
 

@@ -134,3 +134,9 @@ mod tests {
         assert_eq!(nice_length(1.5), (1.0, "1 m".into()));
     }
 }
+
+/// The latitude (radians) of the middle of a tile.
+pub fn tile_lat(k: (u8, u32, u32)) -> f64 {
+    let n = (1u64 << k.0) as f64;
+    (std::f64::consts::PI * (1.0 - 2.0 * (k.2 as f64 + 0.5) / n)).sinh().atan()
+}

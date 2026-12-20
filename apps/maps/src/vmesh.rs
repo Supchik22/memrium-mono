@@ -41,7 +41,9 @@ pub mod col {
     pub const PATH: u32 = 30;
     pub const RAIL: u32 = 31;
     pub const BOUNDARY: u32 = 32;
-    pub const COUNT: usize = 33;
+    /// a building's shadow (black, the look's own opacity)
+    pub const SHADOW: u32 = 33;
+    pub const COUNT: usize = 34;
 }
 
 /// How many colours the card's table holds (three blocks of sixteen).
@@ -77,6 +79,8 @@ pub fn table(dark: bool) -> [[[f32; 4]; 16]; 3] {
     put(col::PATH, p.path);
     put(col::RAIL, p.rail);
     put(col::BOUNDARY, p.boundary);
+    put(col::SHADOW, [0, 0, 8]);
+    t[col::SHADOW as usize][3] = if dark { 0.34 } else { 0.13 };
     let mut out = [[[0.0f32; 4]; 16]; 3];
     for (i, c) in t.iter().enumerate() {
         out[i / 16][i % 16] = *c;
@@ -107,13 +111,17 @@ impl VMesh {
 }
 
 fn fill_ring_set(m: &mut VMesh, rings: &[Vec<[f32; 2]>], extent: f32, colour: u32, alpha: f32) {
+    fill_shifted(m, rings, extent, colour, alpha, [0.0, 0.0]);
+}
+
+fn fill_shifted(m: &mut VMesh, rings: &[Vec<[f32; 2]>], extent: f32, colour: u32, alpha: f32, shift: [f32; 2]) {
     // an outer ring (wound one way) starts a shape, the rings wound the other way are its holes
     let mut shapes: Vec<(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)> = Vec::new();
     for r in rings {
         if r.len() < 4 {
             continue;
         }
-        let pts: Vec<[f32; 2]> = r[..r.len() - 1].iter().map(|p| [p[0] / extent, p[1] / extent]).collect();
+        let pts: Vec<[f32; 2]> = r[..r.len() - 1].iter().map(|p| [p[0] / extent + shift[0], p[1] / extent + shift[1]]).collect();
         if vector::ring_area(r) >= 0.0 || shapes.is_empty() {
             shapes.push((pts, Vec::new()));
         } else if let Some(s) = shapes.last_mut() {
@@ -176,7 +184,7 @@ fn ground_colour(layer: &str, class: &str) -> u32 {
 }
 
 /// A tile's meshes, in drawing order: the land under everything, the shapes, then the lines.
-pub fn build(v: &VTile) -> VMesh {
+pub fn build(v: &VTile, key: Key) -> VMesh {
     let mut m = VMesh::default();
     let pal = palette(false);
     // the land: the whole tile, so that a finer tile hides the coarser one it stands on
@@ -212,6 +220,14 @@ pub fn build(v: &VTile) -> VMesh {
         }
     }
     if let Some(l) = v.layer("building") {
+        // a shadow falls to the south-east, as long as the building is tall (the sun is in the north-west)
+        let width_m = 40_075_016.0 * crate::geo::tile_lat(key).cos() / (1u64 << key.0) as f64;
+        for f in &l.features {
+            let Geom::Polys(rings) = &f.geom else { continue };
+            let h = f.num("render_height").unwrap_or(8.0).clamp(3.0, 60.0);
+            let d = (h * 0.28 / width_m) as f32;
+            fill_shifted(&mut m, rings, l.extent, col::SHADOW, 1.0, [d * 0.8, d * 0.6]);
+        }
         for f in &l.features {
             let Geom::Polys(rings) = &f.geom else { continue };
             fill_ring_set(&mut m, rings, l.extent, col::BUILDING, 1.0);
@@ -393,7 +409,7 @@ fn worker(sh: Arc<Shared>) {
                 s = sh.cv.wait(s).unwrap();
             }
         };
-        let made = vector::load(k, true).map(|v| Arc::new(build(&v)));
+        let made = vector::load(k, true).map(|v| Arc::new(build(&v, k)));
         let mut s = sh.s.lock().unwrap();
         s.busy.remove(&k);
         match made {
@@ -455,7 +471,7 @@ mod tests {
                 },
             ],
         };
-        let m = build(&v);
+        let m = build(&v, (14, 9000, 5000));
         // the land (2 triangles) + the park with a hole (a ring of triangles)
         assert!(m.fills.len() > 6 + 3 * 6, "{}", m.fills.len());
         assert_eq!(m.fills.len() % 3, 0);
