@@ -629,7 +629,7 @@ fn to8(v: f32) -> u8 {
 
 impl Labels {
     /// The names of what the screen shows, drawn over the map. `scale`: device pixels per logical pixel.
-    pub fn draw(&mut self, ui: &mut Ui<'_>, m: &Maps, scale: f32) {
+    pub fn draw(&mut self, ui: &mut Ui<'_>, m: &Maps, scale: f32, blockers: &[[f32; 4]]) {
         // (in the tilted view the names lie on the ground: not drawn, there is no good place for upright text)
         if !m.tiles_on || m.cam.pitch > 0.05 || m.size[0] < 50.0 || !matches!(m.tile_source(), crate::tiles::Source::Vector) {
             return;
@@ -643,7 +643,8 @@ impl Labels {
         // the important first; a name keeps its place against all the less important ones
         cands.sort_by(|a, b| b.prio.cmp(&a.prio).then(a.text.cmp(&b.text)));
         let dark = ui.dark && m.dark_map;
-        let mut taken: Vec<[f32; 4]> = Vec::new();
+        // (what is drawn under a panel would show through its glass: the panels count as taken places)
+        let mut taken: Vec<[f32; 4]> = blockers.to_vec();
         let mut shown: Vec<(Arc<Pic>, [f32; 4])> = Vec::new();
         let scale_key = (scale * 100.0) as u32;
         if self.made.len() > 900 {

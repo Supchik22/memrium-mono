@@ -56,7 +56,7 @@ impl Layout {
         };
         let left = side.map(|s| s[0] + s[2] + PAD).unwrap_or(PAD);
         let spot = places::rect(m, left);
-        let markers = places::markers(m, size);
+        let markers: Vec<(u64, [f32; 4])> = places::markers(m, size).into_iter().filter(|(_, r)| !side.is_some_and(|s| inside([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], s))).collect();
         let pin_btn = m.pin.as_ref().and_then(|(pm, _)| {
             let p = View::new(m.cam, w as f64, h as f64, 1.0).merc_to_screen(*pm, 0.0)?;
             Some([p.x as f32 + 18.0, p.y as f32 - 37.0, 28.0, 24.0])
@@ -170,14 +170,15 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
 
     // ---- the names on the map, then the places saved on it, then the one just found
     let mut names = std::mem::take(&mut m.labels);
-    names.draw(ui, m, host.scale);
+    let blockers: Vec<[f32; 4]> = l.side.into_iter().chain(l.spot).chain(l.info).collect();
+    names.draw(ui, m, host.scale, &blockers);
     m.labels = names;
     places::draw_markers(ui, m, l);
     if let Some((pm, name)) = m.pin.clone() {
         let v = View::new(m.cam, w as f64, h as f64, 1.0);
         if let Some(p) = v.merc_to_screen(pm, 0.0) {
             let (x, y) = (p.x as f32, p.y as f32);
-            if x > -40.0 && x < w + 40.0 && y > -40.0 && y < h + 40.0 {
+            if x > -40.0 && x < w + 40.0 && y > -40.0 && y < h + 40.0 && !l.side.is_some_and(|s| inside([x, y], s)) {
                 ui.fill([x - 5.0, y - 2.5, 10.0, 5.0], 2.5, [0.0; 3], 0.25);
                 ui.fill([x - 15.0, y - 40.0, 30.0, 30.0], 15.0, [1.0; 3], 0.95);
                 ui.fill([x - 12.0, y - 37.0, 24.0, 24.0], 12.0, accent, 1.0);
@@ -199,7 +200,7 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
     if let Some(r) = l.lights.filter(|_| l.side.is_none()) {
         panel(ui, r, r[3] / 2.0);
     }
-    crate::sidebar::markers(ui, m);
+    crate::sidebar::markers(ui, m, l.side);
     crate::sidebar::draw(ui, host, m, l);
 
     // ---- 2D / 3D

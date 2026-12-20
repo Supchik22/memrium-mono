@@ -502,12 +502,15 @@ fn wrap(ui: &mut Ui<'_>, text: &str, size: f32, width: f32) -> Vec<String> {
 }
 
 /// The start and the destination on the map: lettered round markers.
-pub fn markers(ui: &mut Ui<'_>, m: &Maps) {
+pub fn markers(ui: &mut Ui<'_>, m: &Maps, side: Option<[f32; 4]>) {
     let v = crate::camera::View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0);
     for (p, letter, colour) in [(&m.dir.from, "A", ui.accent), (&m.dir.to, "B", [0.9, 0.3, 0.28])] {
         let Some(p) = p else { continue };
         let Some(s) = v.merc_to_screen(geo::to_merc(p.lon, p.lat), 0.0) else { continue };
         let (x, y) = (s.x as f32, s.y as f32);
+        if side.is_some_and(|r| inside([x, y], r)) {
+            continue;
+        }
         ui.fill([x - 5.0, y - 2.5, 10.0, 5.0], 2.5, [0.0; 3], 0.25);
         ui.fill([x - 14.0, y - 38.0, 28.0, 28.0], 14.0, [1.0; 3], 0.96);
         ui.fill([x - 11.5, y - 35.5, 23.0, 23.0], 11.5, colour, 1.0);
