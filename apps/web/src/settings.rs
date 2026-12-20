@@ -107,6 +107,8 @@ pub struct Prefs {
     pub page_tabs: bool,
     /// the empty part of the tab row has the icon of the page in front laid over it as a pattern
     pub header_pattern: bool,
+    /// the context menu is in the colours of the header, as the window is, not of the theme
+    pub menu_follows: bool,
     /// how the page of a new tab looks (a table in the file)
     pub newtab: crate::newtab::NewTab,
     /// what is turned on for single sites (kept last: a table in the file)
@@ -115,7 +117,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, page_tabs: false, header_pattern: true, newtab: Default::default(), sites: Default::default() }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, page_tabs: false, header_pattern: true, menu_follows: false, newtab: Default::default(), sites: Default::default() }
     }
 }
 
@@ -615,6 +617,9 @@ impl Web {
                 if prefs.header_at() == OWN {
                     colour.push(layout::form_row("Ready ones", swatches()));
                     colour.push(layout::form_row("Or type it", layout::field("web-header", None, "#rrggbb", |e: &mut Edit| &mut e.colour)));
+                }
+                if prefs.header != "default" {
+                    colour.push(layout::switch_row("Menus in the header's colours", |e: &mut Edit| &mut e.p.menu_follows));
                 }
                 if prefs.header == "page" {
                     colour.push(layout::switch_row("Tabs behind in the colours of their pages", |e: &mut Edit| &mut e.p.page_tabs));

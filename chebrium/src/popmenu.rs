@@ -127,6 +127,9 @@ impl Glide {
 pub struct PopMenu {
     /// a solid sheet instead of glass, for a menu lying over what the window cannot blur (a surface under it)
     pub solid: bool,
+    /// a sheet of this colour, written on in this ink, in place of the style's own: for a program whose menus follow its own
+    /// colours (ground, ink, and whether the ground is dark)
+    pub tint: Option<([f32; 3], [f32; 3], bool)>,
     /// where it was opened (the top-left corner, moved in when it would leave the window)
     pub at: [f32; 2],
     pub items: Vec<Item>,
@@ -154,7 +157,7 @@ impl PopMenu {
     pub fn new(at: [f32; 2], items: Vec<Item>) -> PopMenu {
         let mut pop = Spring::new(0.0, 1100.0, 0.85);
         pop.target = 1.0;
-        PopMenu { solid: false, at, items, marked: None, open: Vec::new(), cursor: None, strip: 0, pop, sub_pop: Spring::new(1.0, 1500.0, 0.8), glides: Vec::new(), rects: Vec::new(), keyed: None, fresh: true }
+        PopMenu { solid: false, tint: None, at, items, marked: None, open: Vec::new(), cursor: None, strip: 0, pop, sub_pop: Spring::new(1.0, 1500.0, 0.8), glides: Vec::new(), rects: Vec::new(), keyed: None, fresh: true }
     }
 
     /// Something in it still moves: ask for another frame.
@@ -274,6 +277,16 @@ impl PopMenu {
 
     /// Draw the menu over the window (`win` is its size) with the pointer [`shield`] kept for it, and handle the pointer.
     pub fn draw(&mut self, ui: &mut Ui<'_>, held: Held, win: [f32; 2]) -> Outcome {
+        let before = (ui.ink, ui.dark);
+        if let Some((_, ink, dark)) = self.tint {
+            (ui.ink, ui.dark) = (ink, dark);
+        }
+        let out = self.draw_inner(ui, held, win);
+        (ui.ink, ui.dark) = before;
+        out
+    }
+
+    fn draw_inner(&mut self, ui: &mut Ui<'_>, held: Held, win: [f32; 2]) -> Outcome {
         ui.mouse = held.mouse;
         ui.click = held.click && !self.fresh;
         ui.double = held.double;
@@ -343,15 +356,18 @@ impl PopMenu {
         let s = 0.92 + 0.08 * grow.clamp(0.0, 1.06);
         let card = [r[0], r[1], r[2] * s, r[3] * s];
         let styled = ui.style_rules();
-        let card_bg = ui.style_colour(&styled.menu_bg).0;
+        let card_bg = self.tint.map_or_else(|| ui.style_colour(&styled.menu_bg).0, |t| t.0);
         let radius = styled.menu_radius;
         for (i, a) in [0.05f32, 0.035, 0.02].iter().enumerate() {
             let g = 2.0 + i as f32 * 3.0;
             ui.fill([card[0] - g, card[1] - g + 3.0, card[2] + 2.0 * g, card[3] + 2.0 * g], radius + g, [0.0; 3], a * fade * if dark { 2.0 } else { 1.0 });
         }
         // frosted glass in the liquid style, else (or over a picture this window cannot read) a solid sheet
-        if self.solid || !ui.menu_glass(card, radius, fade) {
-            let (edge, a) = ui.style_colour(&styled.menu_border);
+        if self.solid || self.tint.is_some() || !ui.menu_glass(card, radius, fade) {
+            let (edge, a) = match self.tint {
+                Some((ground, ink, _)) => (ink, 0.14 + 0.0 * ground[0]),
+                None => ui.style_colour(&styled.menu_border),
+            };
             ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], radius + 1.0, edge, a * fade);
             ui.fill(card, radius, card_bg, 0.98 * fade);
         }

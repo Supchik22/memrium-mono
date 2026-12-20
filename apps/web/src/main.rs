@@ -1816,6 +1816,11 @@ impl App for Web {
         if let (Some(held), Some(menu)) = (held, &mut self.menu) {
             // (a page on a surface of its own cannot be blurred from here: glass over it would be see-through and unreadable)
             menu.solid = covered;
+            // (in the header's colours, when asked for: the ground the bar has, written on as the header is)
+            menu.tint = self.tint.filter(|_| self.prefs.menu_follows).map(|base| {
+                let (colors, ink) = look::tinted(base);
+                (colors.bar, ink, !look::light(base))
+            });
             let out = menu.draw(ui, held, size);
             host.redraw = true;
             let marked = menu.marked.take();
@@ -2123,6 +2128,24 @@ mod window_tests {
         q.frame();
         let tab = q.app.tabs.current().id;
         assert_eq!(q.app.arrival(tab, &mut host), 1.0);
+    }
+
+    /// With "Menus in the header's colours" a menu is drawn on the header's ground and written on as it is (`WEB_SHOTS=/dir`).
+    #[test]
+    fn a_menu_can_follow_the_colours_of_the_header() {
+        let mut r = Rig::new(false, Sheet::memrium());
+        r.app.prefs_file = None;
+        r.app.prefs.header = "#1b2838".into();
+        r.app.prefs.menu_follows = true;
+        r.app.apply_prefs();
+        r.settle();
+        r.app.menu = Some(PopMenu::new([700.0, 90.0], r.app.main_menu()));
+        r.settle();
+        assert!(r.app.menu.as_ref().unwrap().tint.is_some());
+        r.shot("menu-follows-header.png");
+        r.app.prefs.menu_follows = false;
+        r.settle();
+        assert!(r.app.menu.as_ref().unwrap().tint.is_none());
     }
 
     /// With the header following the pages, the tabs behind may be in their own pages' colours (`WEB_SHOTS=/dir`).
