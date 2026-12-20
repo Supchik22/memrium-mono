@@ -487,6 +487,8 @@ impl Web {
             return;
         };
         self.engine_restarts.push(now);
+        // (the new engine knows nothing: the size of the page, the zoom and the marks are told again)
+        (self.told, self.marks_told, self.told_progress) = ((0, 0, 0.0), None, None);
         let ids: Vec<u32> = self.tabs.all().filter(|t| t.own.is_none() && !t.uri.is_empty()).map(|t| t.id).collect();
         for id in ids {
             self.asked.forget(id);
