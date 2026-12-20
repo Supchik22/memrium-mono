@@ -823,9 +823,22 @@ static void load_changed(WebKitWebView *v, WebKitLoadEvent event, Page *page)
 static gboolean decide_response(WebKitPolicyDecision *decision)
 {
     WebKitResponsePolicyDecision *r = WEBKIT_RESPONSE_POLICY_DECISION(decision);
-    SoupMessageHeaders *headers = webkit_uri_response_get_http_headers(webkit_response_policy_decision_get_response(r));
+    WebKitURIResponse *response = webkit_response_policy_decision_get_response(r);
+    SoupMessageHeaders *headers = webkit_uri_response_get_http_headers(response);
     const char *how = headers ? soup_message_headers_get_one(headers, "Content-Disposition") : NULL;
-    if (webkit_response_policy_decision_is_mime_type_supported(r) && !(how && !g_ascii_strncasecmp(how, "attachment", 10)))
+    int attachment = how && !g_ascii_strncasecmp(how, "attachment", 10);
+    int supported = webkit_response_policy_decision_is_mime_type_supported(r);
+    if (supported && !attachment)
+        return FALSE;
+    const char *mime = webkit_uri_response_get_mime_type(response);
+    /* a page the server sent as a page is shown, whatever WebKit says of its type: only a server that says "attachment"
+     * makes a file of it (YouTube's front page was once kept as "download (5)") */
+    int main_page = webkit_response_policy_decision_is_main_frame_main_resource(r);
+    /* (a service worker may hand the page over with no type at all: that is a page as well, WebKit finds out which) */
+    int page = (mime && (!g_ascii_strncasecmp(mime, "text/html", 9) || !g_ascii_strncasecmp(mime, "application/xhtml+xml", 21))) || (main_page && (!mime || !*mime));
+    fprintf(stderr, "engine: response to download? %s type=%s supported=%d attachment=%d main=%d -> %s\n", webkit_uri_response_get_uri(response), mime ? mime : "-", supported, attachment,
+        main_page, page && !attachment ? "shown" : "download");
+    if (page && !attachment)
         return FALSE;
     webkit_policy_decision_download(decision);
     return TRUE;
