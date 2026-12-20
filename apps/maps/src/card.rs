@@ -276,7 +276,7 @@ impl Maps {
             s.frame = Some(Frame3d { vector, globals, ground: items, chunks, plain, shadows });
         }
         let scene: Arc<std::sync::Mutex<dyn chebrium::scene::Scene>> = self.scene.clone();
-        SceneLayer { scene, version: self.scene_version, dest: [0.0, 0.0, w as f32, h as f32], ground: plain }
+        SceneLayer { scene, version: self.scene_version, dest: [self.ox, 0.0, w as f32, h as f32], ground: plain }
     }
 
     /// Is the view one the vector map draws itself: our own map, seen from above, not on its way to 3D?

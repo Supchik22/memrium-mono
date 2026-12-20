@@ -37,6 +37,8 @@ impl Rig {
         app.store.sync = true;
         app.terrain.sync = true;
         app.persist = false;
+        // (the sidebar is shut unless a test opens it: the map then starts at the window's edge)
+        app.sidebar = false;
         app.debounce = Duration::ZERO;
         let mut host = Host::default();
         host.appearance.decor = Decor::Mac;
@@ -280,6 +282,7 @@ fn search_results_and_the_layers_card() {
         place("Maidan Station", "Kyiv Metro, Kyiv, Ukraine", "station", 30.5245, 50.4505),
     ]);
     r.app.results_open = true;
+    r.app.sidebar = true;
     r.app.section = sidebar::Section::Explore;
     r.frames(3);
     r.shot("maps-ui-dark.png");
@@ -330,16 +333,20 @@ fn card_frame(r: &mut Rig) -> Option<Vec<u8>> {
     eprintln!("card: {}", off.name);
     let layer = r.host.scene.clone().expect("the map went to the card");
     let t = std::time::Instant::now();
-    let bgra = off.render(&mut *layer.scene.lock().unwrap(), [W as u32, H as u32]).unwrap();
+    // the map is the sheet right of the sidebar: rendered at its own size, then put in its place
+    let d = [layer.dest[0] as usize, layer.dest[1] as usize, layer.dest[2] as usize, layer.dest[3] as usize];
+    let bgra = off.render(&mut *layer.scene.lock().unwrap(), [d[2] as u32, d[3] as u32]).unwrap();
     eprintln!("card frame in {:.1} ms (with set-up)", t.elapsed().as_secs_f32() * 1000.0);
     // the controls (premultiplied) over the map
     let mut out = vec![0u8; W * H * 4];
     for i in 0..W * H {
+        let (x, y) = (i % W, i / W);
         let ui = &r.buf[i * 4..i * 4 + 4];
         let a = ui[3] as f32 / 255.0;
+        let inside = x >= d[0] && x < d[0] + d[2] && y >= d[1] && y < d[1] + d[3];
         for c in 0..3 {
             // BGRA -> RGBA
-            let under = bgra[i * 4 + (2 - c)] as f32;
+            let under = if inside { bgra[((y - d[1]) * d[2] + (x - d[0])) * 4 + (2 - c)] as f32 } else { layer.ground[c] * 255.0 };
             out[i * 4 + c] = (ui[2 - c] as f32 + under * (1.0 - a)).round().min(255.0) as u8;
         }
         out[i * 4 + 3] = 255;
@@ -590,6 +597,7 @@ fn the_sidebar_shows_a_route_in_both_looks() {
         r.app.zoom_goal = 14.9;
         r.app.dark_map = true;
         r.app.glass_side = glass;
+        r.app.sidebar = true;
         r.app.section = section;
         r.app.dir.set(0, directions::Point { lon: 30.5234, lat: 50.4501, name: "Maidan Nezalezhnosti".into() });
         r.app.dir.set(1, directions::Point { lon: 30.5586, lat: 50.4346, name: "Kyiv Pechersk Lavra".into() });

@@ -76,7 +76,7 @@ fn background(ui: &mut Ui<'_>, m: &Maps, r: [f32; 4]) {
 /// Where the search field is, and the top of what lies under the window buttons.
 fn head(host: &Host, r: [f32; 4]) -> f32 {
     if host.appearance.decor == Decor::Mac {
-        r[1] + 48.0
+        r[1] + 52.0
     } else {
         r[1] + 12.0
     }
@@ -84,7 +84,7 @@ fn head(host: &Host, r: [f32; 4]) -> f32 {
 
 /// The room under the search field and the four rows, where the section's own page is.
 pub fn body_of(host: &Host, r: [f32; 4]) -> [f32; 4] {
-    let nav_top = head(host, r) + 34.0 + 12.0;
+    let nav_top = head(host, r);
     let body_top = nav_top + Section::ALL.len() as f32 * 38.0 + 6.0;
     [r[0] + 8.0, body_top + 8.0, r[2] - 16.0, r[1] + r[3] - body_top - 16.0]
 }
@@ -102,46 +102,8 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &crate::overlay::
     let Some(r) = l.side else { return };
     background(ui, m, r);
 
-    // ---- the search field
-    let top = head(host, r);
-    let s = [r[0] + 12.0, top, r[2] - 24.0 - if host.appearance.decor == Decor::Mac { 0.0 } else { 36.0 }, 34.0];
-    ui.fill(s, s[3] / 2.0, ink, 0.07);
-    ui.glyph(s[0] + 18.0, s[1] + s[3] / 2.0, 15.0, "search", ink, 0.6);
-    let field = [s[0] + 32.0, s[1] + 3.0, s[2] - 32.0 - if m.query.is_empty() { 8.0 } else { 34.0 }, s[3] - 6.0];
-    if m.focus_search {
-        m.focus_search = false;
-        m.section = Section::Explore;
-        ui.begin_edit("search", &m.query.clone());
-    }
-    let mut q = m.query.clone();
-    ui.text_field(field, "search", &mut q);
-    m.query = q;
-    let editing = ui.edit_text("search").is_some();
-    let dir_editing = [ui.edit_text("dir-from").is_some(), ui.edit_text("dir-to").is_some()];
-    m.search_editing = editing || dir_editing[0] || dir_editing[1];
-    if m.query.is_empty() && !editing {
-        ui.text(field[0] + 9.0, field[1] + field[3] / 2.0 + 4.5, "Search places", 12.5, false, ink, 0.45, Align::Left);
-    }
-    if m.enter_pressed {
-        if editing {
-            m.search.ask(&m.query);
-            m.results_open = true;
-            m.section = Section::Explore;
-        } else if let Some(i) = dir_editing.iter().position(|e| *e) {
-            let text = m.dir.texts[i].clone();
-            m.dir.asked = Some(i as u8);
-            m.dir.search.ask(&text);
-        }
-    }
-    if !m.query.is_empty() && round_button(ui, s[0] + s[2] - 18.0, s[1] + s[3] / 2.0, "x", Round::ink(24.0).glyph(13.0)) {
-        m.query.clear();
-        m.results_open = false;
-        m.search.state = search::State::Idle;
-        ui.end_edit();
-    }
-
     // ---- the sections
-    let nav_top = s[1] + s[3] + 12.0;
+    let nav_top = head(host, r);
     let body = body_of(host, r);
     for (i, sec) in Section::ALL.iter().enumerate() {
         let row_r = [r[0] + 8.0, nav_top + i as f32 * 38.0, r[2] - 16.0, 36.0];
@@ -503,7 +465,7 @@ fn wrap(ui: &mut Ui<'_>, text: &str, size: f32, width: f32) -> Vec<String> {
 
 /// The start and the destination on the map: lettered round markers.
 pub fn markers(ui: &mut Ui<'_>, m: &Maps, side: Option<[f32; 4]>) {
-    let v = crate::camera::View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0);
+    let v = crate::camera::View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at(m.ox as f64);
     for (p, letter, colour) in [(&m.dir.from, "A", ui.accent), (&m.dir.to, "B", [0.9, 0.3, 0.28])] {
         let Some(p) = p else { continue };
         let Some(s) = v.merc_to_screen(geo::to_merc(p.lon, p.lat), 0.0) else { continue };
@@ -516,5 +478,47 @@ pub fn markers(ui: &mut Ui<'_>, m: &Maps, side: Option<[f32; 4]>) {
         ui.fill([x - 11.5, y - 35.5, 23.0, 23.0], 11.5, colour, 1.0);
         ui.text(x, y - 18.5, letter, 12.5, true, [1.0; 3], 1.0, Align::Center);
         ui.fill([x - 1.5, y - 10.0, 3.0, 9.0], 1.5, [1.0; 3], 0.95);
+    }
+}
+
+/// The search pill of the toolbar: the field, its button that clears it. A search shows its results in the sidebar.
+pub fn search_field(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, s: [f32; 4]) {
+    let _ = host;
+    let ink = ui.ink;
+    crate::overlay::panel(ui, s, s[3] / 2.0);
+    ui.glyph(s[0] + 18.0, s[1] + s[3] / 2.0, 15.0, "search", ink, 0.6);
+    let field = [s[0] + 32.0, s[1] + 3.0, s[2] - 32.0 - if m.query.is_empty() { 8.0 } else { 34.0 }, s[3] - 6.0];
+    if m.focus_search {
+        m.focus_search = false;
+        m.section = Section::Explore;
+        m.sidebar = true;
+        ui.begin_edit("search", &m.query.clone());
+    }
+    let mut q = m.query.clone();
+    ui.text_field(field, "search", &mut q);
+    m.query = q;
+    let editing = ui.edit_text("search").is_some();
+    let dir_editing = [ui.edit_text("dir-from").is_some(), ui.edit_text("dir-to").is_some()];
+    m.search_editing = editing || dir_editing[0] || dir_editing[1];
+    if m.query.is_empty() && !editing {
+        ui.text(field[0] + 9.0, field[1] + field[3] / 2.0 + 4.5, "Search places", 12.5, false, ink, 0.45, Align::Left);
+    }
+    if m.enter_pressed {
+        if editing {
+            m.search.ask(&m.query);
+            m.results_open = true;
+            m.section = Section::Explore;
+            m.sidebar = true;
+        } else if let Some(i) = dir_editing.iter().position(|e| *e) {
+            let text = m.dir.texts[i].clone();
+            m.dir.asked = Some(i as u8);
+            m.dir.search.ask(&text);
+        }
+    }
+    if !m.query.is_empty() && round_button(ui, s[0] + s[2] - 18.0, s[1] + s[3] / 2.0, "x", Round::ink(24.0).glyph(13.0)) {
+        m.query.clear();
+        m.results_open = false;
+        m.search.state = search::State::Idle;
+        ui.end_edit();
     }
 }

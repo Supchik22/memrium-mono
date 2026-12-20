@@ -26,6 +26,9 @@ pub struct Layout {
     /// where the free part of the window starts (right of the sidebar)
     pub left: f32,
     pub mode: [f32; 4],
+    /// the toolbar: the pill with the menu and the title, and the search pill
+    pub title: [f32; 4],
+    pub search: [f32; 4],
     /// the card of the chosen place
     pub spot: Option<[f32; 4]>,
     /// the markers of saved places on the map, and the save button of the pin
@@ -55,10 +58,14 @@ impl Layout {
             None => [if mac { 96.0 } else { PAD }, 10.0, 32.0, 32.0],
         };
         let left = side.map(|s| s[0] + s[2] + PAD).unwrap_or(PAD);
+        let title_x = if side.is_some() { left - 4.0 } else { side_btn[0] + side_btn[2] + 8.0 };
+        let title = [title_x, 10.0, 210.0, 32.0];
+        let sw = (mode[0] - 10.0 - (title[0] + title[2] + 10.0)).clamp(120.0, 260.0);
+        let search = [mode[0] - 10.0 - sw, 10.0, sw, 32.0];
         let spot = places::rect(m, left);
         let markers: Vec<(u64, [f32; 4])> = places::markers(m, size).into_iter().filter(|(_, r)| !side.is_some_and(|s| inside([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0], s))).collect();
         let pin_btn = m.pin.as_ref().and_then(|(pm, _)| {
-            let p = View::new(m.cam, w as f64, h as f64, 1.0).merc_to_screen(*pm, 0.0)?;
+            let p = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at(m.ox as f64).merc_to_screen(*pm, 0.0)?;
             Some([p.x as f32 + 18.0, p.y as f32 - 37.0, 28.0, 24.0])
         });
         // the right column, bottom up: attribution, zoom, compass, turn (3D)
@@ -78,7 +85,7 @@ impl Layout {
                 [p[0].min(w - cw - PAD - 44.0).max(left), p[1].min(h - ch - PAD - 30.0).max(BAR_H), cw, ch]
             }
         });
-        Layout { lights, side, side_btn, left, mode, spot, markers, pin_btn, zoom, compass, turn, scale, attrib, info }
+        Layout { lights, side, side_btn, left, mode, title, search, spot, markers, pin_btn, zoom, compass, turn, scale, attrib, info }
     }
 
     /// Is the pointer on a control (then a press is not for the map)?
@@ -88,7 +95,7 @@ impl Layout {
 
     /// The same without the markers of places: what a marker under a panel must not answer to.
     pub fn over_panel(&self, p: [f32; 2], m: &Maps) -> bool {
-        let mut rects = vec![self.side_btn, self.mode, self.zoom, self.compass, self.attrib];
+        let mut rects = vec![self.side_btn, self.mode, self.title, self.search, self.zoom, self.compass, self.attrib];
         rects.extend(self.lights);
         rects.extend(self.side);
         rects.extend(self.turn);
@@ -175,10 +182,10 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
     m.labels = names;
     places::draw_markers(ui, m, l);
     if let Some((pm, name)) = m.pin.clone() {
-        let v = View::new(m.cam, w as f64, h as f64, 1.0);
+        let v = View::new(m.cam, w as f64, h as f64, 1.0).at(m.ox as f64);
         if let Some(p) = v.merc_to_screen(pm, 0.0) {
             let (x, y) = (p.x as f32, p.y as f32);
-            if x > -40.0 && x < w + 40.0 && y > -40.0 && y < h + 40.0 && !l.side.is_some_and(|s| inside([x, y], s)) {
+            if x > m.ox - 40.0 && x < m.ox + w + 40.0 && y > -40.0 && y < h + 40.0 && !l.side.is_some_and(|s| inside([x, y], s)) {
                 ui.fill([x - 5.0, y - 2.5, 10.0, 5.0], 2.5, [0.0; 3], 0.25);
                 ui.fill([x - 15.0, y - 40.0, 30.0, 30.0], 15.0, [1.0; 3], 0.95);
                 ui.fill([x - 12.0, y - 37.0, 24.0, 24.0], 12.0, accent, 1.0);
@@ -202,6 +209,16 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
     }
     crate::sidebar::markers(ui, m, l.side);
     crate::sidebar::draw(ui, host, m, l);
+    // ---- the toolbar: the menus (folded into one button) and the title, the search
+    let t = l.title;
+    panel(ui, t, t[3] / 2.0);
+    let menus = chebrium::app::App::menus(m);
+    let used = chrome::header_menus(ui, host, &menus, t[0] + 6.0, t[1] + t[3] / 2.0, 0.0);
+    let tx = t[0] + 6.0 + used.max(30.0) + 6.0;
+    let title = m.pin.as_ref().map(|p| p.1.clone()).unwrap_or_else(|| chebrium::i18n::tr("Map").into_owned());
+    let title = widgets::fit(ui, &title, 14.0, true, t[0] + t[2] - tx - 12.0);
+    ui.text_raw(tx, t[1] + 21.0, &title, 14.0, true, ink, 0.95, Align::Left);
+    crate::sidebar::search_field(ui, host, m, l.search);
 
     // ---- 2D / 3D
     let r = l.mode;

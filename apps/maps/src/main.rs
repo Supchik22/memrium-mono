@@ -218,7 +218,9 @@ pub struct Maps {
     last_mouse: [f32; 2],
     pub(crate) perf: bool,
     pub stats: render::Stats,
+    /// the map's size (the window less the sidebar), and where its left edge is in the window
     size: [f32; 2],
+    ox: f32,
 }
 
 impl Maps {
@@ -306,6 +308,7 @@ impl Maps {
             perf: std::env::var_os("MEMRIUM_MAPS_PERF").is_some(),
             stats: render::Stats::default(),
             size: [1200.0, 800.0],
+            ox: 0.0,
         }
     }
 
@@ -510,11 +513,11 @@ impl Maps {
     /// to pick a building, the wheel and the touchpad.
     fn map_input(&mut self, ui: &mut Ui<'_>, over_ui: bool, resizing: bool) {
         let [w, h] = [self.size[0] as f64, self.size[1] as f64];
-        let m = ui.mouse;
+        let m = [ui.mouse[0] - self.ox, ui.mouse[1]];
         let on_map = !over_ui && m[1] >= BAR_H && m[0] >= 0.0 && m[1] >= 0.0 && m[0] < self.size[0] && m[1] < self.size[1];
         // the wheel: whole notches zoom by half a level; smooth (touchpad) scrolling zooms, or turns and tilts in 3D
         if self.wheel != 0.0 || self.smooth != [0.0; 2] {
-            let at = [self.axis_at[0] as f64, self.axis_at[1] as f64];
+            let at = [(self.axis_at[0] - self.ox) as f64, self.axis_at[1] as f64];
             if self.wheel != 0.0 {
                 self.zoom_by(-self.wheel as f64 * 0.5, Some(at));
             }
@@ -693,7 +696,7 @@ impl Maps {
         if dark {
             [0.10, 0.11, 0.13]
         } else {
-            [0.93, 0.92, 0.89]
+            [0.945, 0.948, 0.955]
         }
     }
 }
@@ -848,7 +851,9 @@ impl App for Maps {
     }
 
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
-        self.size = size;
+        // the map is the sheet right of the sidebar
+        self.ox = if sidebar::rect(self, size).is_some() { sidebar::SIDE_W } else { 0.0 };
+        self.size = [size[0] - self.ox, size[1]];
         let resizing = chrome::resize_borders(ui, host, size);
         let dt = ui.dt().clamp(0.0, 0.1) as f64;
         // what the workers brought
@@ -898,9 +903,9 @@ impl App for Maps {
         if let (false, Some(pic)) = (self.on_card, &self.pic) {
             let src = [0.0, 0.0, pic.w as f32, pic.h as f32];
             if host.gpu_layer {
-                host.layer = Some(PictureLayer { pic: pic.clone(), dest: [0.0, 0.0, size[0], size[1]], src, alpha: 1.0, ground: Maps::paper(ui.dark) });
+                host.layer = Some(PictureLayer { pic: pic.clone(), dest: [self.ox, 0.0, self.size[0], self.size[1]], src, alpha: 1.0, ground: Maps::paper(ui.dark) });
             } else {
-                ui.picture([0.0, 0.0, size[0], size[1]], pic, src, 1.0);
+                ui.picture([self.ox, 0.0, self.size[0], self.size[1]], pic, src, 1.0);
             }
         }
 

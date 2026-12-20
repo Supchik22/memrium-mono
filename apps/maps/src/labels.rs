@@ -159,7 +159,7 @@ fn merc_of(k: vector::Key, extent: f32, p: [f32; 2]) -> [f64; 2] {
 /// The tiles (the data of the zoom the map is at, the deepest the server has) that the screen is over.
 fn tiles_in_view(v: &View, zoom: f64) -> Vec<(vector::Key, Arc<VTile>)> {
     let lz = (zoom.round() as i64).clamp(0, vector::MAX_ZOOM as i64) as u8;
-    let corners = [(0.0, 0.0), (v.w, 0.0), (0.0, v.h), (v.w, v.h)];
+    let corners = [(v.ox, 0.0), (v.ox + v.w, 0.0), (v.ox, v.h), (v.ox + v.w, v.h)];
     let ms: Vec<[f64; 2]> = corners.iter().filter_map(|c| v.screen_to_merc(c.0, c.1)).collect();
     if ms.len() < 4 {
         return Vec::new();
@@ -196,7 +196,7 @@ fn collect(v: &View, zoom: f64) -> Vec<Cand> {
     let lang = lang();
     let mut out: Vec<Cand> = Vec::new();
     let mut seen: std::collections::HashSet<(String, i32, i32)> = std::collections::HashSet::new();
-    let on_screen = |p: [f32; 2], pad: f32| p[0] > -pad && p[0] < v.w as f32 + pad && p[1] > -pad && p[1] < v.h as f32 + pad;
+    let on_screen = |p: [f32; 2], pad: f32| p[0] > v.ox as f32 - pad && p[0] < (v.ox + v.w) as f32 + pad && p[1] > -pad && p[1] < v.h as f32 + pad;
     let project = |k: vector::Key, ext: f32, p: [f32; 2]| v.merc_to_screen(merc_of(k, ext, p), 0.0).map(|q| [q.x as f32, q.y as f32]);
     for (k, t) in tiles_in_view(v, zoom) {
         // ---- places, notable places, peaks, water: single points
@@ -320,7 +320,7 @@ fn along(pts: &[[f32; 2]], name: &str, size: f32, prio: i32, kind: Kind, v: &Vie
             continue;
         }
         let c = at_len(mid);
-        if c[0] < 0.0 || c[0] > v.w as f32 || c[1] < 0.0 || c[1] > v.h as f32 {
+        if c[0] < v.ox as f32 || c[0] > (v.ox + v.w) as f32 || c[1] < 0.0 || c[1] > v.h as f32 {
             continue;
         }
         let mut angle = dy.atan2(dx);
@@ -634,7 +634,7 @@ impl Labels {
         if !m.tiles_on || m.cam.pitch > 0.05 || m.size[0] < 50.0 || !matches!(m.tile_source(), crate::tiles::Source::Vector) {
             return;
         }
-        let v = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0);
+        let v = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at(m.ox as f64);
         let mut cands = collect(&v, m.cam.zoom);
         if cands.is_empty() {
             return;
@@ -669,7 +669,7 @@ impl Labels {
             // the room it needs: the picture without its outline, a little more round it
             let pad = if c.kind == Kind::Street { 2.0 } else { 4.0 };
             let room = [r[0] + 3.0 - pad, r[1] + 3.0 - pad, r[2] - 6.0 + 2.0 * pad, r[3] - 6.0 + 2.0 * pad];
-            if room[0] < -4.0 || room[1] < -4.0 || room[0] + room[2] > m.size[0] + 4.0 || room[1] + room[3] > m.size[1] + 4.0 {
+            if room[0] < m.ox - 4.0 || room[1] < -4.0 || room[0] + room[2] > m.ox + m.size[0] + 4.0 || room[1] + room[3] > m.size[1] + 4.0 {
                 continue;
             }
             if taken.iter().any(|t| room[0] < t[0] + t[2] && t[0] < room[0] + room[2] && room[1] < t[1] + t[3] && t[1] < room[1] + room[3]) {

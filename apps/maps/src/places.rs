@@ -29,7 +29,7 @@ pub fn title(s: &Spot) -> String {
 
 /// Where the markers are this frame: (id, the rectangle that takes a press).
 pub fn markers(m: &Maps, size: [f32; 2]) -> Vec<(u64, [f32; 4])> {
-    let v = View::new(m.cam, size[0] as f64, size[1] as f64, 1.0);
+    let v = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at(m.ox as f64);
     m.mine
         .places()
         .iter()
