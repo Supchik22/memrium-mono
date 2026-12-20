@@ -109,6 +109,32 @@ pub fn menu_ground(base: [f32; 3]) -> ([f32; 3], [f32; 3], bool) {
     }
 }
 
+/// The accent a page gives: the hue of `rgb`, made full enough to be an accent (a page colour may be near white or black).
+/// `None` for a colour with no hue to take (grey).
+pub fn accent_of(rgb: [f32; 3]) -> Option<[f32; 3]> {
+    let (hi, lo) = (rgb[0].max(rgb[1]).max(rgb[2]), rgb[0].min(rgb[1]).min(rgb[2]));
+    let d = hi - lo;
+    let l = (hi + lo) / 2.0;
+    let s = if d < 1e-4 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-4) };
+    if s < 0.3 || d < 0.12 {
+        return None;
+    }
+    let hue = if hi == rgb[0] { ((rgb[1] - rgb[2]) / d).rem_euclid(6.0) } else if hi == rgb[1] { (rgb[2] - rgb[0]) / d + 2.0 } else { (rgb[0] - rgb[1]) / d + 4.0 };
+    let (s, l) = (s.max(0.6).min(0.9), 0.52);
+    let c = (1.0 - (2.0 * l - 1.0f32).abs()) * s;
+    let x = c * (1.0 - (hue % 2.0 - 1.0).abs());
+    let (r, g, b) = match hue as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    Some([r + m, g + m, b + m])
+}
+
 /// `#rrggbb` (the `#` may be left out).
 pub fn parse_color(text: &str) -> Option<[f32; 3]> {
     let t = text.trim().trim_start_matches('#');

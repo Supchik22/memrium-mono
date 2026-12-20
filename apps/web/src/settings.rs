@@ -107,6 +107,8 @@ pub struct Prefs {
     pub page_tabs: bool,
     /// the empty part of the tab row has the icon of the page in front laid over it as a pattern
     pub header_pattern: bool,
+    /// the accent (selections, switches, the highlighted menu row) is the page's own colour, not the system's
+    pub page_accent: bool,
     /// the context menu is in the colours of the header, as the window is, not of the theme
     pub menu_follows: bool,
     /// how the page of a new tab looks (a table in the file)
@@ -117,7 +119,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, page_tabs: false, header_pattern: true, menu_follows: false, newtab: Default::default(), sites: Default::default() }
+        Prefs { search: SEARCHES[0].0.into(), home: HOME.into(), restore: true, bookmarks_bar: true, panel_bookmarks: false, layout: LAYOUTS[0].0.into(), header: "default".into(), glass: false, glass_clear: 55, panel_height: 46, front_share: 42, icon_tabs: false, history_buttons: true, reload_button: true, tools: Vec::new(), block_ads: true, unblocked: Vec::new(), zoom: crate::zoom::USUAL, round_selection: true, moving_selection: true, moving_tabs: true, language: String::new(), page_language: String::new(), tab_memory: 2048, tab_idle: 60, tabs_per_desktop: false, page_tabs: false, header_pattern: true, page_accent: false, menu_follows: false, newtab: Default::default(), sites: Default::default() }
     }
 }
 
@@ -610,6 +612,7 @@ impl Web {
                     layout::form_row("Layout", layout::pick(&layouts, |e: &mut Edit| &mut e.layout_at)),
                     layout::switch_row("Show the bookmarks bar", marks_of),
                     layout::switch_row("Tabs move smoothly", |e: &mut Edit| &mut e.p.moving_tabs),
+                    layout::switch_row("Accent from the page instead of the system's", |e: &mut Edit| &mut e.p.page_accent),
                     layout::switch_row("Page icon as a pattern in the empty part of the tab row", |e: &mut Edit| &mut e.p.header_pattern),
                 ]));
                 let headers: Vec<(usize, &str)> = HEADERS.iter().map(|h| h.1).chain(["Own"]).enumerate().collect();

@@ -1645,6 +1645,15 @@ impl App for Web {
     }
 
     fn draw(&mut self, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        // (the accent of the page in front: the colour its page asked for, else the colour of its icon; the frame's own ui)
+        if self.prefs.page_accent {
+            let page = self.tabs.peek().filter(|t| t.own.is_none()).and_then(|t| {
+                t.theme.and_then(|c| look::accent_of(c.map(|v| v as f32 / 255.0))).or_else(|| self.icons.colour(&t.uri).and_then(look::accent_of))
+            });
+            if let Some(a) = page {
+                ui.accent = a;
+            }
+        }
         self.take();
         self.hand_over(host);
         self.open_wanted_menu();
@@ -2143,6 +2152,25 @@ mod window_tests {
         r.app.prefs.menu_follows = false;
         r.settle();
         assert!(r.app.menu.as_ref().unwrap().tint.is_none());
+    }
+
+    /// With "Accent from the page" the accent is the front page's own colour (`WEB_SHOTS=/dir`).
+    #[test]
+    fn the_accent_can_come_from_the_page() {
+        let mut r = Rig::new(true, Sheet::memrium());
+        r.app.prefs_file = None;
+        r.app.prefs.page_accent = true;
+        let id = r.app.tabs.add();
+        let t = r.app.tabs.get(id).unwrap();
+        (t.title, t.uri, t.theme) = ("itch".into(), "https://itch.example/".into(), Some([250, 92, 92]));
+        r.app.tabs.at = r.app.tabs.list.len() - 1;
+        r.settle();
+        r.app.menu = Some(PopMenu::new([700.0, 90.0], r.app.main_menu()));
+        r.state.pointer_move([760.0, 168.0]);
+        r.settle();
+        r.shot("accent-from-page.png");
+        assert!(look::accent_of([250.0 / 255.0, 92.0 / 255.0, 92.0 / 255.0]).is_some());
+        assert!(look::accent_of([0.5, 0.5, 0.5]).is_none() && look::accent_of([0.0, 0.0, 0.0]).is_none());
     }
 
     /// With the header following the pages, the tabs behind may be in their own pages' colours (`WEB_SHOTS=/dir`).
