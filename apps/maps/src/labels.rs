@@ -36,6 +36,8 @@ struct Cand {
     angle: f32,
     /// a dot before the name (a notable place), its colour
     dot: Option<[f32; 3]>,
+    /// the picture in the badge of a notable place (see `badge`)
+    icon: u8,
 }
 
 /// A name's picture: what it is made from.
@@ -50,6 +52,7 @@ struct Spec {
     dark: bool,
     scale: u32,
     dot: Option<[u8; 3]>,
+    icon: u8,
 }
 
 struct Made {
@@ -109,7 +112,24 @@ fn poi_colour(class: &str) -> [f32; 3] {
         "railway" | "bus" | "subway" | "tram_stop" | "aerialway" | "ferry_terminal" | "station" => [0.2, 0.5, 0.9],
         "museum" | "theatre" | "cinema" | "library" | "attraction" | "art_gallery" | "monument" | "place_of_worship" | "castle" => [0.6, 0.35, 0.8],
         "school" | "college" | "university" | "kindergarten" => [0.8, 0.6, 0.15],
+        "shop" | "grocery" | "clothing_store" | "supermarket" | "convenience" | "mall" | "marketplace" | "department_store" => [0.15, 0.6, 0.66],
+        "lodging" | "hotel" | "hostel" | "guest_house" => [0.4, 0.45, 0.85],
         _ => [0.45, 0.5, 0.6],
+    }
+}
+
+/// Which picture a notable place has in its badge (see `badge`).
+fn poi_icon(class: &str) -> u8 {
+    match class {
+        "restaurant" | "cafe" | "fast_food" | "bar" | "pub" | "bakery" | "ice_cream" | "food_court" => 1,
+        "hospital" | "pharmacy" | "doctors" | "dentist" | "clinic" => 2,
+        "park" | "garden" | "playground" | "dog_park" | "camp_site" | "zoo" => 3,
+        "railway" | "bus" | "subway" | "tram_stop" | "aerialway" | "ferry_terminal" | "station" => 4,
+        "museum" | "theatre" | "cinema" | "library" | "attraction" | "art_gallery" | "monument" | "place_of_worship" | "castle" => 5,
+        "school" | "college" | "university" | "kindergarten" => 6,
+        "shop" | "grocery" | "clothing_store" | "supermarket" | "convenience" | "mall" | "marketplace" | "department_store" => 7,
+        "lodging" | "hotel" | "hostel" | "guest_house" => 8,
+        _ => 0,
     }
 }
 
@@ -230,7 +250,8 @@ fn collect(v: &View, zoom: f64) -> Vec<Cand> {
                         continue;
                     }
                     let text = if kind == Kind::Place && matches!(f.str("class"), "suburb" | "quarter" | "neighbourhood") { name.to_uppercase() } else { name.to_string() };
-                    out.push(Cand { text, kind, prio, size, bold, at, angle: 0.0, dot });
+                    let icon = if dot.is_some() { poi_icon(f.str("class")) } else { 0 };
+                    out.push(Cand { text, kind, prio, size, bold, at, angle: 0.0, dot, icon });
                 }
             }
         }
@@ -312,7 +333,7 @@ fn along(pts: &[[f32; 2]], name: &str, size: f32, prio: i32, kind: Kind, v: &Vie
         if !seen.insert((name.to_string(), (c[0] / 40.0) as i32, (c[1] / 40.0) as i32)) {
             return None;
         }
-        return Some(Cand { text: name.to_string(), kind, prio, size, bold: false, at: c, angle, dot: None });
+        return Some(Cand { text: name.to_string(), kind, prio, size, bold: false, at: c, angle, dot: None, icon: 0 });
     }
     None
 }
@@ -342,14 +363,17 @@ fn make(fonts: &TextFonts, c: &Cand, dark: bool, scale: f32) -> Made {
     let r = fonts.rasterize(&c.text, px, c.bold);
     let hr = (1.6 * scale).ceil().max(1.0) as i32;
     let pad = hr + 2;
-    let dot_w = if c.dot.is_some() { (c.size * 0.9 * scale).ceil() as i32 } else { 0 };
-    let (w, h) = (r.w as i32 + 2 * pad + dot_w, r.h as i32 + 2 * pad);
+    let ring_w = (1.5 * scale).ceil();
+    let badge_d = (c.size * 1.5 * scale).round() + 2.0 * ring_w;
+    let dot_w = if c.dot.is_some() { badge_d as i32 + (2.0 * scale) as i32 } else { 0 };
+    let (w, h) = (r.w as i32 + 2 * pad + dot_w, (r.h as i32 + 2 * pad).max(if c.dot.is_some() { badge_d as i32 + 2 } else { 0 }));
+    let ty = (h - r.h as i32) / 2;
     let (text, halo) = ink_of(c.kind, dark);
     // coverage of the text and of its outline
     let mut cov = vec![0.0f32; (w * h) as usize];
     for y in 0..r.h {
         for x in 0..r.w {
-            cov[((y as i32 + pad) * w + x as i32 + pad + dot_w) as usize] = r.bitmap[y * r.w + x] as f32 / 255.0;
+            cov[((y as i32 + ty) * w + x as i32 + pad + dot_w) as usize] = r.bitmap[y * r.w + x] as f32 / 255.0;
         }
     }
     let mut ring = vec![0.0f32; cov.len()];
@@ -383,26 +407,25 @@ fn make(fonts: &TextFonts, c: &Cand, dark: bool, scale: f32) -> Made {
         px4[i][3] = a;
     }
     if let Some(col) = c.dot {
-        let d = c.size * 0.55 * scale;
-        let (cx, cy) = (pad as f32 + d / 2.0 + 1.0, h as f32 / 2.0);
-        for y in 0..h {
-            for x in 0..w {
-                let dist = ((x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy)) - d / 2.0;
-                let ring_a = (0.5 - (dist - 1.4 * scale)).clamp(0.0, 1.0) * (dist > -0.0) as u8 as f32;
-                let fill = (0.5 - dist).clamp(0.0, 1.0);
-                let i = (y * w + x) as usize;
-                let keep = |p: &mut [f32; 4], c: [f32; 3], a: f32| {
-                    for k in 0..3 {
-                        p[k] = c[k] * a + p[k] * (1.0 - a);
-                    }
-                    p[3] = a + p[3] * (1.0 - a);
-                };
-                if ring_a > 0.0 {
-                    keep(&mut px4[i], halo, ring_a * 0.9);
+        let bd = badge(badge_d as u32, ring_w, col, c.icon, halo);
+        let (ox, oy) = (pad, (h - bd.height() as i32) / 2);
+        for y in 0..bd.height() as i32 {
+            for x in 0..bd.width() as i32 {
+                let (xx, yy) = (x + ox, y + oy);
+                if xx < 0 || yy < 0 || xx >= w || yy >= h {
+                    continue;
                 }
-                if fill > 0.0 {
-                    keep(&mut px4[i], col, fill);
+                let p = bd.pixel(x as u32, y as u32).unwrap();
+                let a = p.alpha() as f32 / 255.0;
+                if a <= 0.0 {
+                    continue;
                 }
+                let src = [p.red() as f32 / 255.0, p.green() as f32 / 255.0, p.blue() as f32 / 255.0, a];
+                let d = &mut px4[(yy * w + xx) as usize];
+                for k in 0..3 {
+                    d[k] = src[k] + d[k] * (1.0 - a);
+                }
+                d[3] = a + d[3] * (1.0 - a);
             }
         }
     }
@@ -454,6 +477,150 @@ fn make(fonts: &TextFonts, c: &Cand, dark: bool, scale: f32) -> Made {
     Made { pic: Arc::new(pic), size: [nw as f32 / scale, nh as f32 / scale] }
 }
 
+/// The badge of a notable place: a coloured disc with a simple white picture on it, in a ring of the map's colour.
+fn badge(d: u32, ring: f32, col: [f32; 3], icon: u8, halo: [f32; 3]) -> resvg::tiny_skia::Pixmap {
+    // drawn four times larger and shrunk: the thin strokes of a picture stay soft (the rasteriser's own handling of
+    // shapes under a pixel wide is not to be trusted)
+    const K: u32 = 4;
+    let big = badge_hi(d.max(4) * K, ring * K as f32, col, icon, halo);
+    let mut out = resvg::tiny_skia::Pixmap::new(d.max(4), d.max(4)).unwrap();
+    let (bw, ow) = (big.width() as usize, out.width() as usize);
+    let src = big.data();
+    let dst = out.data_mut();
+    for y in 0..ow {
+        for x in 0..ow {
+            let mut sum = [0u32; 4];
+            for j in 0..K as usize {
+                for i in 0..K as usize {
+                    let o = ((y * K as usize + j) * bw + x * K as usize + i) * 4;
+                    for c in 0..4 {
+                        sum[c] += src[o + c] as u32;
+                    }
+                }
+            }
+            for c in 0..4 {
+                dst[(y * ow + x) * 4 + c] = (sum[c] / (K * K)) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn badge_hi(d: u32, ring: f32, col: [f32; 3], icon: u8, halo: [f32; 3]) -> resvg::tiny_skia::Pixmap {
+    use resvg::tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
+    let mut pm = Pixmap::new(d.max(4), d.max(4)).unwrap();
+    let c = d.max(4) as f32 / 2.0;
+    let r = c - ring;
+    let paint = |rgb: [f32; 3], a: f32| {
+        let mut p = Paint::default();
+        p.set_color(Color::from_rgba(rgb[0], rgb[1], rgb[2], a).unwrap());
+        p.anti_alias = true;
+        p
+    };
+    let disc = |pm: &mut Pixmap, rad: f32, p: &Paint| {
+        if let Some(path) = PathBuilder::from_circle(c, c, rad) {
+            pm.fill_path(&path, p, FillRule::Winding, Transform::identity(), None);
+        }
+    };
+    disc(&mut pm, c, &paint(halo, 0.9));
+    disc(&mut pm, r, &paint(col, 1.0));
+    // the picture lies in a square of side 1.1 r, in units where it runs from -1 to 1
+    let u = r * 0.52;
+    let at = |x: f32, y: f32| (c + x * u, c + y * u);
+    let white = paint([1.0; 3], 1.0);
+    let cut = paint(col, 1.0);
+    let rect = |pm: &mut Pixmap, x0: f32, y0: f32, x1: f32, y1: f32, p: &Paint| {
+        let (a, b) = (at(x0, y0), at(x1, y1));
+        if let Some(r) = resvg::tiny_skia::Rect::from_ltrb(a.0, a.1, b.0, b.1) {
+            pm.fill_rect(r, p, Transform::identity(), None);
+        }
+    };
+    let poly = |pm: &mut Pixmap, pts: &[(f32, f32)], p: &Paint| {
+        let mut pb = PathBuilder::new();
+        for (i, q) in pts.iter().enumerate() {
+            let (x, y) = at(q.0, q.1);
+            if i == 0 {
+                pb.move_to(x, y);
+            } else {
+                pb.line_to(x, y);
+            }
+        }
+        pb.close();
+        if let Some(path) = pb.finish() {
+            pm.fill_path(&path, p, FillRule::Winding, Transform::identity(), None);
+        }
+    };
+    // (a ring is filled between two circles: a thin stroke trips the rasteriser's hairline path)
+    let ring_at = |pm: &mut Pixmap, x: f32, y: f32, rad: f32, w: f32, p: &Paint| {
+        let (cx, cy) = at(x, y);
+        let mut pb = PathBuilder::new();
+        pb.push_circle(cx, cy, (rad + w / 2.0) * u);
+        pb.push_circle(cx, cy, ((rad - w / 2.0) * u).max(0.1));
+        if let Some(path) = pb.finish() {
+            pm.fill_path(&path, p, FillRule::EvenOdd, Transform::identity(), None);
+        }
+    };
+    let dot_at = |pm: &mut Pixmap, x: f32, y: f32, rad: f32, p: &Paint| {
+        let (cx, cy) = at(x, y);
+        if let Some(path) = PathBuilder::from_circle(cx, cy, rad * u) {
+            pm.fill_path(&path, p, FillRule::Winding, Transform::identity(), None);
+        }
+    };
+    match icon {
+        // a cup on a saucer
+        1 => {
+            poly(&mut pm, &[(-0.7, -0.5), (0.5, -0.5), (0.4, 0.55), (-0.6, 0.55)], &white);
+            ring_at(&mut pm, 0.55, -0.05, 0.32, 0.2, &white);
+            rect(&mut pm, -0.95, 0.68, 0.8, 0.86, &white);
+        }
+        // a cross
+        2 => {
+            rect(&mut pm, -0.26, -0.85, 0.26, 0.85, &white);
+            rect(&mut pm, -0.85, -0.26, 0.85, 0.26, &white);
+        }
+        // a tree
+        3 => {
+            dot_at(&mut pm, 0.0, -0.2, 0.7, &white);
+            rect(&mut pm, -0.12, 0.3, 0.12, 0.92, &white);
+        }
+        // a bus
+        4 => {
+            poly(&mut pm, &[(-0.8, -0.8), (0.8, -0.8), (0.8, 0.55), (-0.8, 0.55)], &white);
+            rect(&mut pm, -0.6, -0.55, 0.6, -0.02, &cut);
+            dot_at(&mut pm, -0.45, 0.72, 0.22, &white);
+            dot_at(&mut pm, 0.45, 0.72, 0.22, &white);
+        }
+        // a building with columns
+        5 => {
+            poly(&mut pm, &[(-0.95, -0.35), (0.0, -0.92), (0.95, -0.35)], &white);
+            for x in [-0.62, -0.1, 0.42] {
+                rect(&mut pm, x, -0.2, x + 0.2, 0.6, &white);
+            }
+            rect(&mut pm, -0.95, 0.72, 0.95, 0.92, &white);
+        }
+        // a mortarboard
+        6 => {
+            poly(&mut pm, &[(0.0, -0.75), (1.0, -0.25), (0.0, 0.25), (-1.0, -0.25)], &white);
+            poly(&mut pm, &[(-0.55, 0.05), (0.0, 0.32), (0.55, 0.05), (0.55, 0.6), (0.0, 0.85), (-0.55, 0.6)], &white);
+        }
+        // a bag
+        7 => {
+            poly(&mut pm, &[(-0.65, -0.25), (0.65, -0.25), (0.82, 0.88), (-0.82, 0.88)], &white);
+            ring_at(&mut pm, 0.0, -0.3, 0.36, 0.17, &white);
+        }
+        // a bed
+        8 => {
+            rect(&mut pm, -0.95, -0.65, -0.72, 0.62, &white);
+            rect(&mut pm, -0.95, 0.12, 0.95, 0.38, &white);
+            rect(&mut pm, -0.6, -0.25, -0.12, 0.0, &white);
+            rect(&mut pm, -0.0, -0.25, 0.95, 0.12, &white);
+            rect(&mut pm, 0.72, 0.12, 0.95, 0.62, &white);
+        }
+        _ => dot_at(&mut pm, 0.0, 0.0, 0.36, &white),
+    }
+    pm
+}
+
 fn to8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
@@ -492,6 +659,7 @@ impl Labels {
                 dark,
                 scale: scale_key,
                 dot: c.dot.map(|d| [(d[0] * 255.0) as u8, (d[1] * 255.0) as u8, (d[2] * 255.0) as u8]),
+                icon: c.icon,
             };
             let made = self.made.entry(spec).or_insert_with(|| make(fonts, c, dark, scale));
             let (w, h) = (made.size[0], made.size[1]);
@@ -564,7 +732,7 @@ mod tests {
     #[test]
     fn a_name_picture_has_its_text_an_outline_and_turns_with_the_street() {
         let fonts = TextFonts::load();
-        let mut c = Cand { text: "Київ".into(), kind: Kind::Place, prio: 90, size: 16.0, bold: true, at: [0.0, 0.0], angle: 0.0, dot: None };
+        let mut c = Cand { text: "Київ".into(), kind: Kind::Place, prio: 90, size: 16.0, bold: true, at: [0.0, 0.0], angle: 0.0, dot: None, icon: 0 };
         let flat = make(&fonts, &c, false, 2.0);
         assert!(flat.size[0] > 20.0 && flat.size[1] > 10.0 && flat.size[1] < 40.0, "{:?}", flat.size);
         let (px, w, h) = flat.pic.pixels();
