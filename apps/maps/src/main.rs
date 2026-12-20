@@ -25,6 +25,7 @@ mod search;
 mod settings;
 mod terrain;
 mod tiles;
+mod vector;
 mod card;
 #[cfg(test)]
 mod tests;
