@@ -19,6 +19,8 @@ mod overlay;
 mod pick;
 mod places;
 mod render;
+mod roads;
+mod route;
 mod search;
 mod settings;
 mod terrain;

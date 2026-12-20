@@ -16,6 +16,40 @@ pub struct NetError {
     pub busy: bool,
 }
 
+/// The public Overpass servers, in the order they are tried. They are volunteers' machines: one is often down, over its
+/// limit, or answers 200 with an error page, so a request goes to the next when the answer is not a real one.
+pub const OVERPASS: [&str; 4] = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+];
+
+/// An Overpass query: tried on each server in turn (starting with the one that last worked) until `ok` accepts the
+/// answer. The error is that of the last server tried; `busy` when any said so.
+pub fn overpass(query: &str, timeout: Duration, ok: impl Fn(&[u8]) -> bool) -> Result<Vec<u8>, NetError> {
+    static GOOD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let start = GOOD.load(std::sync::atomic::Ordering::Relaxed);
+    let mut last = NetError { msg: "no Overpass server".into(), busy: false };
+    let mut busy = false;
+    for i in 0..OVERPASS.len() {
+        let which = (start + i) % OVERPASS.len();
+        match fetch(OVERPASS[which], Some(("data", query)), timeout) {
+            Ok(body) if ok(&body) => {
+                GOOD.store(which, std::sync::atomic::Ordering::Relaxed);
+                return Ok(body);
+            }
+            Ok(_) => last = NetError { msg: "the server's answer was not data".into(), busy: false },
+            Err(e) => {
+                busy |= e.busy;
+                last = e;
+            }
+        }
+    }
+    last.busy = busy;
+    Err(last)
+}
+
 /// GET `url` (with `--data-urlencode` pairs turned into a POST when `form` is given). Returns the body.
 pub fn fetch(url: &str, form: Option<(&str, &str)>, timeout: Duration) -> Result<Vec<u8>, NetError> {
     let mut cmd = Command::new("curl");
@@ -44,7 +78,7 @@ pub fn fetch(url: &str, form: Option<(&str, &str)>, timeout: Duration) -> Result
     body.truncate(cut);
     match code {
         200..=299 => Ok(body),
-        429 | 503 | 504 => Err(NetError { msg: format!("server busy (HTTP {code})"), busy: true }),
+        429 | 502 | 503 | 504 => Err(NetError { msg: format!("server busy (HTTP {code})"), busy: true }),
         _ => Err(NetError { msg: format!("HTTP {code}"), busy: false }),
     }
 }
@@ -124,7 +158,7 @@ fn answer(file: &Path, code: u32, size: u64) -> Result<Vec<u8>, NetError> {
                 Err(NetError { msg: "the download ended short".into(), busy: false })
             }
         }
-        429 | 503 | 504 => Err(NetError { msg: format!("server busy (HTTP {code})"), busy: true }),
+        429 | 502 | 503 | 504 => Err(NetError { msg: format!("server busy (HTTP {code})"), busy: true }),
         0 => Err(NetError { msg: "network error".into(), busy: false }),
         _ => Err(NetError { msg: format!("HTTP {code}"), busy: false }),
     }

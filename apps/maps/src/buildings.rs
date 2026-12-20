@@ -21,7 +21,6 @@ pub const FETCH_ZOOM: f64 = 15.0;
 pub const MAX_TILES: usize = 6;
 const KEEP_TILES: usize = 36;
 const FRESH: Duration = Duration::from_secs(30 * 24 * 3600);
-const OVERPASS: &str = "https://overpass-api.de/api/interpreter";
 pub const LEVEL_M: f32 = 3.2;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -507,12 +506,10 @@ fn load(source: Source, k: TileKey) -> Result<TileData, net::NetError> {
             let text = match cached {
                 Some(t) => t,
                 None => {
-                    let body = net::fetch(OVERPASS, Some(("data", &query(DATA_ZOOM, k.0, k.1))), Duration::from_secs(60))?;
-                    let text = String::from_utf8_lossy(&body).to_string();
-                    // only a real answer is kept
-                    parse_tile(&text).map_err(|e| net::NetError { msg: e, busy: false })?;
-                    let _ = net::write_atomic(&path, text.as_bytes());
-                    text
+                    // only a real answer is kept (and the next server is tried for one that is not)
+                    let body = net::overpass(&query(DATA_ZOOM, k.0, k.1), Duration::from_secs(60), |b| parse_tile(&String::from_utf8_lossy(b)).is_ok())?;
+                    let _ = net::write_atomic(&path, &body);
+                    String::from_utf8_lossy(&body).to_string()
                 }
             };
             parse_tile(&text).map_err(|e| net::NetError { msg: e, busy: false })?
