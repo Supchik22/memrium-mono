@@ -7,7 +7,7 @@ that needs it links this crate, not the compositor's library.
 |---|---|
 | `apps`, `apprules`, `appscope`, `softapps` | installed applications (`.desktop`, icon themes) and launching them with the desktop's rules |
 | `mimeapps`, `fsops`, `recent`, `files` | file types and their programs (Open With), file operations, trash, recent files, the file manager's preferences |
-| `thumbs`, `thumbcache`, `quickmore`, `video` | thumbnails (the shared freedesktop cache), document, font and 3D previews, video frames |
+| `thumbs`, `thumbcache`, `video` | thumbnails (the shared freedesktop cache), video frames (document, font and 3D previews moved to `memrium-quicklook`) |
 | `archive` | reading and writing zip, tar, 7z and compressed files |
 | `menu` | menu entries as data |
 | `icondoc`, `iconrender`, `solid`, `svgedit`, `colour`, `appleicon` | Memrium icon documents (`.memicon`) and their renderer |

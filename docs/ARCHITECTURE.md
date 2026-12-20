@@ -126,7 +126,7 @@ own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memr
 
 | binary | what | uses from `memrium_core` |
 |---|---|---|
-| `memrium_files` | file manager; also the FileChooser dialog | `apps`, `files`, `fsops`, `mimeapps`, `thumbs`, `thumbcache`, `archive`, `quickmore`, `recent`, `icondoc`, `menu` |
+| `memrium_files` | file manager; also the FileChooser dialog (Quick Look: `memrium-quicklook`) | `apps`, `files`, `fsops`, `mimeapps`, `thumbs`, `thumbcache`, `archive`, `recent`, `icondoc`, `menu` |
 | `memrium_term` | terminal (alacritty_terminal) | — |
 | `memrium_view` | image viewer, object cut-out, Live Text | `cutout`, `ocr`, `fsops` |
 | `memrium_endorphin` | media player (libmpv) and music library | — |

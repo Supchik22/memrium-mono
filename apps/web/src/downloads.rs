@@ -12,6 +12,16 @@ use std::process::{Command, Stdio};
 const ROW: f32 = 54.0;
 const SHOWN: usize = 7;
 
+/// What a press in the list asked for.
+#[derive(Default)]
+struct Asked {
+    clear: bool,
+    cancel: Option<u32>,
+    look: Option<PathBuf>,
+    /// the finished file under the pointer (Space looks into it)
+    hot: Option<PathBuf>,
+}
+
 #[derive(PartialEq)]
 enum State {
     Going,
@@ -34,6 +44,8 @@ pub struct Downloads {
     pub open: bool,
     rect: [f32; 4],
     button: [f32; 4],
+    /// the finished file the pointer is over, as of the last frame
+    pub hot: Option<PathBuf>,
 }
 
 impl Downloads {
@@ -114,12 +126,6 @@ impl Web {
             self.downloads.rect = [0.0; 4];
             return;
         }
-        /// What a press in the list asked for.
-        #[derive(Default)]
-        struct Asked {
-            clear: bool,
-            cancel: Option<u32>,
-        }
         let width = 360.0f32.min(w - 16.0);
         let ended = self.downloads.list.iter().any(|d| d.state != State::Going);
         let mut head: Vec<Node<Asked>> = vec![layout::name("Downloads").fill()];
@@ -130,7 +136,7 @@ impl Web {
         if self.downloads.list.is_empty() {
             body.push(layout::note("Nothing downloaded yet"));
         }
-        body.extend(self.downloads.list.iter().take(SHOWN).map(|d| layout::custom(0.0, ROW - 4.0, move |ui, row, a: &mut Asked| one(ui, row, d, &mut a.cancel))));
+        body.extend(self.downloads.list.iter().take(SHOWN).map(|d| layout::custom(0.0, ROW - 4.0, move |ui, row, a: &mut Asked| one(ui, row, d, a))));
         let mut page = layout::column(body).gap(4.0).pad(8.0);
         let r = [w - width - 10.0, top + 6.0, width, page.measure(width, ui)];
         // a press elsewhere puts the list away (one that opened it this frame came from the menu, drawn after)
@@ -144,8 +150,13 @@ impl Web {
         page.show(ui, r[0], r[1], r[2], &mut asked);
         drop(page);
         self.downloads.rect = r;
+        self.downloads.hot = asked.hot.take();
         if asked.clear {
             self.downloads.list.retain(|d| d.state == State::Going);
+            host.redraw = true;
+        }
+        if let Some(p) = asked.look {
+            self.look.show(memrium_quicklook::Source::path(p));
             host.redraw = true;
         }
         if let Some(n) = asked.cancel {
@@ -155,7 +166,7 @@ impl Web {
 }
 
 /// One file: its name, how far it is, and the button at its end.
-fn one(ui: &mut Ui<'_>, row: [f32; 4], d: &One, cancel: &mut Option<u32>) {
+fn one(ui: &mut Ui<'_>, row: [f32; 4], d: &One, a: &mut Asked) {
     let (ink, accent) = (ui.ink, ui.accent);
     let side = [row[0] + row[2] - 20.0, row[1] + row[3] / 2.0];
     let on_side = ui.hit([side[0] - 15.0, side[1] - 15.0, 30.0, 30.0]);
@@ -180,13 +191,19 @@ fn one(ui: &mut Ui<'_>, row: [f32; 4], d: &One, cancel: &mut Option<u32>) {
         ui.fill([row[0] + 10.0, row[1] + row[3] - 4.0, row[2] - 60.0, 3.0], 1.5, ink, 0.14);
         ui.fill([row[0] + 10.0, row[1] + row[3] - 4.0, ((row[2] - 60.0) * d.part).max(3.0), 3.0], 1.5, accent, 1.0);
         if round_button(ui, side[0], side[1], "x", Round::ink(28.0).glyph(14.0)) {
-            *cancel = Some(d.number);
+            a.cancel = Some(d.number);
         }
     } else if done {
-        if round_button(ui, side[0], side[1], "folder-open", Round::ink(28.0).glyph(15.0)) {
+        // (the eye, left of the folder: Quick Look; Space does it for the row under the pointer)
+        if hov {
+            a.hot = Some(d.path.clone());
+        }
+        if round_button(ui, side[0] - 30.0, side[1], "eye", Round::ink(28.0).glyph(15.0)) {
+            a.look = Some(d.path.clone());
+        } else if round_button(ui, side[0], side[1], "folder-open", Round::ink(28.0).glyph(15.0)) {
             let files = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("memrium_files"))).filter(|p| p.is_file()).unwrap_or_else(|| "memrium_files".into());
             d.path.parent().into_iter().for_each(|dir| start(files.clone(), dir));
-        } else if hov && !on_side && ui.click {
+        } else if hov && !on_side && !ui.hit([side[0] - 45.0, side[1] - 15.0, 30.0, 30.0]) && ui.click {
             start("xdg-open".into(), &d.path);
         }
     }

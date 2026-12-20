@@ -3302,7 +3302,6 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "toml 0.8.23",
- "ttf-parser",
  "wgpu",
  "xz2",
  "zbus",
@@ -3382,6 +3381,7 @@ dependencies = [
  "image",
  "libc",
  "memrium-core",
+ "memrium-quicklook",
  "serde_json",
 ]
 
@@ -3521,6 +3521,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "memrium-quicklook"
+version = "0.1.0"
+dependencies = [
+ "chebrium",
+ "image",
+ "memrium-core",
+ "roxmltree",
+ "ttf-parser",
+ "zip",
+]
+
+[[package]]
 name = "memrium-secrets"
 version = "0.1.0"
 dependencies = [
@@ -3593,6 +3605,7 @@ dependencies = [
  "image",
  "libc",
  "memrium-core",
+ "memrium-quicklook",
  "memrium-vision",
  "memrium-web-core",
  "plumule",

@@ -22,7 +22,6 @@ pub mod menu;
 pub mod mimeapps;
 pub mod notes;
 pub mod remind;
-pub mod quickmore;
 pub mod recent;
 pub mod softapps;
 pub mod solid;

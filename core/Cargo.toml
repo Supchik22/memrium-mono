@@ -28,7 +28,6 @@ png = "0.17"
 # the first page of a PDF (0.6 is the last that builds on rustc 1.91, see vendor/vello_*)
 hayro = "=0.6.0"
 roxmltree = "0.20"
-ttf-parser = "0.25"
 # archives
 zip = { version = "2", default-features = false, features = ["deflate", "bzip2"] }
 tar = "0.4"

@@ -17,7 +17,6 @@ mod gallery;
 mod icons;
 mod jobs;
 mod places;
-mod quicklook;
 mod search;
 mod view;
 mod watch;
@@ -194,7 +193,7 @@ pub(crate) struct FilesApp {
     pub quick_acc: f32,
     /// Ctrl and the wheel over the list: what is left of a turn that did not yet make a whole step (gallery columns)
     pub zoom_acc: f32,
-    pub previews: quicklook::Previews,
+    pub previews: memrium_quicklook::Previews,
     /// (free, total) of the folder's disk, for the status bar
     pub space: Option<(u64, u64)>,
     /// the sidebar's rectangle as last drawn (a folder dropped on its free part becomes a bookmark)

@@ -1,6 +1,11 @@
 //! Looking into a file without opening it: Space shows a big preview over the window (pictures, a frame of a film or the
 //! cover of a song, the start of a text, what is in a folder), the arrows go on to the next file while it is open. The
 //! same previews fill the Information panel of the Dolphin look. They are made on threads and a few are kept.
+//!
+//! Any program can use it: `Previews::get_source(&Source)` (a path, an `Entry`, or bytes with a name) and `draw` for the card.
+//! See "Before you write a UI piece of your own" in chebrium/docs/DEVELOPING.md.
+
+mod more;
 
 use chebrium::app::Waker;
 use chebrium::draw::Align;
@@ -42,10 +47,96 @@ pub struct Row {
     pub kind: Kind,
 }
 
+/// What to look at: a thing on disk, or bytes a program holds (a download, an attachment, a page's picture) with the name
+/// they came under. The name decides the kind (its extension), as for a file.
+#[derive(Clone)]
+pub enum Source {
+    Entry(Entry),
+    Path(PathBuf),
+    Bytes { name: String, data: Arc<[u8]> },
+}
+
+impl Source {
+    pub fn path(p: impl Into<PathBuf>) -> Source {
+        Source::Path(p.into())
+    }
+
+    pub fn bytes(name: impl Into<String>, data: impl Into<Arc<[u8]>>) -> Source {
+        Source::Bytes { name: name.into(), data: data.into() }
+    }
+
+    /// The entry the card is drawn for (its name, its kind). None for a path that is not there.
+    pub fn entry(&self) -> Option<Entry> {
+        match self {
+            Source::Entry(e) => Some(e.clone()),
+            Source::Path(p) => entry_of(p),
+            Source::Bytes { name, data } => Some(Entry { name: name.clone(), path: PathBuf::from(name), is_dir: false, size: data.len() as u64, modified: 0, hidden: false, kind: fsops::kind_of(name, false), app: None }),
+        }
+    }
+
+    /// What tells one source from another in the cache of previews.
+    fn key(&self) -> String {
+        match self {
+            Source::Entry(e) => e.path.to_string_lossy().into_owned(),
+            Source::Path(p) => p.to_string_lossy().into_owned(),
+            Source::Bytes { name, data } => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                data.hash(&mut h);
+                format!("bytes:{name}:{}:{:x}", data.len(), h.finish())
+            }
+        }
+    }
+}
+
+impl From<Entry> for Source {
+    fn from(e: Entry) -> Source {
+        Source::Entry(e)
+    }
+}
+
+impl From<&Entry> for Source {
+    fn from(e: &Entry) -> Source {
+        Source::Entry(e.clone())
+    }
+}
+
+fn entry_of(p: &Path) -> Option<Entry> {
+    let m = std::fs::metadata(p).ok()?;
+    let name = p.file_name()?.to_string_lossy().into_owned();
+    let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    Some(Entry { hidden: name.starts_with('.'), kind: fsops::kind_of(&name, m.is_dir()), name, path: p.to_path_buf(), is_dir: m.is_dir(), size: m.len(), modified, app: None })
+}
+
+/// The preview of a source. Bytes are put in a file for the time it takes (the readers work on files), then it is removed.
+pub fn make_source(src: &Source) -> Preview {
+    match src {
+        Source::Entry(e) => make(e),
+        Source::Path(p) => entry_of(p).map(|e| make(&e)).unwrap_or_default(),
+        Source::Bytes { name, data } => {
+            let dir = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))).unwrap_or_else(std::env::temp_dir).join("memrium").join("quicklook");
+            let _ = std::fs::create_dir_all(&dir);
+            // (only the last part of the name: it came from outside)
+            let leaf = Path::new(name).file_name().map_or_else(|| "file".to_string(), |n| n.to_string_lossy().into_owned());
+            let key = src.key();
+            let tag = key.rsplit(':').next().unwrap_or("0");
+            let path = dir.join(format!("{}-{}-{leaf}", std::process::id(), tag));
+            if std::fs::write(&path, &data[..]).is_err() {
+                return Preview::default();
+            }
+            let mut e = entry_of(&path).unwrap_or_else(|| src.entry().unwrap());
+            e.name = leaf;
+            let p = make(&e);
+            let _ = std::fs::remove_file(&path);
+            p
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Previews {
-    made: Arc<Mutex<HashMap<PathBuf, Preview>>>,
-    asked: Vec<PathBuf>,
+    made: Arc<Mutex<HashMap<String, Preview>>>,
+    asked: Vec<String>,
     waker: Option<Waker>,
 }
 
@@ -56,14 +147,20 @@ impl Previews {
 
     /// The preview of `e` when it is made; asks for it otherwise.
     pub fn get(&mut self, e: &Entry) -> Option<Preview> {
-        if let Some(p) = self.made.lock().ok().and_then(|m| m.get(&e.path).cloned()) {
+        self.get_source(&Source::Entry(e.clone()))
+    }
+
+    /// The preview of `src` when it is made; asks for it otherwise (it is made on a thread, and the waker is woken).
+    pub fn get_source(&mut self, src: &Source) -> Option<Preview> {
+        let key = src.key();
+        if let Some(p) = self.made.lock().ok().and_then(|m| m.get(&key).cloned()) {
             return Some(p);
         }
-        if !self.asked.contains(&e.path) {
-            self.asked.push(e.path.clone());
-            let (made, waker, e) = (self.made.clone(), self.waker.clone(), e.clone());
+        if !self.asked.contains(&key) {
+            self.asked.push(key.clone());
+            let (made, waker, src) = (self.made.clone(), self.waker.clone(), src.clone());
             std::thread::spawn(move || {
-                let p = make(&e);
+                let p = make_source(&src);
                 if let Ok(mut m) = made.lock() {
                     if m.len() >= KEEP {
                         // the oldest go (any will do: they are cheap to make again)
@@ -71,7 +168,7 @@ impl Previews {
                             m.remove(&k);
                         }
                     }
-                    m.insert(e.path.clone(), p);
+                    m.insert(key, p);
                 }
                 if let Some(w) = waker {
                     w.wake();
@@ -209,20 +306,20 @@ pub fn make(e: &Entry) -> Preview {
                 p.text = Some(lines);
             }
         }
-        _ if memrium_core::quickmore::is_font(&e.path) => {
-            if let Some((img, facts)) = memrium_core::quickmore::font_sample(&e.path) {
+        _ if more::is_font(&e.path) => {
+            if let Some((img, facts)) = more::font_sample(&e.path) {
                 p.facts.extend(facts);
                 p.pic = Some(pic_of(image::DynamicImage::ImageRgba8(img)));
             }
         }
-        _ if memrium_core::quickmore::is_model(&e.path) => {
-            if let Some((img, facts)) = memrium_core::quickmore::model_picture(&e.path) {
+        _ if more::is_model(&e.path) => {
+            if let Some((img, facts)) = more::model_picture(&e.path) {
                 p.facts.extend(facts);
                 p.pic = Some(pic_of(image::DynamicImage::ImageRgba8(img)));
             }
         }
-        _ if memrium_core::quickmore::is_document(&e.path) => {
-            if let Some(mut lines) = memrium_core::quickmore::document_text(&e.path, TEXT_LINES) {
+        _ if more::is_document(&e.path) => {
+            if let Some(mut lines) = more::document_text(&e.path, TEXT_LINES) {
                 if lines.len() >= TEXT_LINES {
                     lines.push("…".into());
                 }
@@ -280,7 +377,7 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
     let ch = (h - 70.0).clamp(200.0, 860.0);
     let s = 0.94 + 0.06 * t;
     let card = [(w - cw * s) / 2.0, (h - ch * s) / 2.0, cw * s, ch * s];
-    let paper = if dark { [0.11, 0.115, 0.13] } else { [0.985, 0.985, 0.99] };
+    let paper = if dark { [0.15, 0.155, 0.17] } else { [0.985, 0.985, 0.99] };
     ui.fill([card[0] - 1.0, card[1] - 1.0, card[2] + 2.0, card[3] + 2.0], 15.0, [0.0; 3], 0.18 * t);
     ui.fill(card, 14.0, paper, 0.97 * t);
     // the header: the name, Open, close
@@ -393,4 +490,57 @@ pub fn draw(ui: &mut Ui<'_>, size: [f32; 2], e: &Entry, preview: Option<&Preview
         act = Action::Close;
     }
     act
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait(src: &Source) -> Preview {
+        let mut previews = Previews::default();
+        for _ in 0..200 {
+            if let Some(p) = previews.get_source(src) {
+                return p;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("no preview in 5 s");
+    }
+
+    #[test]
+    fn text_from_bytes_is_shown_like_a_file_and_leaves_nothing_behind() {
+        let p = wait(&Source::bytes("notes.txt", b"one\ntwo\n".to_vec()));
+        assert_eq!(p.text.as_deref(), Some(&["one".to_string(), "two".to_string()][..]));
+        assert!(p.facts.iter().any(|(k, v)| k == "Lines" && v == "2"));
+    }
+
+    #[test]
+    fn markdown_from_bytes_is_laid_out() {
+        let p = wait(&Source::bytes("a.md", b"# Title\n\ntext".to_vec()));
+        assert!(p.markdown.is_some());
+    }
+
+    #[test]
+    fn a_picture_from_bytes_gets_its_size() {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(7, 5)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let p = wait(&Source::bytes("../../x/pic.png", png));
+        assert!(p.pic.is_some());
+        assert!(p.facts.iter().any(|(k, v)| k == "Dimensions" && v == "7 × 5"));
+    }
+
+    #[test]
+    fn the_name_of_bytes_cannot_leave_the_cache_folder() {
+        let s = Source::bytes("../../evil.txt", b"x".to_vec());
+        let p = wait(&s);
+        assert!(p.text.is_some());
+        assert!(!Path::new("../../evil.txt").exists());
+    }
+
+    #[test]
+    fn a_missing_path_gives_an_empty_preview() {
+        assert!(Source::path("/nonexistent/zzz.txt").entry().is_none());
+        let p = make_source(&Source::path("/nonexistent/zzz.txt"));
+        assert!(p.text.is_none() && p.pic.is_none());
+    }
 }

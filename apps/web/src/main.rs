@@ -6,6 +6,7 @@ mod desks;
 mod phonecode;
 mod dialogs;
 mod downloads;
+mod lookup;
 mod icons;
 mod language;
 mod look;
@@ -290,6 +291,7 @@ struct Web {
     /// what scripts of the pages wait to be told
     asked: dialogs::Asked,
     downloads: downloads::Downloads,
+    look: lookup::Look,
     shield: shield::Shield,
     phones: sync::Phones,
     ask: Option<Ask>,
@@ -297,7 +299,7 @@ struct Web {
 
 impl Default for Web {
     fn default() -> Web {
-        Web { nt_born: Default::default(), thumbs: Default::default(), thumb_pending: None, thumb_due: None, touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, engine_restarts: Vec::new(), failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
+        Web { nt_born: Default::default(), thumbs: Default::default(), thumb_pending: None, thumb_due: None, touch_asked: Default::default(), touch: None, wallpaper: Default::default(), clock_minute: 0, phone_code: Default::default(), desk: 0, front_of: Default::default(), capture: Default::default(), extensions: Default::default(), watches: Default::default(), told_progress: None, site: false, outside: None, told_tabs: Vec::new(), covered: false, held_back: Vec::new(), ask: None, phones: Default::default(), shield: Default::default(), asked: Default::default(), downloads: Default::default(), look: Default::default(), tint: None, prefs: Default::default(), prefs_file: None, settings: Default::default(), marks_told: None, buffers: Default::default(), engine: None, engine_restarts: Vec::new(), failed: None, open: String::new(), tabs: Default::default(), page: [0.0; 4], told: (0, 0, 0.0), typing: false, want_address: false, field: String::new(), held: 0, new_title: false, store: Default::default(), offered: Vec::new(), chosen: None, list: [0.0; 4], take_chosen: false, closed: Vec::new(), menu: None, tool_held: None, show_marks: true, icons: Default::default(), copied: None, clipping: None, noted: Default::default(), notice: None, hint: None, sound: Default::default(), pip: None, pip_asked: None, pasting: None, pasted: None, accent: None, palette: None, zooms: Default::default(), wheel: 0.0, target: Default::default(), menu_wanted: false, right_at: [0.0; 2], find: None, page_full: false, window_full: false, full_changed: false, in_new_tab: false }
     }
 }
 
@@ -1196,6 +1198,7 @@ impl App for Web {
         self.speak();
         self.desk = memrium_core::webtabs::desk();
         self.capture.waker = Some(waker.clone());
+        self.look.start(waker.clone());
         self.extensions.waker = Some(waker.clone());
         self.extensions.load();
         // (nothing else may wake the program when a watched page's time comes)
@@ -1413,6 +1416,18 @@ impl App for Web {
             host.redraw = true;
             return true;
         }
+        if event.keysym == Keysym::space && !self.look.is_open() && self.downloads.open && !self.typing {
+            if let Some(p) = self.downloads.hot.clone() {
+                self.look.show(memrium_quicklook::Source::path(p));
+                host.redraw = true;
+                return true;
+            }
+        }
+        if self.look.is_open() && event.keysym == Keysym::Escape {
+            self.look.src = None;
+            host.redraw = true;
+            return true;
+        }
         if (self.downloads.open || self.shield.open) && event.keysym == Keysym::Escape {
             (self.downloads.open, self.shield.open) = (false, false);
             host.redraw = true;
@@ -1546,7 +1561,7 @@ impl App for Web {
             _ => 0,
         };
         // an open menu keeps the pointer from the page (a release still ends what was held there)
-        if (self.menu.is_some() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos) || self.noted.over(ev.pos) || self.phone_code.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
+        if (self.menu.is_some() || self.look.is_open() || at.is_some() && (self.asked_here().is_some() || self.downloads.over(ev.pos) || self.shield.over(ev.pos) || self.noted.over(ev.pos) || self.phone_code.over(ev.pos))) && !matches!(ev.kind, PointerKind::Release { .. }) {
             return false;
         }
         if let Some(r) = self.find.as_ref().map(|f| f.rect) {
@@ -1731,7 +1746,7 @@ impl App for Web {
             self.tell(format_args!("marks {} {}", u8::from(marks.0), u8::from(marks.1)));
         }
         // the list of downloads lies over the page: what is under it hears nothing
-        let under = (self.downloads.over(ui.mouse) || self.shield.over(ui.mouse)).then(|| popmenu::shield(ui));
+        let under = (self.downloads.over(ui.mouse) || self.shield.over(ui.mouse) || self.look.is_open()).then(|| popmenu::shield(ui));
         let foreign = t.shared.filter(|_| host.dmabuf && self.failed.is_none()).and_then(|(n, serial)| Some((self.buffers.show(n)?, serial)));
         let covered = foreign.is_some();
         if let Some((buffer, serial)) = foreign {
@@ -1820,6 +1835,7 @@ impl App for Web {
             held.restore(ui);
         }
         self.downloads_list(ui, w, top, host);
+        self.look_card(ui, size, host);
         self.shield_panel(ui, w, top, host);
         self.script_question(ui, w, top, host);
         if let (Some(held), Some(menu)) = (held, &mut self.menu) {
@@ -2297,6 +2313,12 @@ mod window_tests {
                 r.app.open_settings(Some(settings::Section::Look));
                 r.settle();
                 r.shot(&format!("look-{name}-{look}.png"));
+                // a field being typed in is an outline, not a fill (a rig of its own: the field keeps the focus)
+                let mut typing = Rig::new(dark, sheet);
+                typing.app.open_settings(Some(settings::Section::Look));
+                typing.app.want_address = true;
+                typing.settle();
+                typing.shot(&format!("focus-{name}-{look}.png"));
                 if name != "memrium" && name != "mono" {
                     continue;
                 }
@@ -2316,6 +2338,14 @@ mod window_tests {
                 r.app.downloads.ended(2, None);
                 r.settle();
                 r.shot(&format!("downloads-{name}-{look}.png"));
+                // Quick Look of a download (bytes here, so that nothing has to be on disk)
+                r.app.look.show(memrium_quicklook::Source::bytes("tickets.md", b"# Tickets\n\nLviv - Kyiv, **12 Dec**, 07:40\n\n- coach 5, seat 14\n- bring the passport\n".to_vec()));
+                r.settle();
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                r.settle();
+                r.shot(&format!("lookup-{name}-{look}.png"));
+                assert!(r.app.look.is_open());
+                r.app.look.src = None;
                 (r.app.downloads.open, r.app.shield.open) = (false, true);
                 r.app.find = Some(page::Find { text: "lviv".into(), count: Some(3), ..Default::default() });
                 r.app.notice = Some(("Saved to Myelin".into(), std::time::Instant::now()));
