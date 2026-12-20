@@ -41,7 +41,7 @@ pub fn colors(ui: &Ui<'_>) -> Colors {
         Some(c) => ui.style_colour(c).0,
         None => Tonal::new(ui.accent, ui.dark).surface,
     };
-    let frame = if ui.dark { mix(bar, [0.0; 3], 0.4) } else { mix(bar, ui.ink, 0.12) };
+    let frame = if ui.dark { mix(bar, [0.0; 3], 0.25) } else { mix(bar, ui.ink, 0.12) };
     Colors { frame, frame_alpha: 0.92, bar, glass: None }
 }
 

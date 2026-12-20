@@ -502,6 +502,11 @@ impl<'a> Ui<'a> {
         self.d.grad(r, radius, top, bot, alpha);
     }
 
+    /// An outline of `width` inside `r` with nothing in the middle (see [`Draw::ring`]).
+    pub fn ring(&mut self, r: [f32; 4], radius: f32, width: f32, c: [f32; 3], alpha: f32) {
+        self.d.ring(r, radius, width, c, alpha);
+    }
+
     pub fn glyph(&mut self, cx: f32, cy: f32, size: f32, name: &str, c: [f32; 3], a: f32) {
         self.d.glyph(cx, cy, size, name, c, a);
     }

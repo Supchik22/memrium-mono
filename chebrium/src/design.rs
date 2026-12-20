@@ -102,13 +102,13 @@ impl Tonal {
         let on_primary = if 0.3 * accent[0] + 0.59 * accent[1] + 0.11 * accent[2] > 0.62 { [0.08, 0.09, 0.12] } else { [1.0; 3] };
         if dark {
             Tonal {
-                surface: tone(0.17, 0.012),
-                container: tone(0.21, 0.016),
-                container_high: tone(0.26, 0.020),
+                surface: tone(0.24, 0.012),
+                container: tone(0.285, 0.016),
+                container_high: tone(0.335, 0.020),
                 on_surface: tone(0.93, 0.012),
                 on_surface_variant: tone(0.76, 0.020),
-                outline: tone(0.50, 0.024),
-                outline_variant: tone(0.32, 0.016),
+                outline: tone(0.56, 0.024),
+                outline_variant: tone(0.38, 0.016),
                 primary: accent,
                 on_primary,
                 primary_container: leaning(0.33, 0.07),

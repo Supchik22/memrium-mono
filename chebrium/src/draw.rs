@@ -17,6 +17,51 @@ pub trait Draw {
     fn fill(&mut self, r: [f32; 4], radius: f32, c: [f32; 3], alpha: f32);
     /// A rounded rectangle with a vertical gradient.
     fn grad(&mut self, r: [f32; 4], radius: f32, top: [f32; 3], bottom: [f32; 3], alpha: f32);
+    /// An outline of `width` drawn inside the rounded rectangle `r`, with nothing in the middle (what is under shows
+    /// through). Made of fills: strips along the straight edges, one row at a time round the corners.
+    fn ring(&mut self, r: [f32; 4], radius: f32, width: f32, c: [f32; 3], alpha: f32) {
+        let [x, y, w, h] = r;
+        let rad = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+        let t = width.min(w / 2.0).min(h / 2.0).max(0.0);
+        if t <= 0.0 || alpha <= 0.0 {
+            return;
+        }
+        // the straight parts
+        if w - 2.0 * rad > 0.0 {
+            self.fill([x + rad, y, w - 2.0 * rad, t], 0.0, c, alpha);
+            self.fill([x + rad, y + h - t, w - 2.0 * rad, t], 0.0, c, alpha);
+        }
+        if h - 2.0 * rad > 0.0 {
+            self.fill([x, y + rad, t, h - 2.0 * rad], 0.0, c, alpha);
+            self.fill([x + w - t, y + rad, t, h - 2.0 * rad], 0.0, c, alpha);
+        }
+        if rad <= 0.0 {
+            // (square corners: the strips above leave the corner squares)
+            for (cx, cy) in [(x, y), (x + w - t, y), (x, y + h - t), (x + w - t, y + h - t)] {
+                self.fill([cx, cy, t, t], 0.0, c, alpha);
+            }
+            return;
+        }
+        // the corners: for each row of the quarter circle, the part between the inner and the outer arc
+        let inner = (rad - t).max(0.0);
+        let rows = (rad * 2.0).ceil().max(1.0) as usize;
+        let step = rad / rows as f32;
+        for i in 0..rows {
+            // distance of this row's middle from the corner's centre line
+            let dy = rad - (i as f32 + 0.5) * step;
+            let outer_dx = (rad * rad - dy * dy).max(0.0).sqrt();
+            let inner_dx = if dy < inner { (inner * inner - dy * dy).max(0.0).sqrt() } else { 0.0 };
+            let (from, to) = (rad - outer_dx, rad - inner_dx);
+            let top = y + i as f32 * step;
+            let bottom = y + h - (i as f32 + 1.0) * step;
+            if to > from {
+                for ry in [top, bottom] {
+                    self.fill([x + from, ry, to - from, step], 0.0, c, alpha);
+                    self.fill([x + w - to, ry, to - from, step], 0.0, c, alpha);
+                }
+            }
+        }
+    }
     /// A Lucide icon centred on (`cx`, `cy`), `size` px square.
     fn glyph(&mut self, cx: f32, cy: f32, size: f32, icon: &str, c: [f32; 3], alpha: f32);
     /// A line of text; `y` is the baseline and `x` the left, centre or right edge per `align`.

@@ -68,8 +68,15 @@ impl Ui<'_> {
         let mut face = r;
         let mut inner = radius;
         if let Some((width, line)) = &b.border {
-            self.paint_box(r, radius, line, fade, 0.0);
             let w = self.dev_px(*width);
+            // (a fill that lets the ground through would show the line's colour in the middle: the line is then only a ring)
+            let open = b.background.as_ref().is_none_or(|p| self.style_colour(&p.top).1 < 0.999 || self.style_colour(&p.bottom).1 < 0.999);
+            if open {
+                let (c, a) = self.style_colour(&line.top);
+                self.ring(r, radius, w, c, a * fade);
+            } else {
+                self.paint_box(r, radius, line, fade, 0.0);
+            }
             face = [r[0] + w, r[1] + w, (r[2] - 2.0 * w).max(0.0), (r[3] - 2.0 * w).max(0.0)];
             inner = (radius - w).max(0.0);
         }

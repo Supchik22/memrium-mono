@@ -10,10 +10,10 @@
 @define-color surface   tone(accent, 98.5%, 0);
 
 @dark {
-    @define-color container tone(accent, 21%, 0);
-    @define-color outline   tone(accent, 32%, 0);
-    @define-color bed       rgb(65, 65, 65);
-    @define-color surface   tone(accent, 17%, 0);
+    @define-color container tone(accent, 28.5%, 0);
+    @define-color outline   tone(accent, 38%, 0);
+    @define-color bed       rgb(78, 78, 78);
+    @define-color surface   tone(accent, 24%, 0);
 }
 
 /* how round every control is: 0% nearly square, 100% pills */
