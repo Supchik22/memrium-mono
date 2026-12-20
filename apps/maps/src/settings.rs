@@ -21,12 +21,14 @@ pub struct Saved {
     pub terrain: bool,
     pub power: bool,
     pub bridges: bool,
+    /// the sidebar is glass (else plain paper)
+    pub glass_sidebar: bool,
 }
 
 impl Default for Saved {
     fn default() -> Saved {
         // Kyiv, the Maidan
-        Saved { lat: 50.4501, lon: 30.5234, zoom: 15.0, bearing: 0.0, pitch: 0.0, three_d: false, tiles: true, buildings: true, dark_map: true, terrain: true, power: true, bridges: true }
+        Saved { lat: 50.4501, lon: 30.5234, zoom: 15.0, bearing: 0.0, pitch: 0.0, three_d: false, tiles: true, buildings: true, dark_map: true, terrain: true, power: true, bridges: true, glass_sidebar: false }
     }
 }
 

@@ -3,7 +3,7 @@
 
 use crate::camera::View;
 use crate::mydata::{self, Spot};
-use crate::overlay::{panel, Layout, PAD};
+use crate::overlay::{panel, Layout};
 use crate::{geo, Maps, BAR_H};
 use chebrium::draw::Align;
 use chebrium::layout::{self, column, custom, danger_button, field, hint, label, name, row, section, tap, Node};
@@ -80,7 +80,6 @@ pub fn draw_markers(ui: &mut Ui<'_>, m: &mut Maps, l: &Layout) {
             ui.want_cursor(Cursor::Pointer);
             if ui.click {
                 m.picked = id;
-                m.places_open = false;
                 m.focus_name = false;
             }
         }
@@ -197,10 +196,8 @@ struct Listed {
     add: bool,
 }
 
-/// The list of places, with the button that starts adding one.
-pub fn draw_list(ui: &mut Ui<'_>, m: &mut Maps, l: &Layout) {
-    let Some(r) = l.list else { return };
-    panel(ui, r, 18.0);
+/// The list of places, with the button that starts adding one, in the rectangle `r` of the sidebar.
+pub fn draw_list_in(ui: &mut Ui<'_>, m: &mut Maps, r: [f32; 4]) {
     let spots: Vec<Spot> = m.mine.places().to_vec();
     let mut st = Listed::default();
     let mut head: Vec<Node<Listed>> = vec![section("My places").fill()];
@@ -230,14 +227,12 @@ pub fn draw_list(ui: &mut Ui<'_>, m: &mut Maps, l: &Layout) {
     area.end(ui);
     if st.add {
         m.adding = true;
-        m.places_open = false;
         m.picked = 0;
     }
     if let Some(id) = st.fly {
         if let Some(s) = m.mine.get(id).cloned() {
             m.fly_to(s.lon, s.lat, m.cam.zoom.max(15.0));
             m.picked = id;
-            m.places_open = false;
         }
     }
 }
@@ -257,10 +252,7 @@ pub fn draw_adding(ui: &mut Ui<'_>, m: &mut Maps, size: [f32; 2]) {
     ui.want_cursor(Cursor::Pointer);
 }
 
-/// The rectangle of the card of the chosen place, and of the list.
-pub fn rects(m: &Maps, size: [f32; 2]) -> (Option<[f32; 4]>, Option<[f32; 4]>, f32) {
-    let spot = (m.picked != 0).then(|| [PAD, BAR_H + 6.0, SPOT_W, SPOT_H]);
-    let room = size[1] - 160.0;
-    let h = list_height(m.mine.places().len(), room);
-    (spot, m.places_open.then_some([0.0, 0.0, LIST_W, h]), h)
+/// The rectangle of the card of the chosen place, from `left` (the free part of the window).
+pub fn rect(m: &Maps, left: f32) -> Option<[f32; 4]> {
+    (m.picked != 0).then(|| [left, BAR_H + 6.0, SPOT_W, SPOT_H])
 }

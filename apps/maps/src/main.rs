@@ -29,6 +29,8 @@ mod style;
 mod tiles;
 mod vector;
 mod vmesh;
+mod directions;
+mod sidebar;
 mod earcut;
 mod card;
 #[cfg(test)]
@@ -181,7 +183,10 @@ pub struct Maps {
     pub(crate) mine: mydata::Mine,
     /// the next click on the map adds a place
     pub(crate) adding: bool,
-    pub(crate) places_open: bool,
+    pub(crate) sidebar: bool,
+    pub(crate) section: sidebar::Section,
+    pub(crate) glass_side: bool,
+    pub(crate) dir: directions::State,
     pub(crate) places_scroll: f32,
     /// the saved place whose card is open (0: none)
     pub(crate) picked: u64,
@@ -195,7 +200,6 @@ pub struct Maps {
     frame_scale: f32,
     pub hover: u64,
     pub selected: u64,
-    layers_open: bool,
     layers_pop: Spring,
     waker: Option<Waker>,
     alarm: Alarm,
@@ -272,7 +276,10 @@ impl Maps {
             pin: None,
             mine: mydata::Mine::default(),
             adding: false,
-            places_open: false,
+            sidebar: true,
+            section: sidebar::Section::Explore,
+            glass_side: saved.glass_sidebar,
+            dir: directions::State::new(),
             places_scroll: 0.0,
             picked: 0,
             focus_name: false,
@@ -283,7 +290,6 @@ impl Maps {
             frame_scale: 1.0,
             hover: 0,
             selected: 0,
-            layers_open: false,
             layers_pop: Spring::new(0.0, 1100.0, 0.85),
             waker: None,
             alarm: Alarm::default(),
@@ -319,6 +325,7 @@ impl Maps {
             terrain: self.terrain_on,
             power: self.power_on,
             bridges: self.bridges_on,
+            glass_sidebar: self.glass_side,
         }
     }
 
@@ -393,6 +400,39 @@ impl Maps {
         self.fly_to(p.lon, p.lat, zoom);
         self.pin = Some((geo::to_merc(p.lon, p.lat), p.name.clone()));
         self.results_open = false;
+    }
+
+    /// Fly so that the route fills what the sidebar leaves free.
+    fn fit_route(&mut self) {
+        let directions::Status::Done(r) = &self.dir.status else { return };
+        let pts: Vec<[f64; 2]> = r.line.iter().map(|p| geo::to_merc(p[0], p[1])).collect();
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in &pts {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let [w, h] = self.size;
+        let left = if self.sidebar { sidebar::SIDE_W as f64 } else { 0.0 };
+        let (free_w, free_h) = ((w as f64 - left - 120.0).max(200.0), (h as f64 - 160.0).max(200.0));
+        let span = ((hi[0] - lo[0]) / free_w).max((hi[1] - lo[1]) / free_h).max(1e-12);
+        let zoom = (1.0 / (span * geo::TILE)).log2().clamp(3.0, 18.0);
+        // (the middle of the free part is right of the middle of the window)
+        let mut c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        c[0] -= left / 2.0 / (geo::TILE * 2f64.powf(zoom));
+        let (lon, lat) = geo::to_lonlat(c);
+        self.fly_to(lon, lat, zoom);
+    }
+
+    /// Show a section of the sidebar, or close the sidebar when that section is what it shows.
+    pub(crate) fn toggle_section(&mut self, s: sidebar::Section) {
+        if self.sidebar && self.section == s {
+            self.sidebar = false;
+        } else {
+            self.sidebar = true;
+            self.section = s;
+        }
     }
 
     /// Glide everything that is on its way: zoom, tilt, turn, flights and the throw after a drag.
@@ -490,7 +530,12 @@ impl Maps {
             self.wheel = 0.0;
             self.smooth = [0.0; 2];
         }
-        if ui.click && on_map && !resizing && self.adding {
+        if ui.click && on_map && !resizing && self.dir.picking.is_some() {
+            if let (Some(at), Some(which)) = (View::new(self.cam, w, h, 1.0).screen_to_merc(m[0] as f64, m[1] as f64), self.dir.picking) {
+                let (lon, lat) = geo::to_lonlat(at);
+                self.dir.set(which, directions::Point { lon, lat, name: geo::format_coords(lon, lat) });
+            }
+        } else if ui.click && on_map && !resizing && self.adding {
             if let Some(at) = View::new(self.cam, w, h, 1.0).screen_to_merc(m[0] as f64, m[1] as f64) {
                 self.add_place(at, "");
             }
@@ -660,6 +705,7 @@ impl App for Maps {
         self.terrain.set_waker(waker.clone());
         self.store.set_waker(waker.clone());
         self.search.set_waker(waker.clone());
+        self.dir.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -684,7 +730,7 @@ impl App for Maps {
                 Item::new(8, "Search").key("Ctrl+F"),
                 Item::sep(),
                 Item::new(9, "Add Place").key("P").checked(self.adding),
-                Item::new(10, "My Places").key("B").checked(self.places_open),
+                Item::new(10, "My Places").key("B").checked(self.sidebar && self.section == sidebar::Section::Saved),
             ],
         )]
     }
@@ -700,7 +746,7 @@ impl App for Maps {
             7 => self.dark_map = !self.dark_map,
             8 => self.focus_search = true,
             9 => self.adding = !self.adding,
-            10 => self.places_open = !self.places_open,
+            10 => self.toggle_section(sidebar::Section::Saved),
             _ => {}
         }
         host.redraw = true;
@@ -771,9 +817,10 @@ impl App for Maps {
             Key::Char('n') | Key::Char('N') => self.north(),
             Key::Char('f') if mods.ctrl => self.focus_search = true,
             Key::Char('/') => self.focus_search = true,
-            Key::Char('l') => self.layers_open = !self.layers_open,
+            Key::Char('l') => self.toggle_section(sidebar::Section::Layers),
             Key::Char('p') => self.adding = !self.adding,
-            Key::Char('b') => self.places_open = !self.places_open,
+            Key::Char('b') => self.toggle_section(sidebar::Section::Saved),
+            Key::Char('d') => self.toggle_section(sidebar::Section::Directions),
             Key::Char('q') if mods.ctrl => host.quit = true,
             Key::Left if mods.shift || mods.ctrl => self.turn_by(-15.0, 0.0),
             Key::Right if mods.shift || mods.ctrl => self.turn_by(15.0, 0.0),
@@ -786,12 +833,10 @@ impl App for Maps {
             Key::Esc => {
                 if self.adding {
                     self.adding = false;
-                } else if self.places_open {
-                    self.places_open = false;
+                } else if self.dir.picking.is_some() {
+                    self.dir.picking = None;
                 } else if self.picked != 0 {
                     self.picked = 0;
-                } else if self.layers_open {
-                    self.layers_open = false;
                 } else if self.results_open {
                     self.results_open = false;
                 } else {
@@ -810,6 +855,10 @@ impl App for Maps {
         self.tiles.collect();
         self.terrain.collect();
         self.store.collect();
+        self.dir.collect();
+        if std::mem::take(&mut self.dir.fresh) {
+            self.fit_route();
+        }
         if self.search.collect() {
             self.results_open = true;
         }

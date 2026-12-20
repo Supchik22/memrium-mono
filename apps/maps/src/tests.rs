@@ -280,14 +280,13 @@ fn search_results_and_the_layers_card() {
         place("Maidan Station", "Kyiv Metro, Kyiv, Ukraine", "station", 30.5245, 50.4505),
     ]);
     r.app.results_open = true;
-    r.app.layers_open = true;
-    r.app.layers_pop.x = 1.0;
-    r.app.layers_pop.v = 0.0;
+    r.app.section = sidebar::Section::Explore;
     r.frames(3);
     r.shot("maps-ui-dark.png");
     // a click on a result flies there and drops a pin
-    let res = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).results.expect("results shown");
-    r.click([res[0] + 100.0, res[1] + 6.0 + 46.0 * 2.0 + 20.0]);
+    let side = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).side.expect("the sidebar is open");
+    let body = sidebar::body_of(&r.host, side);
+    r.click([body[0] + 100.0, body[1] + 4.0 + 46.0 * 2.0 + 20.0]);
     assert!(!r.app.results_open);
     assert_eq!(r.app.pin.as_ref().map(|p| p.1.as_str()), Some("Maidan Station"));
     assert!(r.app.fly.is_some());
@@ -482,13 +481,14 @@ fn a_place_is_added_by_a_click_named_changed_listed_and_deleted() {
     r.shot("maps-place-marker.png");
     // the list shows it, and a press on its row flies there
     r.app.picked = 0;
-    r.app.places_open = true;
+    r.app.sidebar = true;
+    r.app.section = sidebar::Section::Saved;
     r.frames(3);
     r.shot("maps-places-list.png");
-    let list = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).list.expect("the list is open");
-    r.click([list[0] + 100.0, list[1] + 46.0 + 20.0]);
+    let side = overlay::Layout::new([W as f32, H as f32], &r.host, &r.app).side.expect("the sidebar is open");
+    let body = sidebar::body_of(&r.host, side);
+    r.click([body[0] + 100.0, body[1] + 46.0 + 20.0]);
     assert_eq!(r.app.picked, id);
-    assert!(!r.app.places_open);
     // it is written to its file, in the format that says its version
     r.app.mine.flush();
     let text = std::fs::read_to_string(&file).unwrap();
@@ -573,5 +573,36 @@ fn the_card_draws_the_vector_map_sharp_at_any_zoom_and_turn() {
         eprintln!("hills: {} shade meshes, {} with triangles, terrain tiles {}", r.app.shade.len(), r.app.shade.values().filter(|(_, m)| !m.is_empty()).count(), r.app.terrain.heights().is_flat());
         let Some(px) = card_frame(&mut r) else { return };
         save_rgba(&format!("maps-gpuvec-{}-z{}-b{}.png", if dark { "dark" } else { "light" }, zoom, bearing as u32), &px);
+    }
+}
+
+/// The sidebar with a real route on the card (needs the card and the real cache of roads and vector tiles).
+#[test]
+#[ignore]
+fn the_sidebar_shows_a_route_in_both_looks() {
+    let real = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap().join(".cache");
+    for (dark, glass, section) in [(false, false, sidebar::Section::Directions), (true, false, sidebar::Section::Directions), (false, true, sidebar::Section::Explore), (true, false, sidebar::Section::Layers)] {
+        let mut r = Rig::new(dark);
+        std::env::set_var("XDG_CACHE_HOME", &real);
+        r.host.gpu_layer = true;
+        r.app.tiles = tiles::Tiles::new(tiles::Source::Vector);
+        r.app.cam = camera::Camera::new(30.54, 50.4425, 14.9);
+        r.app.zoom_goal = 14.9;
+        r.app.dark_map = true;
+        r.app.glass_side = glass;
+        r.app.section = section;
+        r.app.dir.set(0, directions::Point { lon: 30.5234, lat: 50.4501, name: "Maidan Nezalezhnosti".into() });
+        r.app.dir.set(1, directions::Point { lon: 30.5586, lat: 50.4346, name: "Kyiv Pechersk Lavra".into() });
+        for _ in 0..120 {
+            r.frames(1);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !r.app.dir.busy() && vmesh::get((14, 9, 5)).is_some() || (!r.app.dir.busy() && r.app.dir.line.is_some()) {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        r.frames(3);
+        let Some(px) = card_frame(&mut r) else { return };
+        save_rgba(&format!("maps-sidebar-{}-{}{}.png", if dark { "dark" } else { "light" }, format!("{section:?}").to_lowercase(), if glass { "-glass" } else { "" }), &px);
     }
 }

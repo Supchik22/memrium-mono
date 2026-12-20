@@ -243,7 +243,7 @@ impl Maps {
             ambient: if night { [0.62, 0.68, 0.85, 0.5] } else { [1.0, 0.99, 0.97, 0.8] },
             accent: [accent[0], accent[1], accent[2], 1.0],
             wire: if night { [0.62, 0.66, 0.74, 1.0] } else { [0.16, 0.17, 0.19, 1.0] },
-            pal: crate::vmesh::table(night),
+            pal: crate::vmesh::table(night, accent),
         };
         let plain = if vector_tiles.is_some() {
             let l = crate::style::palette(night).land;
@@ -415,6 +415,13 @@ impl Maps {
         }
         // (the frames go on while a tile is fading in)
         self.fading = fading;
+        // the route, as a line over the map: its own little square of the world
+        if let Some(line) = &self.dir.line {
+            let s = line.size * v.ws;
+            let (ox, oy) = ((line.origin[0] - self.cam.center[0]) * v.ws, (line.origin[1] - self.cam.center[1]) * v.ws);
+            let model = gpu::to_gpu(&[[s, 0.0, 0.0, ox], [0.0, s, 0.0, oy], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+            out.push(VecItem { key: (200, (line.id & 0xffff_ffff) as u32, 0), mesh: line.mesh.clone(), model, ppm: ppm as f32, alpha: 1.0 });
+        }
         Some(out)
     }
 

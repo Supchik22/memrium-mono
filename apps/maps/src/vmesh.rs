@@ -46,14 +46,17 @@ pub mod col {
     /// the hills' light and dark sides
     pub const LIGHT_SIDE: u32 = 34;
     pub const DARK_SIDE: u32 = 35;
-    pub const COUNT: usize = 36;
+    /// the route's line (the accent) and its outline
+    pub const ROUTE: u32 = 36;
+    pub const ROUTE_CASING: u32 = 37;
+    pub const COUNT: usize = 38;
 }
 
 /// How many colours the card's table holds (three blocks of sixteen).
 pub const TABLE: usize = 48;
 
 /// The colours of one look, as the card wants them.
-pub fn table(dark: bool) -> [[[f32; 4]; 16]; 3] {
+pub fn table(dark: bool, accent: [f32; 3]) -> [[[f32; 4]; 16]; 3] {
     let p = palette(dark);
     let mut t = [[0.0f32; 4]; TABLE];
     let mut put = |i: u32, c: [u8; 3], al: f32| t[i as usize] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, al];
@@ -83,6 +86,8 @@ pub fn table(dark: bool) -> [[[f32; 4]; 16]; 3] {
     put(col::RAIL, p.rail, 1.0);
     put(col::BOUNDARY, p.boundary, 1.0);
     put(col::SHADOW, [0, 0, 8], if dark { 0.34 } else { 0.13 });
+    put(col::ROUTE, accent.map(|c| (c * 255.0) as u8), 1.0);
+    put(col::ROUTE_CASING, if dark { [12, 15, 20] } else { [255, 255, 255] }, 0.92);
     put(col::LIGHT_SIDE, [255, 255, 255], if dark { 0.12 } else { 0.42 });
     put(col::DARK_SIDE, [20, 24, 60], if dark { 0.50 } else { 0.32 });
     let mut out = [[[0.0f32; 4]; 16]; 3];
@@ -146,7 +151,7 @@ fn fill_shifted(m: &mut VMesh, rings: &[Vec<[f32; 2]>], extent: f32, colour: u32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lines(m: &mut VMesh, ls: &[Vec<[f32; 2]>], extent: f32, colour: u32, metres: f32, min_px: f32, casing: f32, dash: [f32; 2], alpha: f32) {
+pub(crate) fn lines(m: &mut VMesh, ls: &[Vec<[f32; 2]>], extent: f32, colour: u32, metres: f32, min_px: f32, casing: f32, dash: [f32; 2], alpha: f32) {
     for l in ls {
         let mut run = 0.0f32;
         for w in l.windows(2) {
@@ -541,9 +546,9 @@ mod tests {
 
     #[test]
     fn the_colour_table_holds_every_colour_number() {
-        let t = table(true);
+        let t = table(true, [0.2, 0.5, 0.9]);
         assert!(t[0][0][3] > 0.0 && t[2][0][3] > 0.0);
-        assert_ne!(table(false)[0][col::WATER as usize], t[0][col::WATER as usize]);
+        assert_ne!(table(false, [0.2, 0.5, 0.9])[0][col::WATER as usize], t[0][col::WATER as usize]);
         assert!(col::COUNT <= TABLE);
     }
 }

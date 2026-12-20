@@ -3,11 +3,10 @@
 //! of the building under the pointer (or picked).
 
 use crate::camera::View;
-use crate::{geo, places, search, Maps, BAR_H};
+use crate::{geo, places, Maps, BAR_H};
 use chebrium::app::Host;
 use chebrium::chrome;
 use chebrium::draw::Align;
-use chebrium::layout::{self, column, custom, label, row, toggle, Node};
 use chebrium::picture::Pic;
 use chebrium::theme::Decor;
 use chebrium::ui::{inside, Cursor, Ui};
@@ -15,21 +14,19 @@ use chebrium::widgets::{self, round_button, Round};
 use std::sync::Arc;
 
 const K_MODE: u64 = 0x4d41_5000;
-const K_ROW: u64 = 0x4d41_5100;
 pub const PAD: f32 = 14.0;
-const ROW_H: f32 = 46.0;
+pub(crate) const ROW_H: f32 = 46.0;
 
 /// Where the controls are this frame.
 pub struct Layout {
     pub lights: Option<[f32; 4]>,
-    pub search: [f32; 4],
-    pub results: Option<[f32; 4]>,
+    /// the sidebar when it is open, and the button that closes or opens it
+    pub side: Option<[f32; 4]>,
+    pub side_btn: [f32; 4],
+    /// where the free part of the window starts (right of the sidebar)
+    pub left: f32,
     pub mode: [f32; 4],
-    pub layers_btn: [f32; 4],
-    pub layers_card: [f32; 4],
-    pub places_btn: [f32; 4],
-    /// the list of saved places, and the card of the chosen one
-    pub list: Option<[f32; 4]>,
+    /// the card of the chosen place
     pub spot: Option<[f32; 4]>,
     /// the markers of saved places on the map, and the save button of the pin
     pub markers: Vec<(u64, [f32; 4])>,
@@ -42,52 +39,23 @@ pub struct Layout {
     pub info: Option<[f32; 4]>,
 }
 
-fn results_len(m: &Maps) -> usize {
-    match &m.search.state {
-        search::State::Done(p) if !p.is_empty() => p.len(),
-        search::State::Idle => 0,
-        _ => 1,
-    }
-}
-
-/// How many switches the layers card holds (see `Layers`).
-const LAYER_ROWS: usize = 6;
-
-/// The switches of the layers card, as the page edits them.
-struct Layers {
-    tiles: bool,
-    buildings: bool,
-    dark: bool,
-    terrain: bool,
-    power: bool,
-    bridges: bool,
-}
-
-/// One line of the layers card: its picture, its name, its switch.
-fn layer_row<'a>(icon: &'a str, text: &'a str, at: impl Fn(&mut Layers) -> &mut bool + 'a, accent: [f32; 3]) -> Node<'a, Layers> {
-    row(vec![custom(22.0, 22.0, move |ui, r, _: &mut Layers| ui.glyph(r[0] + 11.0, r[1] + 11.0, 16.0, icon, accent, 0.9)).width(22.0), label(text).fill(), toggle(at)]).gap(10.0).height(40.0)
-}
-
 impl Layout {
     pub fn new(size: [f32; 2], host: &Host, m: &Maps) -> Layout {
         let [w, h] = size;
         let room = chrome::button_room(host);
         let mac = host.appearance.decor == Decor::Mac;
+        let side = crate::sidebar::rect(m, size);
         let lights = if mac { Some([8.0, 10.0, 78.0, 32.0]) } else if room[1] > 0.0 { Some([w - room[1] + 2.0, 8.0, room[1] - 10.0, 36.0]) } else { None };
-        // the top right: layers button and the 2D / 3D switch, clear of window buttons on that side
+        // the top right: the 2D / 3D switch, clear of window buttons on that side
         let right = w - PAD - room[1];
         let mode = [right - 92.0, 10.0, 92.0, 32.0];
-        let layers_btn = [mode[0] - 10.0 - 32.0, 10.0, 32.0, 32.0];
-        let places_btn = [layers_btn[0] - 10.0 - 32.0, 10.0, 32.0, 32.0];
-        let left = if mac { 96.0 } else { PAD };
-        let side = (w - places_btn[0]).max(left) + 12.0;
-        let sw = (w - 2.0 * side).clamp(160.0, 440.0);
-        let search = [(w - sw) / 2.0, 10.0, sw, 32.0];
-        let n = results_len(m);
-        let results = (m.results_open && n > 0).then(|| [search[0], search[1] + search[3] + 8.0, sw, 12.0 + n as f32 * ROW_H]);
-        let layers_card = [right - 240.0, mode[1] + mode[3] + 10.0, 240.0, LAYER_ROWS as f32 * 40.0 + 50.0];
-        let (spot, list, list_h) = places::rects(m, size);
-        let list = list.map(|_| [right - places::LIST_W, mode[1] + mode[3] + 10.0, places::LIST_W, list_h]);
+        // the sidebar's button: inside the panel at its right when open, else beside the window buttons
+        let side_btn = match side {
+            Some(s) => [s[0] + s[2] - 42.0, s[1] + 4.0, 32.0, 32.0],
+            None => [if mac { 96.0 } else { PAD }, 10.0, 32.0, 32.0],
+        };
+        let left = side.map(|s| s[0] + s[2] + PAD).unwrap_or(PAD);
+        let spot = places::rect(m, left);
         let markers = places::markers(m, size);
         let pin_btn = m.pin.as_ref().and_then(|(pm, _)| {
             let p = View::new(m.cam, w as f64, h as f64, 1.0).merc_to_screen(*pm, 0.0)?;
@@ -100,17 +68,17 @@ impl Layout {
         let zoom = [cx - 18.0, attrib[1] - 12.0 - 76.0, 36.0, 76.0];
         let compass = [cx - 18.0, zoom[1] - 10.0 - 36.0, 36.0, 36.0];
         let turn = m.three_d.then(|| [cx - 18.0, compass[1] - 10.0 - 136.0, 36.0, 136.0]);
-        let scale = [PAD, h - PAD - 24.0, (w - attrib_w - 3.0 * PAD - 150.0).clamp(150.0, 460.0), 24.0];
+        let scale = [left, h - PAD - 24.0, (w - attrib_w - 2.0 * PAD - left - 150.0).clamp(150.0, 460.0), 24.0];
         let info = m.building(m.selected).or_else(|| m.building(m.hover)).map(|_| {
             let (cw, ch) = (264.0, 150.0);
             if m.selected != 0 {
-                [PAD, BAR_H + 6.0, cw, ch]
+                [left, BAR_H + 6.0, cw, ch]
             } else {
                 let p = [m.last_mouse[0] + 20.0, m.last_mouse[1] + 20.0];
-                [p[0].min(w - cw - PAD - 44.0).max(PAD), p[1].min(h - ch - PAD - 30.0).max(BAR_H), cw, ch]
+                [p[0].min(w - cw - PAD - 44.0).max(left), p[1].min(h - ch - PAD - 30.0).max(BAR_H), cw, ch]
             }
         });
-        Layout { lights, search, results, mode, layers_btn, layers_card, places_btn, list, spot, markers, pin_btn, zoom, compass, turn, scale, attrib, info }
+        Layout { lights, side, side_btn, left, mode, spot, markers, pin_btn, zoom, compass, turn, scale, attrib, info }
     }
 
     /// Is the pointer on a control (then a press is not for the map)?
@@ -120,16 +88,12 @@ impl Layout {
 
     /// The same without the markers of places: what a marker under a panel must not answer to.
     pub fn over_panel(&self, p: [f32; 2], m: &Maps) -> bool {
-        let mut rects = vec![self.search, self.mode, self.layers_btn, self.places_btn, self.zoom, self.compass, self.attrib];
+        let mut rects = vec![self.side_btn, self.mode, self.zoom, self.compass, self.attrib];
         rects.extend(self.lights);
-        rects.extend(self.results);
+        rects.extend(self.side);
         rects.extend(self.turn);
-        rects.extend(self.list);
         rects.extend(self.spot);
         rects.extend(self.pin_btn);
-        if m.layers_open {
-            rects.push(self.layers_card);
-        }
         if m.selected != 0 {
             rects.extend(self.info);
         }
@@ -232,84 +196,11 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
     }
 
     // ---- behind the window buttons
-    if let Some(r) = l.lights {
+    if let Some(r) = l.lights.filter(|_| l.side.is_none()) {
         panel(ui, r, r[3] / 2.0);
     }
-
-    // ---- search
-    let s = l.search;
-    panel(ui, s, s[3] / 2.0);
-    ui.glyph(s[0] + 18.0, s[1] + s[3] / 2.0, 15.0, "search", ink, 0.6);
-    let field = [s[0] + 32.0, s[1] + 3.0, s[2] - 32.0 - if m.query.is_empty() { 8.0 } else { 34.0 }, s[3] - 6.0];
-    if m.focus_search {
-        m.focus_search = false;
-        ui.begin_edit("search", &m.query.clone());
-    }
-    let mut q = m.query.clone();
-    ui.text_field(field, "search", &mut q);
-    m.query = q;
-    let editing = ui.edit_text("search").is_some();
-    m.search_editing = editing;
-    if m.query.is_empty() && !editing {
-        ui.text(field[0] + 9.0, field[1] + field[3] / 2.0 + 4.5, "Search places", 12.5, false, ink, 0.45, Align::Left);
-    }
-    if m.enter_pressed {
-        m.search.ask(&m.query);
-        m.results_open = true;
-    }
-    if !m.query.is_empty() && round_button(ui, s[0] + s[2] - 18.0, s[1] + s[3] / 2.0, "x", Round::ink(24.0).glyph(13.0)) {
-        m.query.clear();
-        m.results_open = false;
-        m.search.state = search::State::Idle;
-        ui.end_edit();
-    }
-    if let Some(r) = l.results {
-        panel(ui, r, 16.0);
-        let mut pick = None;
-        match &m.search.state {
-            search::State::Busy(q) => {
-                spinner(ui, r[0] + 24.0, r[1] + 6.0 + ROW_H / 2.0, 7.0, 0.8);
-                let line = widgets::fit(ui, &chebrium::i18n::trf("Searching for “{}”…", &[q.clone()]), 13.0, false, r[2] - 60.0);
-                ui.text_raw(r[0] + 42.0, r[1] + 6.0 + ROW_H / 2.0 + 4.5, &line, 13.0, false, ink, 0.7, Align::Left);
-            }
-            search::State::Failed(e) => {
-                let e = widgets::fit(ui, e, 12.0, false, r[2] - 50.0);
-                ui.glyph(r[0] + 24.0, r[1] + 6.0 + ROW_H / 2.0, 15.0, "triangle-alert", ink, 0.6);
-                ui.text_raw(r[0] + 42.0, r[1] + 6.0 + ROW_H / 2.0 + 4.5, &e, 12.0, false, ink, 0.75, Align::Left);
-            }
-            search::State::Done(places) if places.is_empty() => {
-                ui.text(r[0] + 18.0, r[1] + 6.0 + ROW_H / 2.0 + 4.5, "No places found", 13.0, false, ink, 0.7, Align::Left);
-            }
-            search::State::Done(places) => {
-                for (i, p) in places.iter().enumerate() {
-                    let row = [r[0] + 6.0, r[1] + 6.0 + i as f32 * ROW_H, r[2] - 12.0, ROW_H];
-                    let hot = ui.hit(row);
-                    widgets::list_row(ui, row, 11.0, K_ROW + i as u64, hot, false);
-                    if hot {
-                        ui.want_cursor(Cursor::Pointer);
-                        if ui.click {
-                            pick = Some(p.clone());
-                        }
-                    }
-                    ui.fill([row[0] + 8.0, row[1] + 9.0, 28.0, 28.0], 14.0, accent, 0.16);
-                    ui.glyph(row[0] + 22.0, row[1] + 23.0, 15.0, "map-pin", accent, 0.95);
-                    let name = widgets::fit(ui, &p.name, 13.0, true, row[2] - 60.0);
-                    ui.text_raw(row[0] + 46.0, row[1] + 20.0, &name, 13.0, true, ink, 0.95, Align::Left);
-                    let detail = if p.kind.is_empty() { p.detail.clone() } else { format!("{} · {}", kind_name(&p.kind), p.detail) };
-                    let detail = widgets::fit(ui, &detail, 11.0, false, row[2] - 60.0);
-                    ui.text_raw(row[0] + 46.0, row[1] + 36.0, &detail, 11.0, false, ink, 0.55, Align::Left);
-                }
-            }
-            search::State::Idle => {}
-        }
-        if let Some(p) = pick {
-            m.choose_place(&p);
-        }
-        // a press elsewhere closes the list
-        if ui.click && !inside(ui.mouse, r) && !inside(ui.mouse, s) {
-            m.results_open = false;
-        }
-    }
+    crate::sidebar::markers(ui, m);
+    crate::sidebar::draw(ui, host, m, l);
 
     // ---- 2D / 3D
     let r = l.mode;
@@ -329,58 +220,6 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
                 m.set_3d(i == 1);
             }
         }
-    }
-
-    // ---- layers
-    let b = l.layers_btn;
-    panel(ui, b, b[3] / 2.0);
-    if round_button(ui, b[0] + 16.0, b[1] + 16.0, "layers", Round::ink(32.0).glyph(16.0).on(m.layers_open)) {
-        m.layers_open = !m.layers_open;
-        if m.layers_open {
-            m.places_open = false;
-        }
-    }
-    // ---- my places
-    let pb = l.places_btn;
-    panel(ui, pb, pb[3] / 2.0);
-    if round_button(ui, pb[0] + 16.0, pb[1] + 16.0, "list", Round::ink(32.0).glyph(16.0).on(m.places_open)) {
-        m.places_open = !m.places_open;
-        if m.places_open {
-            m.layers_open = false;
-            m.places_scroll = 0.0;
-        }
-    }
-    m.layers_pop.target = if m.layers_open { 1.0 } else { 0.0 };
-    m.layers_pop.update(ui.dt());
-    let pop = m.layers_pop.x.clamp(0.0, 1.06);
-    if pop > 0.02 {
-        let c = l.layers_card;
-        let k = 0.92 + 0.08 * pop;
-        let r = [c[0] + c[2] * (1.0 - k), c[1], c[2] * k, c[3] * k];
-        panel(ui, r, 18.0);
-        if pop > 0.55 && m.layers_open {
-            let mut st = Layers { tiles: m.tiles_on, buildings: m.buildings_on, dark: m.dark_map, terrain: m.terrain_on, power: m.power_on, bridges: m.bridges_on };
-            let mut page = column(vec![
-                layout::section("Map layers").height(30.0),
-                layer_row("image", "Map tiles", |s: &mut Layers| &mut s.tiles, accent),
-                layer_row("cuboid", "3D buildings", |s: &mut Layers| &mut s.buildings, accent),
-                layer_row("mountain", "Terrain", |s: &mut Layers| &mut s.terrain, accent),
-                layer_row("zap", "Power lines", |s: &mut Layers| &mut s.power, accent),
-                layer_row("spline", "Bridges", |s: &mut Layers| &mut s.bridges, accent),
-                layer_row("moon", "Dark map", |s: &mut Layers| &mut s.dark, accent),
-            ])
-            .gap(0.0)
-            .pad(0.0);
-            page.show(ui, c[0] + 18.0, c[1] + 10.0, c[2] - 36.0, &mut st);
-            (m.tiles_on, m.buildings_on, m.dark_map, m.terrain_on, m.power_on, m.bridges_on) = (st.tiles, st.buildings, st.dark, st.terrain, st.power, st.bridges);
-        }
-        if ui.click && m.layers_open && !inside(ui.mouse, c) && !inside(ui.mouse, b) {
-            m.layers_open = false;
-        }
-    }
-    places::draw_list(ui, m, l);
-    if ui.click && m.places_open && !l.list.is_some_and(|r| inside(ui.mouse, r)) && !inside(ui.mouse, pb) {
-        m.places_open = false;
     }
 
     // ---- right column
@@ -518,7 +357,7 @@ pub fn draw(ui: &mut Ui<'_>, host: &mut Host, m: &mut Maps, l: &Layout) -> bool 
 }
 
 /// "apartments" -> "Apartments", "yes" -> "Building".
-fn kind_name(kind: &str) -> String {
+pub(crate) fn kind_name(kind: &str) -> String {
     if kind.is_empty() || kind == "yes" {
         return "Building".into();
     }

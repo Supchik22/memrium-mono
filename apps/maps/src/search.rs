@@ -52,14 +52,14 @@ pub enum State {
 
 pub struct Search {
     pub state: State,
-    tx: Sender<String>,
+    tx: Sender<(String, Option<[f64; 4]>)>,
     rx: Receiver<Result<Vec<Place>, String>>,
     waker: Arc<Mutex<Option<chebrium::app::Waker>>>,
 }
 
 impl Search {
     pub fn new() -> Search {
-        let (tx, worker_rx) = channel::<String>();
+        let (tx, worker_rx) = channel::<(String, Option<[f64; 4]>)>();
         let (reply, rx) = channel();
         let waker: Arc<Mutex<Option<chebrium::app::Waker>>> = Arc::new(Mutex::new(None));
         let w2 = waker.clone();
@@ -67,10 +67,10 @@ impl Search {
             .name("maps-search".into())
             .spawn(move || {
                 let mut last: Option<Instant> = None;
-                while let Ok(mut q) = worker_rx.recv() {
+                while let Ok((mut q, mut area)) = worker_rx.recv() {
                     // only the newest of several quick Enters is asked
                     while let Ok(newer) = worker_rx.try_recv() {
-                        q = newer;
+                        (q, area) = newer;
                     }
                     // the policy: no more than one request a second
                     if let Some(t) = last {
@@ -80,7 +80,9 @@ impl Search {
                         }
                     }
                     last = Some(Instant::now());
-                    let url = format!("{NOMINATIM}?format=jsonv2&limit=6&q={}", net::url_encode(&q));
+                    // (an area: only what lies in it, west, north, east, south)
+                    let bound = area.map(|a| format!("&viewbox={},{},{},{}&bounded=1", a[0], a[1], a[2], a[3])).unwrap_or_default();
+                    let url = format!("{NOMINATIM}?format=jsonv2&limit=8&q={}{bound}", net::url_encode(&q));
                     let r = net::fetch(&url, None, Duration::from_secs(15)).map_err(|e| e.msg).and_then(|b| parse(&String::from_utf8_lossy(&b)));
                     let _ = reply.send(r);
                     if let Some(w) = w2.lock().unwrap().as_ref() {
@@ -97,13 +99,18 @@ impl Search {
     }
 
     pub fn ask(&mut self, q: &str) {
+        self.ask_in(q, None);
+    }
+
+    /// The same, only for places inside `area` (west, north, east, south, degrees).
+    pub fn ask_in(&mut self, q: &str, area: Option<[f64; 4]>) {
         let q = q.trim();
         if q.is_empty() {
             self.state = State::Idle;
             return;
         }
         self.state = State::Busy(q.to_string());
-        let _ = self.tx.send(q.to_string());
+        let _ = self.tx.send((q.to_string(), area));
     }
 
     /// True when an answer arrived.
