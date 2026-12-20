@@ -21,7 +21,8 @@ pub trait Draw {
     /// through). Made of fills: strips along the straight edges, one row at a time round the corners.
     fn ring(&mut self, r: [f32; 4], radius: f32, width: f32, c: [f32; 3], alpha: f32) {
         let [x, y, w, h] = r;
-        let rad = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+        // (with smoothed corners the curve reaches further along the sides than `radius`, and is a superellipse)
+        let (rad, n) = crate::canvas::corner_shape(radius.min(w / 2.0).min(h / 2.0).max(0.0), w / 2.0, h / 2.0);
         let t = width.min(w / 2.0).min(h / 2.0).max(0.0);
         if t <= 0.0 || alpha <= 0.0 {
             return;
@@ -49,8 +50,9 @@ pub trait Draw {
         for i in 0..rows {
             // distance of this row's middle from the corner's centre line
             let dy = rad - (i as f32 + 0.5) * step;
-            let outer_dx = (rad * rad - dy * dy).max(0.0).sqrt();
-            let inner_dx = if dy < inner { (inner * inner - dy * dy).max(0.0).sqrt() } else { 0.0 };
+            let reach = |q: f32, dy: f32| (q.powf(n) - dy.abs().powf(n)).max(0.0).powf(1.0 / n);
+            let outer_dx = reach(rad, dy);
+            let inner_dx = if dy < inner { reach(inner, dy) } else { 0.0 };
             let (from, to) = (rad - outer_dx, rad - inner_dx);
             let top = y + i as f32 * step;
             let bottom = y + h - (i as f32 + 1.0) * step;

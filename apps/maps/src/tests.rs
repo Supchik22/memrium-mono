@@ -334,13 +334,15 @@ fn card_frame(r: &mut Rig) -> Option<Vec<u8>> {
     let layer = r.host.scene.clone().expect("the map went to the card");
     let t = std::time::Instant::now();
     // the map is the sheet right of the sidebar: rendered at its own size, then put in its place
-    let d = [layer.dest[0] as usize, layer.dest[1] as usize, layer.dest[2] as usize, layer.dest[3] as usize];
+    let sc = r.scale;
+    let (pw, ph) = ((W as f32 * sc) as usize, (H as f32 * sc) as usize);
+    let d = [layer.dest[0], layer.dest[1], layer.dest[2], layer.dest[3]].map(|v| (v * sc).round() as usize);
     let bgra = off.render(&mut *layer.scene.lock().unwrap(), [d[2] as u32, d[3] as u32]).unwrap();
     eprintln!("card frame in {:.1} ms (with set-up)", t.elapsed().as_secs_f32() * 1000.0);
     // the controls (premultiplied) over the map
-    let mut out = vec![0u8; W * H * 4];
-    for i in 0..W * H {
-        let (x, y) = (i % W, i / W);
+    let mut out = vec![0u8; pw * ph * 4];
+    for i in 0..pw * ph {
+        let (x, y) = (i % pw, i / pw);
         let ui = &r.buf[i * 4..i * 4 + 4];
         let a = ui[3] as f32 / 255.0;
         let inside = x >= d[0] && x < d[0] + d[2] && y >= d[1] && y < d[1] + d[3];
@@ -357,7 +359,9 @@ fn card_frame(r: &mut Rig) -> Option<Vec<u8>> {
 fn save_rgba(name: &str, px: &[u8]) {
     if let Ok(dir) = std::env::var("TMP_SHOT_DIR") {
         let path = std::path::Path::new(&dir).join(name);
-        image::save_buffer(&path, px, W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+        let k = (px.len() / 4) as f32 / (W * H) as f32;
+        let (w, h) = ((W as f32 * k.sqrt()).round() as u32, (H as f32 * k.sqrt()).round() as u32);
+        image::save_buffer(&path, px, w, h, image::ColorType::Rgba8).unwrap();
         eprintln!("saved {}", path.display());
     }
 }
