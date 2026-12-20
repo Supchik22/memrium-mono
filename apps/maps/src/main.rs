@@ -153,6 +153,11 @@ pub struct Maps {
     /// the frame went to the card (picking then asks the meshes, not the processor's picture)
     pub on_card: bool,
     grounds: HashMap<ground::Cell, (u64, Arc<mesh::GroundMesh>)>,
+    /// the light and shade of the hills per vector tile, with what they were made from
+    shade: HashMap<tiles::Key, (u64, Arc<vmesh::VMesh>)>,
+    /// when each vector tile was first drawn (they fade in), and whether one still is
+    tile_seen: HashMap<tiles::Key, Instant>,
+    fading: bool,
     chunks: HashMap<buildings::TileKey, (u64, Arc<mesh::Mesh>)>,
     extras: Option<(u64, Arc<mesh::Mesh>)>,
     /// the ground each building stands on (metres), by pid
@@ -247,6 +252,9 @@ impl Maps {
             scene_hash: 0,
             on_card: false,
             grounds: HashMap::new(),
+            shade: HashMap::new(),
+            tile_seen: HashMap::new(),
+            fading: false,
             chunks: HashMap::new(),
             extras: None,
             placed: HashMap::new(),
@@ -826,6 +834,7 @@ impl App for Maps {
             let mut busy = false;
             let t0 = Instant::now();
             let layer = self.prepare_card(ui.dark, ui.accent, dt, &mut busy);
+            busy |= self.fading;
             if self.perf {
                 let card_ms = self.scene.lock().map(|s| s.last_ms).unwrap_or(0.0);
                 eprintln!("memrium_maps: card frame prepared in {:.1} ms (last draw {:.1} ms), {} triangles, version {}", t0.elapsed().as_secs_f32() * 1000.0, card_ms, self.stats.tris, self.scene_version);

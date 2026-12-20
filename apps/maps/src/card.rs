@@ -262,7 +262,7 @@ impl Maps {
             (c.id, c.stamp).hash(&mut hs);
         }
         for t in &vector {
-            (t.key, Arc::as_ptr(&t.mesh) as usize).hash(&mut hs);
+            (t.key, Arc::as_ptr(&t.mesh) as usize, t.alpha.to_bits()).hash(&mut hs);
         }
         (w.to_bits(), h.to_bits()).hash(&mut hs);
         let hash = hs.finish();
@@ -286,7 +286,7 @@ impl Maps {
 
     /// The vector tiles this view shows, the coarse ones first. A tile that has not come yet is stood in for by the
     /// coarser tile that has (and by finer ones when zooming out), so the map is never bare and nothing blinks.
-    fn vector_tiles(&self, v: &View, ppm: f64) -> Option<Vec<VecItem>> {
+    fn vector_tiles(&mut self, v: &View, ppm: f64) -> Option<Vec<VecItem>> {
         let n_of = |z: u8| (1u64 << z) as f64;
         let zt = ((self.cam.zoom + 0.3).floor().max(0.0) as u8).min(crate::vector::MAX_ZOOM);
         let n = n_of(zt);
@@ -367,7 +367,23 @@ impl Maps {
         }
         // the coarse first, the fine over them
         drawn.sort_by_key(|d| d.0);
-        let mut out = Vec::with_capacity(drawn.len());
+        // the hills: light and shade over each tile, from the elevation tiles (fetched for what is on the screen)
+        let hills = self.terrain_on && self.cam.zoom >= 6.0;
+        let heights = if hills { self.terrain.heights() } else { crate::terrain::Heights::flat() };
+        if hills {
+            let mut dem: Vec<crate::terrain::Key> = Vec::new();
+            for &(z, tx, ty) in &drawn {
+                let dz = z.min(crate::terrain::DEM_ZOOM);
+                let up = z - dz;
+                let k = (dz, wrap(tx, z) >> up, (ty as u32) >> up);
+                if !dem.contains(&k) {
+                    dem.push(k);
+                }
+            }
+            self.terrain.want(&dem);
+        }
+        let mut out = Vec::with_capacity(drawn.len() * 2);
+        let mut fading = false;
         for (z, tx, ty) in drawn {
             let Some(mesh) = crate::vmesh::get((z, wrap(tx, z), ty as u32)) else { continue };
             let size = 1.0 / n_of(z);
@@ -375,9 +391,46 @@ impl Maps {
             let ox = (tx as f64 * size - self.cam.center[0]) * v.ws;
             let oy = (ty as f64 * size - self.cam.center[1]) * v.ws;
             let model = gpu::to_gpu(&[[s, 0.0, 0.0, ox], [0.0, s, 0.0, oy], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
-            out.push(VecItem { key: (z, wrap(tx, z), ty as u32), mesh, model, ppm: ppm as f32 });
+            let alpha = self.fade_of((z, wrap(tx, z), ty as u32), &mut fading);
+            out.push(VecItem { key: (z, wrap(tx, z), ty as u32), mesh, model, ppm: ppm as f32, alpha });
+            if hills && !heights.is_flat() {
+                let key = (z, wrap(tx, z), ty as u32);
+                let stamp = heights.stamp(z, key.1, key.2);
+                let shade = match self.shade.get(&key) {
+                    Some((s, m)) if *s == stamp => m.clone(),
+                    _ => {
+                        let m = Arc::new(crate::vmesh::shade(key, &heights));
+                        self.shade.insert(key, (stamp, m.clone()));
+                        m
+                    }
+                };
+                if !shade.is_empty() {
+                    // (its own key on the card: the tile's number plus a hundred in the zoom)
+                    out.push(VecItem { key: (100 + z, key.1, key.2), mesh: shade, model, ppm: ppm as f32, alpha });
+                }
+            }
         }
+        if self.shade.len() > 600 {
+            self.shade.clear();
+        }
+        // (the frames go on while a tile is fading in)
+        self.fading = fading;
         Some(out)
+    }
+
+    /// How much of a vector tile shows: it fades in over a quarter of a second after it was first drawn.
+    fn fade_of(&mut self, k: crate::tiles::Key, fading: &mut bool) -> f32 {
+        const SECS: f32 = 0.25;
+        let t = self.tile_seen.entry(k).or_insert_with(std::time::Instant::now);
+        let a = (t.elapsed().as_secs_f32() / SECS).min(1.0);
+        if a < 1.0 {
+            *fading = true;
+        }
+        if self.tile_seen.len() > 2000 {
+            self.tile_seen.clear();
+        }
+        // (a smooth ease)
+        a * a * (3.0 - 2.0 * a)
     }
 
     /// Device pixels per logical pixel of the card's frame (wires keep their width on sharp screens).

@@ -43,7 +43,10 @@ pub mod col {
     pub const BOUNDARY: u32 = 32;
     /// a building's shadow (black, the look's own opacity)
     pub const SHADOW: u32 = 33;
-    pub const COUNT: usize = 34;
+    /// the hills' light and dark sides
+    pub const LIGHT_SIDE: u32 = 34;
+    pub const DARK_SIDE: u32 = 35;
+    pub const COUNT: usize = 36;
 }
 
 /// How many colours the card's table holds (three blocks of sixteen).
@@ -53,34 +56,35 @@ pub const TABLE: usize = 48;
 pub fn table(dark: bool) -> [[[f32; 4]; 16]; 3] {
     let p = palette(dark);
     let mut t = [[0.0f32; 4]; TABLE];
-    let mut put = |i: u32, c: [u8; 3]| t[i as usize] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0];
-    put(col::LAND, p.land);
-    put(col::WOOD, p.wood);
-    put(col::GRASS, p.grass);
-    put(col::FARM, p.farm);
-    put(col::SAND, p.sand);
-    put(col::ICE, p.ice);
-    put(col::WET, p.wet);
-    put(col::ROCK, p.rock);
-    put(col::RESIDENTIAL, p.residential);
-    put(col::COMMERCIAL, p.commercial);
-    put(col::INDUSTRIAL, p.industrial);
-    put(col::CIVIC, p.civic);
-    put(col::CEMETERY, p.cemetery);
-    put(col::PARK, p.park);
-    put(col::WATER, p.water);
-    put(col::BUILDING, p.building);
-    put(col::BUILDING_EDGE, p.building_edge);
-    put(col::RUNWAY, p.runway);
+    let mut put = |i: u32, c: [u8; 3], al: f32| t[i as usize] = [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, al];
+    put(col::LAND, p.land, 1.0);
+    put(col::WOOD, p.wood, 1.0);
+    put(col::GRASS, p.grass, 1.0);
+    put(col::FARM, p.farm, 1.0);
+    put(col::SAND, p.sand, 1.0);
+    put(col::ICE, p.ice, 1.0);
+    put(col::WET, p.wet, 1.0);
+    put(col::ROCK, p.rock, 1.0);
+    put(col::RESIDENTIAL, p.residential, 1.0);
+    put(col::COMMERCIAL, p.commercial, 1.0);
+    put(col::INDUSTRIAL, p.industrial, 1.0);
+    put(col::CIVIC, p.civic, 1.0);
+    put(col::CEMETERY, p.cemetery, 1.0);
+    put(col::PARK, p.park, 1.0);
+    put(col::WATER, p.water, 1.0);
+    put(col::BUILDING, p.building, 1.0);
+    put(col::BUILDING_EDGE, p.building_edge, 1.0);
+    put(col::RUNWAY, p.runway, 1.0);
     for (i, c) in [p.motorway, p.trunk, p.primary, p.secondary, p.tertiary, p.minor].iter().enumerate() {
-        put(col::ROADS + 2 * i as u32, c[0]);
-        put(col::ROADS + 2 * i as u32 + 1, c[1]);
+        put(col::ROADS + 2 * i as u32, c[0], 1.0);
+        put(col::ROADS + 2 * i as u32 + 1, c[1], 1.0);
     }
-    put(col::PATH, p.path);
-    put(col::RAIL, p.rail);
-    put(col::BOUNDARY, p.boundary);
-    put(col::SHADOW, [0, 0, 8]);
-    t[col::SHADOW as usize][3] = if dark { 0.34 } else { 0.13 };
+    put(col::PATH, p.path, 1.0);
+    put(col::RAIL, p.rail, 1.0);
+    put(col::BOUNDARY, p.boundary, 1.0);
+    put(col::SHADOW, [0, 0, 8], if dark { 0.34 } else { 0.13 });
+    put(col::LIGHT_SIDE, [255, 255, 255], if dark { 0.12 } else { 0.42 });
+    put(col::DARK_SIDE, [20, 24, 60], if dark { 0.50 } else { 0.32 });
     let mut out = [[[0.0f32; 4]; 16]; 3];
     for (i, c) in t.iter().enumerate() {
         out[i / 16][i % 16] = *c;
@@ -313,6 +317,57 @@ fn roads(m: &mut VMesh, l: &Layer, pal: &Palette) {
             }
         }
     }
+}
+
+/// The hills of a tile as light and shade: a grid of corners, each lit or shaded as the ground slopes towards the sun
+/// (the north-west, as the shadows of the buildings), drawn over the map with the strength of the look. Nothing where the
+/// ground is flat.
+pub fn shade(key: Key, heights: &crate::terrain::Heights) -> VMesh {
+    const N: usize = 24;
+    let n = (1u64 << key.0) as f64;
+    let width_m = 40_075_016.0 * crate::geo::tile_lat(key).cos() / n;
+    let cell_m = (width_m / N as f64) as f32;
+    // heights from tiles of about this detail (a coarse view reads coarse tiles: no noise)
+    let max_z = key.0.min(crate::terrain::DEM_ZOOM);
+    let h_at = |i: i32, j: i32| -> f32 {
+        let m = [(key.1 as f64 + i as f64 / N as f64) / n, (key.2 as f64 + j as f64 / N as f64) / n];
+        heights.at_zoom(m, max_z)
+    };
+    let l = [-0.5f32, -0.5, 0.72];
+    let ll = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+    let l = [l[0] / ll, l[1] / ll, l[2] / ll];
+    // the gain: a slope of 1 in 5 is already a clear light and shade
+    let mut s = [[0.0f32; N + 1]; N + 1];
+    let mut any = false;
+    for j in 0..=N {
+        for i in 0..=N {
+            let (ii, jj) = (i as i32, j as i32);
+            let dzdx = (h_at(ii + 1, jj) - h_at(ii - 1, jj)) / (2.0 * cell_m);
+            let dzdy = (h_at(ii, jj + 1) - h_at(ii, jj - 1)) / (2.0 * cell_m);
+            let nl = (-dzdx * l[0] - dzdy * l[1] + l[2]) / (dzdx * dzdx + dzdy * dzdy + 1.0).sqrt();
+            let v = ((nl - l[2]) * 5.5).clamp(-1.0, 1.0);
+            s[j][i] = v;
+            any |= v.abs() > 0.02;
+        }
+    }
+    let mut m = VMesh::default();
+    if !any {
+        return m;
+    }
+    let corner = |i: usize, j: usize| -> FillV {
+        let v = s[j][i];
+        [i as f32 / N as f32, j as f32 / N as f32, if v >= 0.0 { col::LIGHT_SIDE } else { col::DARK_SIDE } as f32, v.abs()]
+    };
+    for j in 0..N {
+        for i in 0..N {
+            let (a, b, c, d) = (corner(i, j), corner(i + 1, j), corner(i, j + 1), corner(i + 1, j + 1));
+            if [a, b, c, d].iter().all(|p| p[3] < 0.01) {
+                continue;
+            }
+            m.fills.extend_from_slice(&[a, b, c, c, b, d]);
+        }
+    }
+    m
 }
 
 // ------------------------------------------------------------------------------------------------ the tiles at hand

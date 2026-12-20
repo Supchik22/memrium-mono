@@ -76,6 +76,8 @@ pub struct VecItem {
     pub model: [[f32; 4]; 4],
     /// world pixels per metre
     pub ppm: f32,
+    /// 0..1: a tile that has just come fades in
+    pub alpha: f32,
 }
 
 /// Everything one frame shows.
@@ -431,7 +433,7 @@ impl State {
             put(&mut bytes, 1 + f.ground.len() + i, Item { model: c.model, ..Item::default() });
         }
         for (i, t) in f.vector.iter().enumerate() {
-            put(&mut bytes, 1 + f.ground.len() + f.chunks.len() + i, Item { model: t.model, uv: [0.0; 4], extra: [t.ppm, 0.0, 0.0, 0.0] });
+            put(&mut bytes, 1 + f.ground.len() + f.chunks.len() + i, Item { model: t.model, uv: [0.0; 4], extra: [t.ppm, t.alpha, 0.0, 0.0] });
         }
         let items = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("map items"), contents: &bytes, usage: wgpu::BufferUsages::UNIFORM });
         let uniforms = device.create_bind_group(&wgpu::BindGroupDescriptor {

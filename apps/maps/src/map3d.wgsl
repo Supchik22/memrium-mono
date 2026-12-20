@@ -371,7 +371,8 @@ fn fs_vfill(v: VFillOut) -> @location(0) vec4<f32> {
     if (v.local.x < 0.0 || v.local.y < 0.0 || v.local.x > 1.0 || v.local.y > 1.0) {
         discard;
     }
-    return vec4<f32>(v.colour.rgb * v.colour.a, v.colour.a);
+    let a = v.colour.a * it.extra.y;
+    return vec4<f32>(v.colour.rgb * a, a);
 }
 
 struct VSegOut {
@@ -440,6 +441,6 @@ fn fs_vseg(v: VSegOut) -> @location(0) vec4<f32> {
         discard;
     }
     let c = g.pal[u32(v.info.y + 0.5)];
-    let alpha = a * v.info.z;
+    let alpha = a * v.info.z * it.extra.y;
     return vec4<f32>(c.rgb * alpha, alpha);
 }
