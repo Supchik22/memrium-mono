@@ -146,8 +146,10 @@ fn icons() -> Vec<Icon> {
             layers: vec![
                 ("window", format!("<rect x='44' y='132' width='320' height='280' rx='44' fill='{w}'/>"), 0.62, glass(0.6, 0.4), "#1FA244"),
                 ("window lines", "<rect x='88' y='200' width='180' height='28' rx='14' fill='#1FA244'/><rect x='88' y='256' width='232' height='28' rx='14' fill='#1FA244'/><rect x='88' y='312' width='140' height='28' rx='14' fill='#1FA244'/>".into(), 0.8, detail(), ""),
-                ("brush handle", format!("<rect x='338' y='26' width='58' height='246' rx='29' fill='{w}' transform='rotate(38 367 149)'/>"), 0.97, glass(0.8, 0.2), "#7CEB92"),
-                ("brush tip", "<path d='M282 268 C 300 236 342 236 356 262 C 370 290 344 330 300 338 C 272 343 250 352 236 372 C 238 330 258 296 282 268 Z' fill='#FFD447'/>".into(), 0.98, detail(), "#FFD447"),
+                // the brush drawn upright on its axis (x 367) and turned as one, so its parts stay in line
+                ("brush handle", format!("<rect x='339' y='22' width='56' height='214' rx='28' fill='{w}' transform='rotate(38 367 149)'/>"), 0.97, glass(0.8, 0.2), "#7CEB92"),
+                ("brush ferrule", "<rect x='333' y='218' width='68' height='46' rx='10' fill='#DDE3EA' transform='rotate(38 367 149)'/><rect x='333' y='232' width='68' height='8' fill='#AEB7C2' transform='rotate(38 367 149)'/>".into(), 0.98, detail(), ""),
+                ("brush tip", "<path d='M336 260 H398 C 404 300 392 336 367 384 C 342 336 330 300 336 260 Z' fill='#FFD447' transform='rotate(38 367 149)'/>".into(), 0.98, detail(), "#FFD447"),
             ],
         },
         // what the programs share: three layers of one stack
