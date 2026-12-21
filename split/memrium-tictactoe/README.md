@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Tic-tac-toe">
+  </picture>
+</p>
+
 # Memrium Tic-tac-toe
 
 Tic-tac-toe.

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Web">
+  </picture>
+</p>
+
 # Memrium Web
 
 A browser on WPE WebKit: the engine (`engine/`, C) draws pages without a window and hands them over as dmabufs; the browser (`src/`) is a chebrium program. `core/` is what the desktop browser, the Link daemon and the phone share: bookmarks, history, tabs, their merging and the ad blocker. See [WEB.md](WEB.md).

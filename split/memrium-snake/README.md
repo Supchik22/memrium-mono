@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="memrium-snake">
+  </picture>
+</p>
+
 # memrium-snake
 
 The old game on a little green LCD, in a handheld's body.

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Maps">
+  </picture>
+</p>
+
 # Memrium Maps
 
 OpenStreetMap maps with buildings in 3D, drawn on the graphics card.

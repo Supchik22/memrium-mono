@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="memrium-files">
+  </picture>
+</p>
+
 # memrium-files
 
 A file manager that shares its operations, trash and undo with the Memrium desktop.

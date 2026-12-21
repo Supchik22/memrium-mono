@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Legramium">
+  </picture>
+</p>
+
 # Memrium Legramium
 
 A Telegram client on [grammers](https://github.com/Lonami/grammers). It needs your own `api_id` and `api_hash` from <https://my.telegram.org>; the app explains where to put them.

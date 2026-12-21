@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Packages">
+  </picture>
+</p>
+
 # Memrium Packages
 
 Find, install and update software: Nix packages, Flatpak from Flathub, and opt-in third-party flakes.

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Music">
+  </picture>
+</p>
+
 # Memrium Music
 
 The listening history: `core/` keeps the library and the journal of what was played (used by [Memrium Endorphin](https://github.com/Supchik22/memrium-endorphin) and the phone), `recorder/` notes what any MPRIS player plays. See [MUSIC.md](MUSIC.md).

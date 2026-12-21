@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="memrium-paint">
+  </picture>
+</p>
+
 # memrium-paint
 
 A small bitmap editor in the style of Windows' Paint.

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Myelin">
+  </picture>
+</p>
+
 # Memrium Myelin
 
 Markdown notes in the spirit of Apple Notes, synced with the phone over Memrium Link.
