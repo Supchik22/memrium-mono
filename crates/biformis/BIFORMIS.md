@@ -42,7 +42,7 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 
 - **Signature.** `fn name(i: u32, slices..., scalars...) -> R`.
   - The first argument is the index.
-  - Slices are read-only buffers, at most 6. They hold numbers (`&[f32]`), vectors (`&[V3]`), arrays or the module's
+  - Slices are read-only buffers, at most 7 (with the result, the 8 storage buffers every card allows). They hold numbers (`&[f32]`), vectors (`&[V3]`), arrays or the module's
     `#[repr(C)]` structs (`&[Node]`, deriving bytemuck's `Pod` and `Zeroable`).
   - Scalars `u32 / i32 / f32` are passed by value.
   - `R` is one result per index: a number, a vector, an array or a `#[repr(C)]` struct (`-> Hit`).
@@ -75,9 +75,10 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
   - `f32::{MAX, MIN, EPSILON, INFINITY, NEG_INFINITY}`, `u32::MAX`, `i32::{MIN, MAX}`, `std::f32::consts::*`.
   - `f32::from_bits`, `.to_bits()`, `slice.len()`.
   - Methods: `sqrt abs floor ceil round trunc fract signum recip sin cos tan asin acos atan atan2 sinh cosh tanh exp
-    exp2 ln log2 powf powi mul_add hypot clamp min max to_radians to_degrees is_nan count_ones leading_zeros
+    exp2 ln log2 cbrt powf powi mul_add hypot clamp min max to_radians to_degrees is_nan count_ones leading_zeros
     trailing_zeros reverse_bits wrapping_add/sub/mul`.
-  - `fract` and `signum` are spelled out so they mean what they do in Rust.
+  - `fract` and `signum` are spelled out so they mean what they do in Rust; `powi(2..8)` is products (the card's
+    `pow` gives no number below 0), `cbrt` keeps the sign.
 - **Helpers.** A helper that takes a slice must be passed the kernel's slice under the same name. On the card the
   slice is the kernel's buffer, a module-scope variable.
   - `fn bump(x: &mut u32)` takes a pointer (`ptr<function, u32>`); call it with `&mut name` of a whole local
@@ -124,18 +125,28 @@ Run the tests: `cargo test --release -p biformis`; they run every kernel on ever
 
 ## In use
 
-The shadows of the 3D objects in icons (`core/src/solid/shadow.rs`, 2026-12-21): how much of the studio's light reaches
-each point of the ground, through glass coloured, past solid things none. It replaced the per-point code of the tracer
-and is the only code for it now; on the processor it gives the very same numbers as that code did.
+The 3D objects in icons (`core/src/solid/kernel.rs`, 2026-12-21): `pixel` draws an object (the painted faces, metal, the
+drawn glass, and clear glass traced through its bounces with Fresnel, Snell, Beer, haze and the rainbow) and `light` its
+soft shadow. They replaced the tracer's per-pixel code and are the only code for it now. On the processor they give the
+very same pictures as that code did (the 3D sample sheet is the same to the pixel); the card differs on a few pixels where
+a ray grazes the edge of a triangle.
 
-| shadow of a glass jar, 256 px | 12 rays a light | 32 rays a light |
-|---|---|---|
-| processor, 12 threads | 8.9 ms | 21.2 ms |
-| RTX 3050 (dedicated) | 3.0 ms | 7.4 ms |
-| Intel UHD (integrated) | 18 ms | 52 ms |
+Pixels of one object (2 by 2 rays a pixel, three calls in a row, `solid::trace::tests::timings`):
 
-The card differs from the processor by at most 2e-7, and the 3D sample sheet (`paint_3d`, 512 px) comes out the same
-to the pixel. Only the dedicated card is used, by the GPU preset's rules, and only for shadows of 150k rays or more.
+| 512 px | the old code | processor, 12 threads | RTX 3050 |
+|---|---|---|---|
+| plastic cube | 26 ms | 30 ms | 10 ms |
+| clear jar with a ball | 165 ms | 169 ms | 50 ms |
+| clear sphere with a rainbow | 204 ms | 206 ms | 34 ms |
+| ice | 169 ms | 150 ms | 31 ms |
+
+The shadow of a glass jar (256 px): processor 8.9 ms (12 rays a light) and 21.2 ms (32), RTX 3050 3.0 and 7.4 ms, Intel
+UHD 18 and 52 ms. Only the dedicated card is used, by the GPU preset's rules, and only for 150k rays or more. The driver
+compiles the pixel kernel once (about 4 s) and keeps it on disk until the kernel changes.
+
+Learnt on the way: on the processor a kernel's indices go to the threads in small runs (at least 16 runs a thread), else
+the slow pixels (glass) of a few runs keep the other threads waiting; and a struct read in the hottest loop should hold
+only what that loop reads (the triangles' corners apart from their normals and colours).
 
 ## Next
 

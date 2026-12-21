@@ -9,7 +9,7 @@ license = "MPL-2.0"
 proc-macro = true
 
 [dependencies]
-syn = { version = "2", features = ["full", "extra-traits"] }
+syn = { version = "2", features = ["full", "extra-traits", "visit"] }
 quote = "1"
 proc-macro2 = "1"
 naga = { version = "25", features = ["wgsl-in"] }

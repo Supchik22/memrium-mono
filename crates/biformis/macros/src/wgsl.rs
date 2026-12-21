@@ -353,8 +353,8 @@ impl Module {
                 scalars.push((esc(&name), st));
             }
         }
-        if slot - 2 > 6 {
-            return bad(sig, "biformis: a kernel reads at most 6 slices (every graphics card allows 8 buffers)");
+        if slot - 2 > 7 {
+            return bad(sig, "biformis: a kernel reads at most 7 slices (every graphics card allows 8 storage buffers, and the result is one)");
         }
         let mut out = String::new();
         out += "struct Biformis_Params {\n    biformis_count: u32,\n    biformis_stride: u32,\n    biformis_base: u32,\n    biformis_pad: u32,\n";
@@ -1333,7 +1333,16 @@ impl<'a> Fx<'a> {
             }
             "powi" => {
                 want(1)?;
-                (format!("pow({r}, f32({}))", a[0]), rt)
+                // a small power as products: pow() on the card is exp2(y log2 x), no number for x below 0
+                match a[0].parse::<i32>() {
+                    Ok(0) => ("1.0f".to_string(), rt),
+                    Ok(k @ 1..=8) => (format!("({})", vec![format!("({r})"); k as usize].join(" * ")), rt),
+                    _ => (format!("(sign({r}) * pow(abs({r}), f32({})))", a[0]), rt),
+                }
+            }
+            "cbrt" => {
+                want(0)?;
+                (format!("(sign({r}) * pow(abs({r}), 1.0f / 3.0f))"), rt)
             }
             "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
                 want(1)?;
@@ -1450,6 +1459,9 @@ fn only_expr(b: &Block) -> Option<&Expr> {
 /// An `if` whose two branches are single expressions (and so can be WGSL's `select`).
 fn simple_if(i: &ExprIf) -> bool {
     let plain = |e: &Expr| !matches!(e, Expr::If(_) | Expr::Match(_) | Expr::Block(_) | Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Assign(_) | Expr::Break(_) | Expr::Continue(_));
+    // (and calls no function of the module: `select` works out both branches, and a call may be slow or change a
+    // variable through `&mut`)
+    let plain = |e: &Expr| plain(e) && !calls(e);
     let then_ok = only_expr(&i.then_branch).is_some_and(plain);
     let else_ok = match &i.else_branch {
         Some((_, e)) => match &**e {
@@ -1460,6 +1472,24 @@ fn simple_if(i: &ExprIf) -> bool {
         None => false,
     };
     then_ok && else_ok
+}
+
+/// Whether an expression calls a function by name (`v2/v3/v4` aside: they only make a vector).
+fn calls(e: &Expr) -> bool {
+    struct Find(bool);
+    impl<'a> syn::visit::Visit<'a> for Find {
+        fn visit_expr_call(&mut self, c: &'a ExprCall) {
+            let named = match &*c.func {
+                Expr::Path(p) => p.path.segments.len() == 1 && !matches!(p.path.segments[0].ident.to_string().as_str(), "v2" | "v3" | "v4"),
+                _ => true,
+            };
+            self.0 |= named;
+            syn::visit::visit_expr_call(self, c);
+        }
+    }
+    let mut f = Find(false);
+    syn::visit::Visit::visit_expr(&mut f, e);
+    f.0
 }
 
 fn is_zero(e: &Expr) -> bool {

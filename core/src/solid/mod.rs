@@ -4,7 +4,7 @@
 //! The world: x to the right, y up, z to the viewer. An object fits a ball of radius 1; the ground is a plane behind it.
 
 mod mesh;
-mod shadow;
+mod kernel;
 mod trace;
 
 pub use mesh::{import, outlines};

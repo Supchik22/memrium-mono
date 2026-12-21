@@ -87,18 +87,21 @@ impl Cpu {
     /// `f(i)` for every `i` below `n`, on all threads.
     pub fn map<R: bytemuck::Zeroable + Copy + Send, F: Fn(u32) -> R + Sync>(&self, n: u32, f: F) -> Vec<R> {
         let mut out = vec![R::zeroed(); n as usize];
-        // runs of 1024 indices handed out in turn, so a slow part of the picture does not keep one thread busy alone
-        const RUN: usize = 1024;
+        // runs of indices handed out in turn, so a slow part of the picture does not keep one thread busy alone: at least
+        // 16 runs a thread (where some indices cost far more than others, as glass in a picture, the last runs even out),
+        // 64 to 1024 indices each
+        let threads = self.threads.max(1);
+        let run_len = (n as usize / (threads * 16)).clamp(64, 1024);
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let runs: Vec<std::sync::Mutex<&mut [R]>> = out.chunks_mut(RUN).map(std::sync::Mutex::new).collect();
-        let threads = self.threads.max(1).min(runs.len().max(1));
+        let runs: Vec<std::sync::Mutex<&mut [R]>> = out.chunks_mut(run_len).map(std::sync::Mutex::new).collect();
+        let threads = threads.min(runs.len().max(1));
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| loop {
                     let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(run) = runs.get(k) else { break };
                     let mut run = run.lock().unwrap();
-                    let base = k * RUN;
+                    let base = k * run_len;
                     for (j, slot) in run.iter_mut().enumerate() {
                         *slot = f((base + j) as u32);
                     }
