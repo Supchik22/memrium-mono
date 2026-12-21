@@ -12,8 +12,10 @@ use std::sync::OnceLock;
 pub mod kernel {
     use biformis::{v3, v4, V3, V4};
 
-    /// deeper than any tree of an icon's object goes (each step down keeps one box for later)
-    pub const STACK: usize = 64;
+    /// the boxes the walk keeps for later: one a step down, so the tree is built no deeper (on the card the stack lies in
+    /// each thread's own slow memory, and a smaller one is much quicker: 48 in place of 64 boxes and their distances
+    /// made glass on the card ~1.6× as fast)
+    pub const STACK: usize = 48;
     /// the eye's distance (far: next to no perspective, the parallel edges of an isometric drawing)
     pub const EYE: f32 = 200.0;
     /// the height of the ground in the world
@@ -281,23 +283,20 @@ pub mod kernel {
     }
 
     /// The nearest triangle of object `obj`'s tree along the ray, if it is nearer than `best`, goes into `best`. The
-    /// nearer box of two is looked into first, and a box further than the nearest hit so far is passed by.
+    /// nearer box of two is looked into first, and a box further than the nearest hit so far is not kept. (Only the
+    /// boxes are kept, not their distances to test again when they are taken: on the card the stack is in slow memory,
+    /// and half of it made the walk there nearly twice as quick.)
     fn walk(nodes: &[Node], tris: &[Tri], obj: u32, root: u32, o: V3, d: V3, inv: V3, best: &mut Hit) {
         let t = enter(nodes[root as usize], o, inv, best.t);
         if t == f32::INFINITY {
             return;
         }
         let mut at = [0u32; STACK];
-        let mut near = [0.0f32; STACK];
         at[0] = root;
-        near[0] = t;
         let mut top: u32 = 1;
         while top > 0 {
             top -= 1;
             let i = at[top as usize];
-            if near[top as usize] > best.t {
-                continue;
-            }
             let node = nodes[i as usize];
             if node.count == 0 {
                 let (a, b) = (i + 1, node.at);
@@ -308,23 +307,17 @@ pub mod kernel {
                     // (the nearer one on top, so it is looked into first)
                     if ta <= tb {
                         at[top as usize] = b;
-                        near[top as usize] = tb;
                         at[(top + 1) as usize] = a;
-                        near[(top + 1) as usize] = ta;
                     } else {
                         at[top as usize] = a;
-                        near[top as usize] = ta;
                         at[(top + 1) as usize] = b;
-                        near[(top + 1) as usize] = tb;
                     }
                     top += 2;
                 } else if ha {
                     at[top as usize] = a;
-                    near[top as usize] = ta;
                     top += 1;
                 } else if hb {
                     at[top as usize] = b;
-                    near[top as usize] = tb;
                     top += 1;
                 }
                 continue;

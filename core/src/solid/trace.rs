@@ -155,7 +155,7 @@ impl Tree {
         if !tree.order.is_empty() {
             let centres: Vec<V> = tree.mesh.corners.iter().map(|t| mul(add(add(t[0], t[1]), t[2]), 1.0 / 3.0)).collect();
             let n = tree.order.len();
-            tree.split(&centres, 0, n);
+            tree.split(&centres, 0, n, 0);
             // the triangles put in the order of the leaves, so that a leaf's are read one after another
             let order = std::mem::take(&mut tree.order);
             let m = &mut tree.mesh;
@@ -182,12 +182,15 @@ impl Tree {
 
     /// Split where the two halves are cheapest to look through (by the area of their boxes, the surface area heuristic,
     /// over 12 bins along the longest side of the middles), or in half when no place is better.
-    fn split(&mut self, centres: &[V], from: usize, to: usize) {
+    ///
+    /// No deeper than the walk's stack holds (a box at the last step down keeps all its triangles): each step down keeps
+    /// one box on the stack for later.
+    fn split(&mut self, centres: &[V], from: usize, to: usize, depth: usize) {
         let (lo, hi) = self.bounds(from, to);
         let me = self.nodes.len();
         self.nodes.push(Node { lo, hi, at: from as u32, count: (to - from) as u32 });
         let count = to - from;
-        if count <= 4 {
+        if count <= 4 || depth + 2 >= super::kernel::kernel::STACK {
             return;
         }
         let (mut clo, mut chi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -258,10 +261,10 @@ impl Tree {
             let mid = |i: u32| centres[i as usize][axis];
             self.order[from..to].select_nth_unstable_by(half - from, |&a, &b| mid(a).total_cmp(&mid(b)));
         }
-        self.split(centres, from, half);
+        self.split(centres, from, half, depth + 1);
         self.nodes[me].at = self.nodes.len() as u32;
         self.nodes[me].count = 0;
-        self.split(centres, half, to);
+        self.split(centres, half, to, depth + 1);
     }
 
 

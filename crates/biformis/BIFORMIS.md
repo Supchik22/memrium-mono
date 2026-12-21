@@ -169,12 +169,19 @@ a ray grazes the edge of a triangle.
 
 Pixels of one object (2 by 2 rays a pixel, three calls in a row, `solid::trace::tests::timings`):
 
-| 512 px | the old code | processor, 12 threads | RTX 3050 |
-|---|---|---|---|
-| plastic cube | 26 ms | 30 ms | 10 ms |
-| clear jar with a ball | 165 ms | 169 ms | 50 ms |
-| clear sphere with a rainbow | 204 ms | 206 ms | 34 ms |
-| ice | 169 ms | 150 ms | 31 ms |
+| 512 px | the old code | processor, 12 threads | RTX 3050 | RTX 3050, small stack |
+|---|---|---|---|---|
+| plastic cube | 26 ms | 30 ms | 10 ms | 5.5 ms |
+| clear jar with a ball | 165 ms | 169 ms | 50 ms | 28 ms |
+| clear sphere with a rainbow | 204 ms | 206 ms | 34 ms | 27 ms |
+| ice | 169 ms | 150 ms | 31 ms | 24 ms |
+
+"Small stack": the walk through the tree keeps only the boxes (48), not their distances as well (64 + 64). A card
+keeps such an array in each thread's own memory, which is slow, and less of it made all the glass ~1.6× as fast on
+the card, the processor no slower. What was tried and did nothing: reading a struct from a buffer in 16-byte pieces
+(the driver already does), workgroups of 32 or 128 in place of 64. An even smaller stack (24-32) makes the walk alone
+quicker still but the glass slower: in a kernel this large how the compiler lays out the registers is a matter of luck.
+A round of the seven test scenes: processor 664 ms, card 101 ms.
 
 The shadow of a glass jar (256 px): processor 8.9 ms (12 rays a light) and 21.2 ms (32), RTX 3050 3.0 and 7.4 ms, Intel
 UHD 18 and 52 ms. Only the dedicated card is used, by the GPU preset's rules, and only for 150k rays or more. The driver
