@@ -83,6 +83,8 @@ enum PickTarget {
     GradBlob(usize),
     IconTint,
     SolidColour,
+    /// the colour of object `i` held in the picked 3D object
+    HeldColour(usize),
     Vec(vector::Target),
 }
 
@@ -217,6 +219,10 @@ struct Row {
     group: bool,
     open: bool,
     shown: bool,
+    /// a 3D object that holds others: it folds as a group does
+    holds: bool,
+    /// a row of an object held in the 3D object of layer `id`: which one
+    inner: Option<usize>,
 }
 
 struct Composer {
@@ -256,6 +262,8 @@ struct Composer {
     pending: Option<IconDoc>,
     /// a 3D object is being turned or changed by a drag: it is drawn roughly until the pointer is up
     drafting: bool,
+    /// an object held in a 3D object is picked (the layer, which one): its own settings are shown, not the layer's
+    inner: Option<(u32, usize)>,
     /// a model being read from a file the user chose
     model_rx: Option<Receiver<Result<(String, Solid), String>>>,
     /// draws on this thread: layer pictures for the list, hit tests, outlines
@@ -314,6 +322,8 @@ struct Composer {
     live: bool,
     live_busy: Arc<AtomicBool>,
     live_pending: bool,
+    /// the icon was saved: written into the theme once nothing has changed for a moment
+    live_due: Option<std::time::Instant>,
     /// a change of the glass (it concerns every icon) is written into the theme by itself too
     live_glass: bool,
     live_all_due: Option<std::time::Instant>,
@@ -539,17 +549,67 @@ fn solid_rows(ui: &mut Ui<'_>, f: &mut Form, x: f32, s: &mut Solid) -> Option<f3
         }
         f.skip(40.0);
     }
-    if s.material == Material::Glass {
+    if matches!(s.material, Material::Glass | Material::Crystal) {
         f.slider(ui, "Refraction", &mut s.ior, 1.0, 2.4, "");
         percent(ui, f, "Rainbow", &mut s.dispersion);
     }
-    if matches!(s.material, Material::Glass | Material::Jelly) {
+    if s.material.clear() {
         percent(ui, f, "Colour depth", &mut s.density);
+    }
+    if s.material == Material::Crystal {
+        percent(ui, f, "Cloudiness", &mut s.haze);
     }
     percent(ui, f, "Roughness", &mut s.rough);
     f.slider(ui, "Light", &mut s.light, 0.0, 360.0, "°");
     percent(ui, f, "Coloured edge", &mut s.fringe);
     f.skip(8.0);
+    open
+}
+
+/// The rows of an object held in a 3D object: what it is made of, where it is in the glass and how big. It turns with the
+/// glass, so it has no turn of its own. `gone` is set when it is taken out. Returns where the colour swatch is when pressed.
+fn held_rows(ui: &mut Ui<'_>, f: &mut Form, x: f32, s: &mut Solid, gone: &mut bool) -> Option<f32> {
+    section_icon(ui, x, f.y - 4.0, "box", &format!("Inside: {}", s.form.label()));
+    f.skip(18.0);
+    f.note(ui, "Drag it on the icon to turn it in the glass; pick the layer above to turn them all.", true);
+    let mut name = s.name.clone();
+    if f.text(ui, "Name", "held-name", &mut name, Some(&s.label())) {
+        s.name = name;
+    }
+    pick(ui, f, "Material", &mut s.material, &Material::ALL, Material::label);
+    let mut open = None;
+    if swatch(ui, f, "Colour", Some(s.colour)) {
+        open = Some(f.y - 36.0);
+    }
+    f.slider(ui, "Turn", &mut s.spin[0], -180.0, 180.0, "°");
+    f.slider(ui, "Tilt", &mut s.spin[1], -90.0, 90.0, "°");
+    f.slider(ui, "Roll", &mut s.spin[2], -180.0, 180.0, "°");
+    f.slider(ui, "Move across", &mut s.at[0], -1.0, 1.0, "");
+    f.slider(ui, "Move up", &mut s.at[1], -1.0, 1.0, "");
+    f.slider(ui, "Move nearer", &mut s.at[2], -1.0, 1.0, "");
+    f.slider(ui, "Size", &mut s.scale, 0.05, 2.0, "×");
+    if matches!(s.form, Shape3::Slab | Shape3::Star | Shape3::Extrude) {
+        f.slider(ui, "Thickness", &mut s.depth, 0.05, 1.0, "");
+    }
+    if matches!(s.form, Shape3::Cube | Shape3::Cylinder | Shape3::Slab | Shape3::Extrude) {
+        percent(ui, f, "Rounding", &mut s.bevel);
+    }
+    if matches!(s.material, Material::Glass | Material::Crystal) {
+        f.slider(ui, "Refraction", &mut s.ior, 1.0, 2.4, "");
+        percent(ui, f, "Rainbow", &mut s.dispersion);
+    }
+    if s.material.clear() {
+        percent(ui, f, "Colour depth", &mut s.density);
+    }
+    if s.material == Material::Crystal {
+        percent(ui, f, "Cloudiness", &mut s.haze);
+    }
+    percent(ui, f, "Roughness", &mut s.rough);
+    f.skip(4.0);
+    if ui.icon_button([f.x, f.y - 12.0, f.cw, 28.0], "trash-2", "Take it out", false) {
+        *gone = true;
+    }
+    f.skip(40.0);
     open
 }
 
@@ -560,6 +620,10 @@ fn glass_rows(ui: &mut Ui<'_>, f: &mut Form, g: &mut Glass) {
         return;
     }
     percent(ui, f, "Specular", &mut g.specular);
+    // (the edge light on the outer side too, as Icon Composer's "Exterior" specular: only with some specular to show)
+    if g.specular > 0.0 {
+        percent(ui, f, "Exterior light", &mut g.exterior);
+    }
     percent(ui, f, "Blur", &mut g.blur);
     percent(ui, f, "Refractivity", &mut g.refraction);
     percent(ui, f, "Translucency", &mut g.translucency);
@@ -569,6 +633,7 @@ fn glass_rows(ui: &mut Ui<'_>, f: &mut Form, g: &mut Glass) {
     }
     percent(ui, f, "Inner shadow", &mut g.inner_shadow);
     percent(ui, f, "Glow", &mut g.glow);
+    percent(ui, f, "Coloured edge", &mut g.fringe);
     pick(ui, f, "Shadow", &mut g.shadow, ShadowKind::ALL, ShadowKind::label);
     if g.shadow != ShadowKind::None {
         percent(ui, f, "Shadow strength", &mut g.shadow_amount);
@@ -624,6 +689,7 @@ impl Composer {
             redo: Vec::new(),
             pending: None,
             drafting: false,
+            inner: None,
             model_rx: None,
             drawer: Renderer::new(),
             jobs: None,
@@ -658,6 +724,7 @@ impl Composer {
             live: true,
             live_busy: Arc::new(AtomicBool::new(false)),
             live_pending: false,
+            live_due: None,
             live_glass: false,
             live_all_due: None,
             confirm_reset_all: false,
@@ -888,7 +955,8 @@ impl Composer {
                 self.note = format!("Could not save: {e}");
             }
         }
-        self.live_write(false);
+        // (written into the theme a moment after the last change, not after every press: it is heavy for 3D objects)
+        self.live_due = Some(std::time::Instant::now());
     }
 
 
@@ -1058,6 +1126,7 @@ impl Composer {
     /// Pick layer `id`: plainly, or added to / taken out of the picked ones with Ctrl or Shift. `order` is the list as it is
     /// shown, for Shift to take the stretch up to `id`.
     fn pick(&mut self, id: u32, mods: KeyMods, order: &[u32]) {
+        self.inner = None;
         let main = match self.sel {
             Some(Sel::Node(m)) => Some(m),
             _ => None,
@@ -1221,9 +1290,20 @@ impl Composer {
             for n in nodes.iter().rev() {
                 let group = matches!(n.kind, Kind::Group(_));
                 let open = !collapsed.contains(&n.id);
-                out.push(Row { id: n.id, depth, name: n.name.clone(), group, open, shown: iconrender::effective_props(n, look).visible });
+                // (what a 3D object holds is listed under it)
+                let held = match &n.kind {
+                    Kind::Layer(l) if Solid::is(&l.svg) => Solid::from_svg(&l.svg).map(|s| s.inside.iter().map(Solid::label).collect()).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let shown = iconrender::effective_props(n, look).visible;
+                out.push(Row { id: n.id, depth, name: n.name.clone(), group, open, shown, holds: !held.is_empty(), inner: None });
                 if group && open {
                     walk(n.children(), depth + 1, look, collapsed, out);
+                }
+                if open {
+                    for (i, name) in held.into_iter().enumerate() {
+                        out.push(Row { id: n.id, depth: depth + 1, name, group: false, open: false, shown, holds: false, inner: Some(i) });
+                    }
                 }
             }
         }
@@ -1244,7 +1324,11 @@ impl Composer {
             self.sent = Some((self.version, self.look, by_icon));
             match &self.jobs {
                 Some(tx) => {
-                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: true, draft: self.drafting });
+                    // (an object taken again: the careful picture of how it was is given up, not waited for)
+                    if self.drafting {
+                        solid::stop();
+                    }
+                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting, draft: self.drafting });
                 }
                 None => {
                     let mut r = Renderer::new();
@@ -1255,13 +1339,14 @@ impl Composer {
                     r.draft = self.drafting;
                     let img = r.render(&doc, self.look, self.n_px());
                     r.backdrop = None;
-                    let small = small_copies(&mut r, &doc, self.look, self.px_scale);
+                    let small = if self.drafting { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
                     self.accept(Done::One { version: self.version, look: self.look, img, small });
                 }
             }
         }
-        // the overview is only drawn while it is shown
-        if self.grid_sent != Some(self.version) {
+        // the overview is only drawn while it is shown, and not while an object is being turned (each look of it is drawn
+        // as well as it can be, slow for clear glass): once the pointer is up
+        if self.grid_sent != Some(self.version) && !self.drafting {
             self.grid_sent = Some(self.version);
             match &self.jobs {
                 Some(tx) => {
@@ -1291,7 +1376,12 @@ impl Composer {
                 if self.shown.as_ref().is_some_and(|s| s.version > version) {
                     return;
                 }
-                let small = small.iter().map(|(n, img)| (*n, pic(img))).collect();
+                // (a rough picture, drawn while an object turns, comes without the small copies: the last ones stay)
+                let small = if small.is_empty() && self.shown.as_ref().is_some_and(|s| s.look == look) {
+                    self.shown.take().map(|s| s.small).unwrap_or_default()
+                } else {
+                    small.iter().map(|(n, img)| (*n, pic(img))).collect()
+                };
                 self.shown = Some(Shown { version, look, big: pic(&img), img, small });
             }
             Done::Grid { version, imgs } => {
@@ -1504,6 +1594,7 @@ impl Composer {
         let scroll = view.offset;
         // (id, eye pressed, fold pressed)
         let mut click_row: Option<(u32, bool, bool)> = None;
+        let mut click_inner: Option<(u32, usize)> = None;
         // while a layer is dragged: the list scrolls when it is near an edge, and the place it would land is found as the rows go by
         let dragging = self.drag.as_ref().filter(|d| d.active).map(|d| d.id);
         let mut hint: Option<(Drop, [f32; 4])> = None;
@@ -1522,9 +1613,11 @@ impl Composer {
             if r[1] + r[3] < list[1] || r[1] > list[1] + list[3] {
                 continue;
             }
-            self.rows.push((row.id, r));
+            if row.inner.is_none() {
+                self.rows.push((row.id, r));
+            }
             last_bottom = r[1] + r[3];
-            if let Some(dragged) = dragging {
+            if let Some(dragged) = dragging.filter(|_| row.inner.is_none()) {
                 if inside(ui.mouse, [r[0], r[1] - 1.0, r[2], r[3] + 2.0]) && !self.doc.as_ref().is_some_and(|d| d.is_within(dragged, row.id)) {
                     let t = (ui.mouse[1] - r[1]) / r[3];
                     hint = Some(if row.group {
@@ -1538,7 +1631,7 @@ impl Composer {
                     });
                 }
             }
-            let on = self.sel == Some(Sel::Node(row.id)) || self.also.contains(&row.id);
+            let on = (self.sel == Some(Sel::Node(row.id)) && self.inner_of(row.id) == row.inner) || (row.inner.is_none() && self.also.contains(&row.id));
             let hov = view.hit(ui, r);
             if on {
                 ui.fill(r, 8.0, accent, 0.22);
@@ -1548,25 +1641,34 @@ impl Composer {
             let x0 = r[0] + 6.0 + row.depth as f32 * 16.0;
             let dim = if row.shown { 1.0 } else { 0.4 };
             let chev = [x0 - 2.0, r[1], 18.0, r[3]];
-            if row.group {
+            if row.group || row.holds {
                 ui.glyph(x0 + 7.0, r[1] + r[3] / 2.0, 13.0, if row.open { "chevron-down" } else { "chevron-right" }, ink, 0.7);
             }
             let tx = x0 + 20.0;
             if row.group {
                 ui.glyph(tx + 11.0, r[1] + r[3] / 2.0, 16.0, "folder-open", ink, 0.6 * dim);
+            } else if row.inner.is_some() {
+                ui.glyph(tx + 11.0, r[1] + r[3] / 2.0, 15.0, "box", ink, 0.6 * dim);
             } else if let Some(pic) = self.thumb(row.id) {
                 ui.fill([tx, r[1] + 2.0, 24.0, 24.0], 5.0, [0.62, 0.64, 0.68], 0.45 * dim);
                 ui.picture([tx + 1.0, r[1] + 3.0, 22.0, 22.0], &pic, [0.0, 0.0, 48.0, 48.0], dim);
             }
             let label = fit(ui, &row.name, 12.5, false, r[2] - (tx - r[0]) - 62.0);
             ui.text_raw(tx + 32.0, r[1] + 19.0, &label, 12.5, false, ink, 0.92 * dim, Align::Left);
+            if let Some(i) = row.inner {
+                // (a held object has no eye of its own and is not dragged: it is moved with its sliders)
+                if ui.click && hov {
+                    click_inner = Some((row.id, i));
+                }
+                continue;
+            }
             let eye = [r[0] + r[2] - 30.0, r[1], 26.0, r[3]];
             let eye_hov = view.hit(ui, eye);
             ui.glyph(eye[0] + 13.0, eye[1] + eye[3] / 2.0, 14.0, if row.shown { "eye" } else { "eye-off" }, ink, if eye_hov { 0.95 } else if row.shown { 0.5 } else { 0.8 });
             if ui.click && hov {
                 if eye_hov {
                     click_row = Some((row.id, true, false));
-                } else if row.group && ui.hit(chev) {
+                } else if (row.group || row.holds) && ui.hit(chev) {
                     click_row = Some((row.id, false, true));
                 } else {
                     click_row = Some((row.id, false, false));
@@ -1643,6 +1745,11 @@ impl Composer {
             }
         }
 
+        if let Some((id, i)) = click_inner {
+            self.also.clear();
+            self.sel = Some(Sel::Node(id));
+            self.inner = Some((id, i));
+        }
         if let Some((id, eye, fold)) = click_row {
             if eye {
                 if let Some(mut p) = self.props_of(id) {
@@ -1654,7 +1761,7 @@ impl Composer {
                     self.collapsed.insert(id);
                 }
             } else {
-                let order: Vec<u32> = rows.iter().map(|r| r.id).collect();
+                let order: Vec<u32> = rows.iter().filter(|r| r.inner.is_none()).map(|r| r.id).collect();
                 self.pick(id, ui.mods, &order);
             }
         }
@@ -1787,6 +1894,11 @@ impl Composer {
     }
 
     /// The 3D object layer `id` holds, if it is one.
+    /// Which held object of layer `id` is picked, if one is.
+    fn inner_of(&self, id: u32) -> Option<usize> {
+        self.inner.filter(|(l, _)| self.sel == Some(Sel::Node(*l)) && *l == id).map(|(_, i)| i)
+    }
+
     fn solid_of(&self, id: u32) -> Option<Solid> {
         match &self.doc.as_ref()?.find(id)?.kind {
             Kind::Layer(l) => Solid::from_svg(&l.svg),
@@ -1978,6 +2090,8 @@ impl Composer {
         let docs: Vec<IconDoc> = if all { icondoc::saved_docs() } else { self.doc.iter().cloned().collect() };
         let (tune, busy) = (self.tune, self.live_busy.clone());
         std::thread::spawn(move || {
+            // (it draws every look and size of the icon, with all the cores: behind what is done in the editor)
+            iconrender::lower_priority();
             let last = docs.len().saturating_sub(1);
             for (i, d) in docs.iter().enumerate() {
                 let _ = iconrender::build_one(d, tune, SOURCE_THEME, i == last);
@@ -2434,8 +2548,11 @@ impl Composer {
             if ui.held {
                 if let Some(mut s) = self.solid_of(id) {
                     let (dx, dy) = (ui.mouse[0] - from[0], ui.mouse[1] - from[1]);
-                    s.turn = (t0[0] + dx * 0.6 + 180.0).rem_euclid(360.0) - 180.0;
-                    s.tilt = (t0[1] + dy * 0.6).clamp(-90.0, 90.0);
+                    let (turn, tilt) = ((t0[0] + dx * 0.6 + 180.0).rem_euclid(360.0) - 180.0, (t0[1] + dy * 0.6).clamp(-90.0, 90.0));
+                    match self.inner_of(id).filter(|&i| i < s.inside.len()) {
+                        Some(i) => (s.inside[i].spin[0], s.inside[i].spin[1]) = (turn, tilt),
+                        None => (s.turn, s.tilt) = (turn, tilt),
+                    }
                     self.set_solid(id, s);
                 }
                 ui.want_cursor(Cursor::Move);
@@ -2550,7 +2667,12 @@ impl Composer {
                         if let Some(p) = self.props_of(id) {
                             let others = self.also.iter().filter_map(|&o| Some((o, self.props_of(o)?))).collect();
                             // a 3D object turns under the pointer; Alt moves it
-                            let turn = self.solid_of(id).filter(|_| !ui.mods.alt && self.also.is_empty()).map(|s| [s.turn, s.tilt]);
+                            // (a picked held object turns in its glass)
+                            let held = self.inner_of(id);
+                            let turn = self.solid_of(id).filter(|_| !ui.mods.alt && self.also.is_empty()).map(|s| match held.and_then(|i| s.inside.get(i)) {
+                                Some(h) => [h.spin[0], h.spin[1]],
+                                None => [s.turn, s.tilt],
+                            });
                             self.cdrag = Some(CanvasDrag { id, scale: false, from: ui.mouse, props: p, others, turn });
                         }
                     }
@@ -2668,6 +2790,23 @@ impl Composer {
         let mut open: Option<(PickTarget, [f32; 3], f32)> = None;
 
         match self.sel {
+            Some(Sel::Node(id)) if self.inner_of(id).is_some_and(|i| self.solid_of(id).is_some_and(|s| i < s.inside.len())) => {
+                let i = self.inner_of(id).unwrap_or(0);
+                if let Some(mut s) = self.solid_of(id) {
+                    let was = s.clone();
+                    let mut gone = false;
+                    if let Some(at) = held_rows(ui, &mut f, x, &mut s.inside[i], &mut gone) {
+                        open = Some((PickTarget::HeldColour(i), s.inside[i].colour, at));
+                    }
+                    if gone {
+                        s.inside.remove(i);
+                        self.inner = None;
+                    }
+                    if s != was {
+                        self.set_solid(id, s);
+                    }
+                }
+            }
             Some(Sel::Node(id)) => {
                 if let Some(node) = doc.find(id) {
                     let mut name = node.name.clone();
@@ -2685,6 +2824,17 @@ impl Composer {
                         if let Some(at) = solid_rows(ui, &mut f, x, &mut s) {
                             open = Some((PickTarget::SolidColour, s.colour, at));
                         }
+                        // something to hold inside it (seen through it when it is clear glass), listed under the layer
+                        ui.row(f.x, f.y, "Put inside");
+                        let bw = (f.cw - 110.0 - 8.0) / 3.0;
+                        for (k, (glyph, form)) in [("circle", Shape3::Sphere), ("square", Shape3::Cube), ("cylinder", Shape3::Cylinder)].into_iter().enumerate() {
+                            if ui.icon_button([f.x + 110.0 + k as f32 * (bw + 4.0), f.y - 14.0, bw, 28.0], glyph, "", false) {
+                                s.inside.push(Solid::held(form));
+                                self.collapsed.remove(&id);
+                                self.inner = Some((id, s.inside.len() - 1));
+                            }
+                        }
+                        f.skip(40.0);
                         if s != was {
                             self.set_solid(id, s);
                         }
@@ -3041,6 +3191,14 @@ impl Composer {
                 if let Some(Sel::Node(id)) = self.sel {
                     if let Some(mut s) = self.solid_of(id) {
                         s.colour = rgb;
+                        self.set_solid(id, s);
+                    }
+                }
+            }
+            PickTarget::HeldColour(i) => {
+                if let Some(Sel::Node(id)) = self.sel {
+                    if let Some(mut s) = self.solid_of(id).filter(|s| i < s.inside.len()) {
+                        s.inside[i].colour = rgb;
                         self.set_solid(id, s);
                     }
                 }
@@ -3698,7 +3856,12 @@ impl App for Composer {
         let (done_tx, done_rx) = channel::<Done>();
         let wake = waker.clone();
         std::thread::spawn(move || {
+            // (the preview's careful pictures are given up when the object is taken again)
+            solid::stoppable(true);
             let mut renderer = Renderer::new();
+            // the rough pictures drawn while an object turns are made smaller when they come slower than about 30 a second
+            // (shown stretched to the stage: soft while it turns, sharp once it is let go)
+            let mut rough_scale = 1.0f32;
             // requests that arrived while the six looks were being drawn
             let mut carry: Vec<Job> = Vec::new();
             loop {
@@ -3725,11 +3888,46 @@ impl App for Composer {
                     renderer.backdrop = job.backdrop;
                     renderer.tint_by_icon = job.by_icon;
                     renderer.draft = job.draft;
-                    let img = renderer.render(&job.doc, job.look, job.n);
+                    let begun = solid::stops();
+                    // a careful picture of 3D objects takes a while: a quick one (a ray a pixel) is shown first
+                    let traced = job.doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg)));
+                    if !job.draft && traced {
+                        renderer.quick = true;
+                        let img = renderer.render(&job.doc, job.look, job.n);
+                        renderer.quick = false;
+                        if solid::stops() != begun {
+                            continue;
+                        }
+                        if done_tx.send(Done::One { version: job.version, look: job.look, img, small: Vec::new() }).is_err() {
+                            break;
+                        }
+                        wake.wake();
+                        // (a newer picture asked for: this one is out of date already)
+                        if let Ok(next) = job_rx.try_recv() {
+                            let newer = !next.grid;
+                            carry.push(next);
+                            if newer {
+                                continue;
+                            }
+                        }
+                    }
+                    let n = if job.draft { ((job.n as f32 * rough_scale) as u32).clamp(job.n.min(160), job.n) } else { job.n };
+                    let since = std::time::Instant::now();
+                    let img = renderer.render(&job.doc, job.look, n);
+                    if job.draft {
+                        // (the time goes with the pixels, the square of the side: aimed at 25 ms, changed slowly)
+                        let ms = since.elapsed().as_secs_f32() * 1000.0;
+                        let want = rough_scale * (25.0 / ms.max(1.0)).sqrt();
+                        rough_scale = (rough_scale * 0.5 + want * 0.5).clamp(0.3, 1.0);
+                    }
                     renderer.draft = false;
                     // the small copies are not on the wallpaper, so they are drawn without it
                     renderer.backdrop = None;
-                    let small = if job.small { small_copies(&mut renderer, &job.doc, job.look, job.px) } else { Vec::new() };
+                    let small = if job.small && solid::stops() == begun { small_copies(&mut renderer, &job.doc, job.look, job.px) } else { Vec::new() };
+                    // (given up half done: the object is being turned again, its rough pictures are on the way)
+                    if !job.draft && solid::stops() != begun {
+                        continue;
+                    }
                     if done_tx.send(Done::One { version: job.version, look: job.look, img, small }).is_err() {
                         break;
                     }
@@ -3740,6 +3938,7 @@ impl App for Composer {
                     renderer.tune = job.tune;
                     let mut imgs = Vec::new();
                     let mut stale = false;
+                    let begun = solid::stops();
                     for (k, l) in GRID_ORDER.iter().enumerate() {
                         // a newer request is waiting: the icon on the stage comes first, these looks are out of date anyway
                         if let Ok(next) = job_rx.try_recv() {
@@ -3750,6 +3949,10 @@ impl App for Composer {
                         renderer.backdrop = job.behind.get(k).cloned();
                         renderer.tint_by_icon = l.1;
                         imgs.push((*l, renderer.render(&job.doc, l.0, GRID_N)));
+                        if solid::stops() != begun {
+                            stale = true;
+                            break;
+                        }
                     }
                     if stale {
                         continue;
@@ -3962,6 +4165,15 @@ impl App for Composer {
     }
 
     fn tick(&mut self, host: &mut Host) {
+        if let Some(t) = self.live_due {
+            if self.drafting {
+                self.live_due = Some(std::time::Instant::now());
+            } else if t.elapsed() >= std::time::Duration::from_millis(1500) {
+                self.live_due = None;
+                self.live_write(false);
+            }
+            host.redraw = true;
+        }
         if self.live_pending && !self.live_busy.load(Ordering::Acquire) {
             self.live_write(false);
         }
@@ -4635,6 +4847,64 @@ mod tests {
         assert_eq!(r.app.solid_of(flat).map(|s| s.form), Some(Shape3::Extrude));
         r.app.undo_step();
         assert!(r.app.solid_of(flat).is_none(), "undo makes it flat again");
+    }
+
+    /// How long a frame of the editor takes while a 3D object is turned, the drawing of the icon left out (it is done on
+    /// the worker): `BENCH_DOC=<path of a .memicon> cargo test --release -p memrium-icons bench_turning -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_turning() {
+        let mut r = Rig::new();
+        let doc = icondoc::load(std::path::Path::new(&std::env::var("BENCH_DOC").unwrap())).unwrap();
+        r.app.doc = Some(doc);
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(rx);
+        r.app.jobs = Some(tx);
+        let id = r.app.doc.as_ref().unwrap().layers()[0].id;
+        r.app.sel = Some(Sel::Node(id));
+        r.frame();
+        for held in [None, Some(0)] {
+            r.app.inner = held.map(|i| (id, i));
+            let mut times = Vec::new();
+            for _ in 0..8 {
+                let mut s = r.app.solid_of(id).unwrap();
+                s.turn += 1.0;
+                r.app.set_solid(id, s);
+                let t = std::time::Instant::now();
+                r.frame();
+                times.push(t.elapsed().as_secs_f32() * 1000.0);
+            }
+            eprintln!("held {held:?}: frames {:?} ms", times.iter().map(|t| t.round() as i32).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn what_a_glass_holds_is_listed_under_it_and_edited_on_its_own() {
+        let mut r = Rig::new();
+        let mut host = Host::default();
+        r.app.bar_action(700, &mut host);
+        let Some(Sel::Node(cube)) = r.app.sel else { panic!("the new object is picked") };
+        let mut s = r.app.solid_of(cube).unwrap();
+        s.inside.push(Solid { name: "Heart".into(), ..Solid::held(Shape3::Sphere) });
+        r.app.set_solid(cube, s);
+        let rows = r.app.rows_of();
+        let held: Vec<&Row> = rows.iter().filter(|w| w.inner.is_some()).collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].id, held[0].name.as_str()), (cube, "Heart"));
+        assert!(rows.iter().any(|w| w.id == cube && w.holds));
+        // picked, its own settings change it and not the glass
+        r.app.inner = Some((cube, 0));
+        assert_eq!(r.app.inner_of(cube), Some(0));
+        r.frame();
+        let mut s = r.app.solid_of(cube).unwrap();
+        s.inside[0].at = [0.2, 0.1, 0.0];
+        r.app.set_solid(cube, s);
+        assert_eq!(r.app.solid_of(cube).unwrap().inside[0].at, [0.2, 0.1, 0.0]);
+        // picking the layer again leaves the held object
+        let order = [cube];
+        r.app.pick(cube, KeyMods::default(), &order);
+        assert_eq!(r.app.inner_of(cube), None);
+        r.frame();
     }
 
     #[test]

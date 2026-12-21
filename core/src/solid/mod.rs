@@ -7,7 +7,7 @@ mod mesh;
 mod trace;
 
 pub use mesh::{import, outlines};
-pub use trace::{render, Ground, Image, Shot, View};
+pub use trace::{render, stop, stoppable, stops, Ground, Image, Shot, View};
 
 use serde::{Deserialize, Serialize};
 
@@ -60,10 +60,19 @@ pub enum Material {
     Metal,
     /// frosted glass, jelly: what is behind is blurred and the body glows with its colour
     Jelly,
+    /// real clear glass: the rays are bent where they go in and out (Snell), part of the light is mirrored (more at a
+    /// glancing angle, Fresnel, and all of it past the critical angle), and the glass takes its colour by how far the light
+    /// goes through it. What is held in it (`Solid::inside`) is seen through it, squeezed at its edges.
+    Crystal,
 }
 
 impl Material {
-    pub const ALL: [Material; 4] = [Material::Glass, Material::Plastic, Material::Metal, Material::Jelly];
+    pub const ALL: [Material; 5] = [Material::Glass, Material::Crystal, Material::Plastic, Material::Metal, Material::Jelly];
+
+    /// whether light goes through it
+    pub fn clear(self) -> bool {
+        matches!(self, Material::Glass | Material::Jelly | Material::Crystal)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -71,6 +80,7 @@ impl Material {
             Material::Plastic => "Plastic",
             Material::Metal => "Metal",
             Material::Jelly => "Jelly",
+            Material::Crystal => "Clear glass",
         }
     }
 }
@@ -133,11 +143,26 @@ pub struct Solid {
     /// a model's corners and triangles
     pub points: Vec<[f32; 3]>,
     pub faces: Vec<[u32; 3]>,
+    /// clear glass only: how cloudy it is inside, as ice or milk glass is (0 .. 1): the light it lets through is turned
+    /// to a cold white by the way it goes inside
+    pub haze: f32,
+    /// what it is called in the list of what a glass holds (empty: its material and form)
+    pub name: String,
+    /// moved by this and made this many times bigger, in its own space (for an object held in another: where in it)
+    pub at: [f32; 3],
+    pub scale: f32,
+    /// an object held in another is turned in it by this (turn, tilt, roll in degrees, as the object's own are), about its
+    /// middle; the holder turns everything with it on top of that
+    pub spin: [f32; 3],
+    /// objects held in this one (the paint in a jar, a ribbon in a marble, pencils in a glass), each of its own material
+    /// and colour, in this object's space: they turn with it and are traced with it in one scene, so that glass shows them
+    /// bent and one hides what it covers of another. (Their own turn, tilt and roll are not used; nor their `inside`.)
+    pub inside: Vec<Solid>,
 }
 
 impl Default for Solid {
     fn default() -> Solid {
-        Solid { form: Form::Cube, material: Material::Glass, colour: [0.82, 0.9, 1.0], turn: 28.0, tilt: 24.0, roll: 0.0, size: [0.62; 3], parts: Vec::new(), depth: 0.35, bevel: 0.3, ior: 1.5, dispersion: 0.4, rough: 0.1, density: 0.35, light: 125.0, fringe: 0.6, count: 4, merge: 0.4, seed: 1, rings: Vec::new(), points: Vec::new(), faces: Vec::new() }
+        Solid { form: Form::Cube, material: Material::Glass, colour: [0.82, 0.9, 1.0], turn: 28.0, tilt: 24.0, roll: 0.0, size: [0.62; 3], parts: Vec::new(), depth: 0.35, bevel: 0.3, ior: 1.5, dispersion: 0.4, rough: 0.1, density: 0.35, light: 125.0, fringe: 0.6, count: 4, merge: 0.4, seed: 1, rings: Vec::new(), points: Vec::new(), faces: Vec::new(), haze: 0.0, name: String::new(), at: [0.0; 3], scale: 1.0, spin: [0.0; 3], inside: Vec::new() }
     }
 }
 
@@ -174,6 +199,21 @@ impl Solid {
         let to = from + svg[from..].find('"')?;
         let json = svg[from..to].replace("&quot;", "\"").replace("&lt;", "<").replace("&amp;", "&");
         serde_json::from_str(&json).ok()
+    }
+
+    /// What it is called in the list of what a glass holds.
+    pub fn label(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        format!("{} {}", self.material.label(), self.form.label().to_lowercase())
+    }
+
+    /// A new object to put inside another: small, in the middle of it.
+    pub fn held(form: Form) -> Solid {
+        let mut s = Solid { material: Material::Plastic, colour: [1.0, 0.3, 0.35], scale: 0.4, ..Solid::of(form) };
+        (s.turn, s.tilt, s.roll) = (0.0, 0.0, 0.0);
+        s
     }
 
     /// Whether a layer's drawing is an object, without reading it.
@@ -229,6 +269,56 @@ mod tests {
         let flat = Solid { ior: 1.0, dispersion: 0.0, ..Solid::of(Form::Cube) };
         let bent = Solid { ior: 1.7, ..flat.clone() };
         assert!(render(&flat, &Ground::new(&g), &view()).image.pixels != render(&bent, &Ground::new(&g), &view()).image.pixels);
+    }
+
+    #[test]
+    fn a_held_object_is_moved_and_sized_in_the_glass_and_kept_in_the_drawing() {
+        let g = ground(96);
+        let at = |img: &Image, x: usize, y: usize| img.pixels[y * 96 + x];
+        let glass = Solid { material: Material::Crystal, colour: [1.0; 3], density: 0.0, dispersion: 0.0, fringe: 0.0, turn: 0.0, tilt: 0.0, ..Solid::of(Form::Cube) };
+        let green = Solid { colour: [0.1, 0.9, 0.2], at: [0.3, 0.0, 0.0], ..Solid::held(Form::Sphere) };
+        let jar = Solid { inside: vec![green.clone()], ..glass.clone() };
+        let out = render(&jar, &Ground::new(&g), &view()).image;
+        let right = at(&out, 61, 48);
+        assert!(right[1] > right[0] + 0.2, "moved right, the green ball is seen there: {right:?}");
+        let left = at(&out, 30, 48);
+        assert!(left[1] < left[0] + 0.1 || left[1] < 0.5, "and not on the left: {left:?}");
+        // a long bar lying across, held, stands up when it is rolled a quarter round in the glass
+        let bar = Solid { colour: [0.1, 0.9, 0.2], size: [0.9, 0.12, 0.12], scale: 1.0, ..Solid::held(Form::Cube) };
+        let shows = |s: &Solid, x: usize, y: usize| { let p = at(&render(&Solid { inside: vec![s.clone()], ..glass.clone() }, &Ground::new(&g), &view()).image, x, y); p[1] > p[0] + 0.2 };
+        assert!(shows(&bar, 62, 48) && !shows(&bar, 48, 36), "lying across");
+        let stood = Solid { spin: [0.0, 0.0, 90.0], ..bar };
+        assert!(shows(&stood, 48, 36) && !shows(&stood, 62, 48), "stood up");
+        let svg = jar.to_svg();
+        assert_eq!(Solid::from_svg(&svg).map(|s| s.inside[0].at), Some([0.3, 0.0, 0.0]));
+        assert_eq!(green.label(), "Plastic sphere");
+        // a drawing from before these settings opens at its size
+        assert_eq!(serde_json::from_str::<Solid>("{\"form\":\"Cube\"}").unwrap().scale, 1.0);
+    }
+
+    #[test]
+    fn clear_glass_shows_what_it_holds_and_the_plate_sharp() {
+        let g = ground(96);
+        let at = |img: &Image, x: usize, y: usize| img.pixels[y * 96 + x];
+        // an empty clear ball over the stripes: its middle shows the ground under it (a stripe colour, not frosted milk)
+        let ball = Solid { material: Material::Crystal, colour: [1.0; 3], density: 0.0, dispersion: 0.0, fringe: 0.0, ..Solid::of(Form::Sphere) };
+        let out = render(&ball, &Ground::new(&g), &view()).image;
+        let mid = at(&out, 48, 48);
+        let (red, dark) = ((mid[0] - 0.9).abs() + (mid[1] - 0.2).abs(), (mid[0] - 0.1).abs() + (mid[1] - 0.1).abs());
+        assert!(red.min(dark) < 0.25, "the middle of a clear ball is the ground seen through it: {mid:?}");
+        // with a green ball held in it, the green is seen through the glass
+        let held = Solid { material: Material::Plastic, colour: [0.1, 0.9, 0.2], ..Solid::of(Form::Sphere) };
+        let held = Solid { points: Vec::new(), ..held };
+        let small = Solid { form: Form::Cube, size: [0.3; 3], ..held };
+        let jar = Solid { inside: vec![small], ..ball.clone() };
+        let out = render(&jar, &Ground::new(&g), &view()).image;
+        let p = at(&out, 48, 48);
+        assert!(p[1] > p[0] + 0.2 && p[1] > p[2] + 0.2, "the green cube inside shows through: {p:?}");
+        // a deep colour of glass takes the light by how far it goes through
+        let tinted = Solid { colour: [1.0, 0.1, 0.1], density: 1.0, ..ball };
+        let out = render(&tinted, &Ground::new(&g), &view()).image;
+        let p = at(&out, 48, 48);
+        assert!(p[0] > p[1] * 1.5, "red glass is red: {p:?}");
     }
 
     #[test]

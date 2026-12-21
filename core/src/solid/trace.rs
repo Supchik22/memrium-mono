@@ -26,6 +26,33 @@ impl Image {
 pub struct Shot {
     pub image: Image,
     pub shadow: Vec<[f32; 3]>,
+    /// it was given up half done (`stop`): not to be shown nor kept
+    pub cut: bool,
+}
+
+/// how many times the careful pictures being traced were given up (`stop`)
+static STOPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Give up the careful pictures being traced now (a rough one, drawn while an object is turned, is never given up): the
+/// editor calls it when the object is taken again, so that it does not wait for a picture that is out of date already.
+pub fn stop() {
+    STOPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The count of `stop`s: a picture begun at one count and finished at another was given up.
+pub fn stops() -> u64 {
+    STOPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+thread_local! {
+    /// the pictures this thread traces may be given up by `stop` (the editor's preview); others, as the pictures written
+    /// into the icon theme, are always finished
+    static STOPPABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Let `stop` give up the pictures this thread traces from now on.
+pub fn stoppable(on: bool) {
+    STOPPABLE.with(|s| s.set(on));
 }
 
 fn to_linear(v: f32) -> f32 {
@@ -91,6 +118,8 @@ fn noise(a: u32, b: u32, c: u32) -> f32 {
 pub struct Ground {
     sharp: Image,
     soft: OnceLock<Image>,
+    /// the hue of the whole picture (linear, its lightness taken out): what the room is lit with for clear glass
+    hue: OnceLock<[f32; 3]>,
 }
 
 impl Ground {
@@ -102,7 +131,18 @@ impl Ground {
             }
             [to_linear(p[0] / a) * a, to_linear(p[1] / a) * a, to_linear(p[2] / a) * a, a]
         }).collect();
-        Ground { sharp: Image { n: picture.n, pixels }, soft: OnceLock::new() }
+        Ground { sharp: Image { n: picture.n, pixels }, soft: OnceLock::new(), hue: OnceLock::new() }
+    }
+
+    fn hue(&self) -> [f32; 3] {
+        *self.hue.get_or_init(|| {
+            let mut sum = [0.0f32; 3];
+            for p in &self.sharp.pixels {
+                sum = [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]];
+            }
+            let lum = (0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2]).max(1e-6);
+            sum.map(|v| (v / lum).clamp(0.0, 3.0))
+        })
     }
 
     fn soft(&self) -> &Image {
@@ -176,13 +216,23 @@ impl Tree {
     fn new(mesh: Mesh) -> Tree {
         let mut tree = Tree { order: (0..mesh.corners.len() as u32).collect(), nodes: Vec::new(), mesh };
         if !tree.order.is_empty() {
+            let centres: Vec<V> = tree.mesh.corners.iter().map(|t| mul(add(add(t[0], t[1]), t[2]), 1.0 / 3.0)).collect();
             let n = tree.order.len();
-            tree.split(0, n);
+            tree.split(&centres, 0, n);
+            // the triangles put in the order of the leaves, so that a leaf's are read one after another
+            let order = std::mem::take(&mut tree.order);
+            let m = &mut tree.mesh;
+            m.corners = order.iter().map(|&i| m.corners[i as usize]).collect();
+            m.normals = order.iter().map(|&i| m.normals[i as usize]).collect();
+            if !m.part.is_empty() {
+                m.part = order.iter().map(|&i| m.part[i as usize]).collect();
+            }
         }
         tree
     }
 
-    fn split(&mut self, from: usize, to: usize) {
+    /// The box round triangles `from..to` (of `order`).
+    fn bounds(&self, from: usize, to: usize) -> (V, V) {
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for &i in &self.order[from..to] {
             for p in self.mesh.corners[i as usize] {
@@ -190,53 +240,146 @@ impl Tree {
                 hi = [0, 1, 2].map(|k| hi[k].max(p[k]));
             }
         }
-        let me = self.nodes.len();
-        self.nodes.push(Node { lo, hi, at: from as u32, count: (to - from) as u32 });
-        if to - from <= 4 {
-            return;
-        }
-        let size = sub(hi, lo);
-        let axis = (0..3).max_by(|&a, &b| size[a].total_cmp(&size[b])).unwrap_or(0);
-        let corners = &self.mesh.corners;
-        let mid = |i: u32| corners[i as usize].iter().map(|p| p[axis]).sum::<f32>();
-        let half = (from + to) / 2;
-        self.order[from..to].select_nth_unstable_by(half - from, |&a, &b| mid(a).total_cmp(&mid(b)));
-        self.split(from, half);
-        self.nodes[me].at = self.nodes.len() as u32;
-        self.nodes[me].count = 0;
-        self.split(half, to);
+        (lo, hi)
     }
 
-    fn hit(&self, o: V, d: V) -> Option<Hit> {
+    /// Split where the two halves are cheapest to look through (by the area of their boxes, the surface area heuristic,
+    /// over 12 bins along the longest side of the middles), or in half when no place is better.
+    fn split(&mut self, centres: &[V], from: usize, to: usize) {
+        let (lo, hi) = self.bounds(from, to);
+        let me = self.nodes.len();
+        self.nodes.push(Node { lo, hi, at: from as u32, count: (to - from) as u32 });
+        let count = to - from;
+        if count <= 4 {
+            return;
+        }
+        let (mut clo, mut chi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for &i in &self.order[from..to] {
+            let c = centres[i as usize];
+            clo = [0, 1, 2].map(|k| clo[k].min(c[k]));
+            chi = [0, 1, 2].map(|k| chi[k].max(c[k]));
+        }
+        let size = sub(chi, clo);
+        let axis = (0..3).max_by(|&a, &b| size[a].total_cmp(&size[b])).unwrap_or(0);
+        let area = |lo: V, hi: V| {
+            let e = sub(hi, lo).map(|v| v.max(0.0));
+            e[0] * e[1] + e[1] * e[2] + e[2] * e[0]
+        };
+        const BINS: usize = 12;
+        let mut half = (from + to) / 2;
+        if size[axis] > 1e-9 {
+            let bin_of = |c: V| (((c[axis] - clo[axis]) / size[axis] * BINS as f32) as usize).min(BINS - 1);
+            let mut bins = [([f32::MAX; 3], [f32::MIN; 3], 0usize); BINS];
+            for &i in &self.order[from..to] {
+                let b = &mut bins[bin_of(centres[i as usize])];
+                for p in self.mesh.corners[i as usize] {
+                    b.0 = [0, 1, 2].map(|k| b.0[k].min(p[k]));
+                    b.1 = [0, 1, 2].map(|k| b.1[k].max(p[k]));
+                }
+                b.2 += 1;
+            }
+            // the cost of each place between bins: the boxes and counts left of it and right of it
+            let mut left = [(0.0f32, 0usize); BINS];
+            let (mut l, mut h, mut c) = ([f32::MAX; 3], [f32::MIN; 3], 0);
+            for k in 0..BINS - 1 {
+                l = [0, 1, 2].map(|j| l[j].min(bins[k].0[j]));
+                h = [0, 1, 2].map(|j| h[j].max(bins[k].1[j]));
+                c += bins[k].2;
+                left[k] = (if c > 0 { area(l, h) } else { 0.0 }, c);
+            }
+            let (mut l, mut h, mut c) = ([f32::MAX; 3], [f32::MIN; 3], 0);
+            let mut best = (f32::MAX, 0usize);
+            for k in (1..BINS).rev() {
+                l = [0, 1, 2].map(|j| l[j].min(bins[k].0[j]));
+                h = [0, 1, 2].map(|j| h[j].max(bins[k].1[j]));
+                c += bins[k].2;
+                let (la, lc) = left[k - 1];
+                if lc == 0 || c == 0 {
+                    continue;
+                }
+                let cost = la * lc as f32 + area(l, h) * c as f32;
+                if cost < best.0 {
+                    best = (cost, k);
+                }
+            }
+            if best.0 < f32::MAX {
+                let at = best.1;
+                let slice = &mut self.order[from..to];
+                let mut i = 0;
+                for j in 0..slice.len() {
+                    if bin_of(centres[slice[j] as usize]) < at {
+                        slice.swap(i, j);
+                        i += 1;
+                    }
+                }
+                if i > 0 && i < count {
+                    half = from + i;
+                }
+            }
+        }
+        if half == (from + to) / 2 {
+            let mid = |i: u32| centres[i as usize][axis];
+            self.order[from..to].select_nth_unstable_by(half - from, |&a, &b| mid(a).total_cmp(&mid(b)));
+        }
+        self.split(centres, from, half);
+        self.nodes[me].at = self.nodes.len() as u32;
+        self.nodes[me].count = 0;
+        self.split(centres, half, to);
+    }
+
+    /// The nearest triangle along the ray closer than `far`. The nearer box of two is looked into first, and a box further
+    /// than the nearest hit so far is passed by.
+    fn hit(&self, o: V, d: V, far: f32) -> Option<Hit> {
         if self.nodes.is_empty() {
             return None;
         }
         let inv = d.map(|v| 1.0 / if v.abs() < 1e-9 { 1e-9 } else { v });
-        let mut best: Option<Hit> = None;
-        let mut far = f32::MAX;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let i = stack[top] as usize;
-            let node = &self.nodes[i];
+        let enter = |node: &Node, far: f32| -> Option<f32> {
             let (mut t0, mut t1) = (0.0f32, far);
             for k in 0..3 {
                 let (a, b) = ((node.lo[k] - o[k]) * inv[k], (node.hi[k] - o[k]) * inv[k]);
                 t0 = t0.max(a.min(b));
                 t1 = t1.min(a.max(b) + 1e-5);
             }
-            if t0 > t1 {
+            (t0 <= t1).then_some(t0)
+        };
+        let mut best: Option<Hit> = None;
+        let mut far = far;
+        let Some(t) = enter(&self.nodes[0], far) else { return None };
+        let mut stack = [(0u32, 0.0f32); 64];
+        stack[0] = (0, t);
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let (i, t) = stack[top];
+            if t > far {
                 continue;
             }
+            let node = &self.nodes[i as usize];
             if node.count == 0 {
-                stack[top] = node.at;
-                stack[top + 1] = i as u32 + 1;
-                top += 2;
+                let (a, b) = (i + 1, node.at);
+                match (enter(&self.nodes[a as usize], far), enter(&self.nodes[b as usize], far)) {
+                    (Some(ta), Some(tb)) => {
+                        // (the nearer one on top, so it is looked into first)
+                        let ((n, tn), (f, tf)) = if ta <= tb { ((a, ta), (b, tb)) } else { ((b, tb), (a, ta)) };
+                        stack[top] = (f, tf);
+                        stack[top + 1] = (n, tn);
+                        top += 2;
+                    }
+                    (Some(ta), None) => {
+                        stack[top] = (a, ta);
+                        top += 1;
+                    }
+                    (None, Some(tb)) => {
+                        stack[top] = (b, tb);
+                        top += 1;
+                    }
+                    (None, None) => {}
+                }
                 continue;
             }
-            for &tri in &self.order[node.at as usize..(node.at + node.count) as usize] {
-                let [a, b, c] = self.mesh.corners[tri as usize];
+            for tri in node.at as usize..(node.at + node.count) as usize {
+                let [a, b, c] = self.mesh.corners[tri];
                 let (e1, e2) = (sub(b, a), sub(c, a));
                 let p = cross(d, e2);
                 let det = dot(e1, p);
@@ -256,7 +399,7 @@ impl Tree {
                 let t = dot(e2, q) / det;
                 if t > 2e-4 && t < far {
                     far = t;
-                    best = Some(Hit { t, tri: tri as usize, u, v });
+                    best = Some(Hit { t, tri, u, v });
                 }
             }
         }
@@ -391,19 +534,28 @@ impl Studio {
 
 // --------------------------------------------------------------------------------------------------------------- shading
 
-struct Scene<'a> {
-    tree: &'a Tree,
+/// One object of a scene: the main one, or one held in it.
+struct Obj<'a> {
+    tree: Arc<Tree>,
     solid: &'a Solid,
-    /// the object's colour in linear light
-    colour: [f32; 3],
+    /// how far the object reaches on the screen (world x and y): left, right, bottom, top
+    ext: [f32; 4],
+}
+
+struct Scene<'a> {
+    /// the main object first, then what it holds
+    objects: Vec<Obj<'a>>,
+    /// the main object: its light is the scene's
+    solid: &'a Solid,
     ground: &'a Ground,
     studio: &'a Studio,
     view: View,
     /// the rows of the matrix that takes the world to the object
     turn: [V; 3],
-    /// how far the object reaches on the screen (world x and y): left, right, bottom, top
-    ext: [f32; 4],
 }
+
+/// how many surfaces a ray goes through in clear glass before what is left of it is taken from what lies beyond
+const BOUNCES: usize = 10;
 
 impl Scene<'_> {
     fn to_object(&self, v: V) -> V {
@@ -415,8 +567,25 @@ impl Scene<'_> {
 
     /// What lies at `o` along `d` (both in the object's space) once the ray is out of the object.
     fn beyond(&self, o: V, d: V, rough: f32) -> [f32; 3] {
+        self.beyond_in(o, d, rough, false)
+    }
+
+    /// The room as clear glass sees it: lit by the plate it stands on, so a glass on a pink plate shows a pink room
+    /// through its sides, not the studio's grey walls (the lamps keep most of their white).
+    fn room_for_glass(&self, d_world: V, rough: f32) -> [f32; 3] {
+        let r = self.studio.radiance(d_world, rough);
+        let hue = self.ground.hue();
+        let lum = 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2];
+        // (how much of it is wall: the walls are under 0.7, the lamps far over it)
+        let wall = 1.0 - smooth(0.7, 2.0, lum);
+        let k = 0.75 * wall + 0.2;
+        [0, 1, 2].map(|c| r[c] * (1.0 + (hue[c] - 1.0) * k))
+    }
+
+    /// `beyond`; `glass`: the room tinted by the plate, as clear glass sees it
+    fn beyond_in(&self, o: V, d: V, rough: f32, glass: bool) -> [f32; 3] {
         let (o, d) = (self.to_world(o), self.to_world(d));
-        let room = self.studio.radiance(d, rough);
+        let room = if glass { self.room_for_glass(d, rough) } else { self.studio.radiance(d, rough) };
         if d[2] > -0.05 {
             return room;
         }
@@ -439,13 +608,36 @@ impl Scene<'_> {
         [0, 1, 2].map(|i| room[i] + (p[i] + room[i] * (1.0 - p[3]) - room[i]) * w)
     }
 
-    /// The colour seen along a ray (in the object's space, linear light), if it meets the object. Drawn as the desktop's
-    /// flat icons are, not as a photograph: clean faces in the object's colour, lighter towards the light and deeper away
-    /// from it, one soft gloss, a light rim along the edge; glass is a frosted, tinted window onto the plate.
-    fn shade(&self, o: V, d: V, _salt: u32) -> Option<[f32; 3]> {
-        let h = self.tree.hit(o, d)?;
-        let s = self.solid;
-        let n = self.tree.normal(&h, d);
+    /// The nearest object along a ray (in the object's space), and where.
+    fn hit(&self, o: V, d: V) -> Option<(usize, Hit)> {
+        // (each object is looked into only nearer than the nearest hit on the others so far)
+        let mut best: Option<(usize, Hit)> = None;
+        for (k, ob) in self.objects.iter().enumerate() {
+            let far = best.as_ref().map_or(f32::MAX, |b| b.1.t);
+            if let Some(h) = ob.tree.hit(o, d, far) {
+                best = Some((k, h));
+            }
+        }
+        best
+    }
+
+    /// The colour seen along a ray (in the object's space, linear light), if it meets an object.
+    fn shade(&self, o: V, d: V, salt: u32) -> Option<[f32; 3]> {
+        let (k, h) = self.hit(o, d)?;
+        Some(self.surface(k, &h, o, d, salt))
+    }
+
+    /// The colour of object `k` where the ray meets it, linear. Drawn as the desktop's flat icons are, not as a photograph:
+    /// clean faces in the object's colour, lighter towards the light and deeper away from it, one soft gloss, a light rim
+    /// along the edge; the drawn glass is a frosted, tinted window onto the plate; clear glass is traced as glass is.
+    fn surface(&self, k: usize, h: &Hit, o: V, d: V, salt: u32) -> [f32; 3] {
+        let ob = &self.objects[k];
+        if ob.solid.material == Material::Crystal {
+            return self.crystal(k, h, o, d, salt);
+        }
+        let tree = &ob.tree;
+        let s = ob.solid;
+        let n = tree.normal(h, d);
         let at = add(o, mul(d, h.t));
         let facing = (-dot(n, d)).clamp(0.0, 1.0);
         // the light, the normal and the eye in the world, where "up" and "towards the light" mean what they look like
@@ -454,7 +646,7 @@ impl Scene<'_> {
         let key = { let a = s.light.to_radians(); unit([a.cos(), a.sin() * 0.55 + 0.15, 0.4]) };
         let eye = self.to_world(mul(d, -1.0));
         let half = unit(add(key, eye));
-        let col = match self.tree.mesh.part.get(h.tri) {
+        let col = match tree.mesh.part.get(h.tri) {
             Some(&k) if k > 0 => s.parts.get(k as usize - 1).map_or(s.colour, |p| p.colour),
             _ => s.colour,
         };
@@ -472,7 +664,7 @@ impl Scene<'_> {
         // a tightly rounded edge catches the light as a bright line, as the edges of the drawn boxes do: how sharply the
         // surface turns across the triangle hit (a narrow bevel turns fast, a ball slowly)
         let crease = {
-            let (c, m) = (&self.tree.mesh.corners[h.tri], &self.tree.mesh.normals[h.tri]);
+            let (c, m) = (&tree.mesh.corners[h.tri], &tree.mesh.normals[h.tri]);
             let mut k = 0.0f32;
             for (a, b) in [(0, 1), (1, 2), (2, 0)] {
                 let far = sub(c[a], c[b]);
@@ -490,7 +682,7 @@ impl Scene<'_> {
                 // painted as the icons paint: three faces (the lid, the side in the light, the side away from it), each
                 // with its own run of colour from its top to its bottom, blended by the way the surface faces
                 let w = self.to_world(at);
-                let [l, r, b, t] = self.ext;
+                let [l, r, b, t] = ob.ext;
                 let down = ((t - w[1]) / (t - b).max(1e-4)).clamp(0.0, 1.0);
                 let across = ((w[0] - l) / (r - l).max(1e-4)).clamp(0.0, 1.0);
                 let lab = oklab(col);
@@ -543,7 +735,7 @@ impl Scene<'_> {
                 c = mix(c, white, rim * 0.3);
                 mix(c, white, line * 0.8)
             }
-            Material::Glass | Material::Jelly => {
+            Material::Glass | Material::Jelly | Material::Crystal => {
                 let jelly = s.material == Material::Jelly;
                 // what is behind, a little moved at the curves and frosted, as the flat glass shows it; the colours part a
                 // little where it bends
@@ -577,14 +769,163 @@ impl Scene<'_> {
                 mix(c, white, rim * 0.75)
             }
         };
-        Some(srgb.map(|v| to_linear(v.clamp(0.0, 1.0))))
+        srgb.map(|v| to_linear(v.clamp(0.0, 1.0)))
+    }
+
+    /// Clear glass, traced: at every surface part of the light is mirrored (Schlick's Fresnel, all of it past the critical
+    /// angle) and the rest bent through (Snell); inside, the glass takes its colour by the way travelled (Beer). What the
+    /// ray meets that is not clear glass is drawn as it is drawn anywhere; what is left at the end is the plate behind.
+    /// With dispersion the three colours are traced each with its own index.
+    /// A rough clear glass (frosted, ice) tips its surface a little every way at random, a different way for every ray of
+    /// a pixel, so that what is seen through it is blurred; a hazy one fills with a cold white inside.
+    fn crystal(&self, k: usize, h: &Hit, o: V, d: V, salt: u32) -> [f32; 3] {
+        let s = self.objects[k].solid;
+        let part = s.dispersion.clamp(0.0, 1.0) * 0.035;
+        // (a rough picture, drawn while the object is turned, goes without the rainbow: one ray, not three; and so does a
+        // rainbow too faint to be seen, under a tenth)
+        if s.dispersion < 0.1 || self.view.samples == 0 {
+            return self.crystal_ray(k, h, o, d, s.ior, salt);
+        }
+        let [r, _, _] = self.crystal_ray(k, h, o, d, s.ior * (1.0 - part), salt);
+        let [_, g, _] = self.crystal_ray(k, h, o, d, s.ior, salt);
+        let [_, _, b] = self.crystal_ray(k, h, o, d, s.ior * (1.0 + part), salt);
+        [r, g, b]
+    }
+
+    fn crystal_ray(&self, k0: usize, h0: &Hit, o: V, d: V, ior: f32, salt: u32) -> [f32; 3] {
+        let mut acc = [0.0f32; 3];
+        let mut thr = [1.0f32; 3];
+        let (mut o, mut d) = (o, d);
+        let mut cur = Some((k0, Hit { t: h0.t, tri: h0.tri, u: h0.u, v: h0.v }));
+        // the clear objects the ray is in now (a ray goes in and out of a closed surface by turns)
+        let mut within: Vec<usize> = Vec::new();
+        let mut rough = 0.0f32;
+        // how much light the haze takes up inside: by the face the ray went in through (a lit top, a shaded side)
+        let mut haze_lit = 1.0f32;
+        // how many times the ray was mirrored whole inside (in a corner of a cube it goes round three faces and
+        // brings back the held thing in many small broken copies, a kaleidoscope: true, and ugly in an icon)
+        let mut mirrored = 0u32;
+        let bounces = if self.view.samples == 0 { BOUNCES / 2 } else { BOUNCES };
+        for bounce in 0..bounces as u32 {
+            let Some((k, h)) = cur.take() else {
+                let g = self.beyond_in(o, d, rough, true);
+                return [0, 1, 2].map(|c| acc[c] + thr[c] * g[c]);
+            };
+            // what the glass the ray is in took of the light on the way since the last surface (the innermost one: a
+            // liquid in a jar), whatever the ray has come to now: the glass's own other side, or a thing held in it
+            if let Some(&m) = within.last() {
+                let ms = self.objects[m].solid;
+                let col = ms.colour.map(to_linear);
+                // (by the square: a hint of colour stays nearly clear, a full one is deep even in a thin rod)
+                let depth = ms.density.clamp(0.0, 1.0).powi(2) * 30.0;
+                thr = [0, 1, 2].map(|c| thr[c] * (-(1.0 - col[c]) * depth * h.t).exp());
+                // the haze: on the way, part of what goes on is replaced by the glass's own cold, lit white
+                let haze = ms.haze.clamp(0.0, 1.0);
+                if haze > 0.0 {
+                    let f = 1.0 - (-haze * haze * 14.0 * h.t).exp();
+                    let white = [0.80, 0.88, 0.97].map(|v| v * 0.9 * haze_lit);
+                    acc = [0, 1, 2].map(|c| acc[c] + thr[c] * f * white[c] * (0.35 + 0.65 * col[c]));
+                    thr = thr.map(|v| v * (1.0 - f));
+                }
+            }
+            let ob = &self.objects[k];
+            let s = ob.solid;
+            if s.material != Material::Crystal {
+                let c = self.surface(k, &h, o, d, 0);
+                return [0, 1, 2].map(|i| acc[i] + thr[i] * c[i]);
+            }
+            let at = add(o, mul(d, h.t));
+            rough = rough.max(s.rough);
+            let mut n0 = ob.tree.normal(&h, d);
+            if s.haze > 0.0 {
+                // a cloudy glass is ice: its faces are not flat but a little melted, in slow waves, so the lamps run
+                // over them in long soft streaks instead of lighting a whole face at once
+                let at = add(o, mul(d, h.t));
+                let wave = |a: f32, b: f32, c: f32, ph: f32| (at[0] * a + at[1] * b + at[2] * c + ph).sin();
+                let bump = [
+                    wave(2.1, 4.3, 1.7, 0.4) + 0.6 * wave(5.3, -2.2, 3.9, 2.1),
+                    wave(-3.7, 1.9, 4.1, 1.3) + 0.6 * wave(2.8, 5.6, -1.4, 0.2),
+                    wave(4.6, -1.3, 2.4, 2.7) + 0.6 * wave(-1.9, 3.2, 5.1, 1.8),
+                ];
+                let tipped = unit(add(n0, mul(bump, 0.11)));
+                if dot(tipped, d) < -0.05 {
+                    n0 = tipped;
+                }
+            }
+            let mut n = n0;
+            if s.rough > 0.01 {
+                let jitter = [noise(salt, bounce, 21) - 0.5, noise(salt, bounce, 22) - 0.5, noise(salt, bounce, 23) - 0.5];
+                let tipped = unit(add(n, mul(jitter, s.rough.min(1.0) * 1.2)));
+                if dot(tipped, d) < -0.05 {
+                    n = tipped;
+                }
+            }
+            let cosi = (-dot(n, d)).clamp(0.0, 1.0);
+            let going_in = !within.contains(&k);
+            let eta = if going_in { 1.0 / ior.max(1.0) } else { ior.max(1.0) };
+            let f0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
+            let fresnel = f0 + (1.0 - f0) * (1.0 - cosi).powi(5);
+            let mirror = add(d, mul(n, 2.0 * cosi));
+            let k2 = 1.0 - eta * eta * (1.0 - cosi * cosi);
+            if going_in {
+                // the room mirrored on the outside of the glass (the soft boxes as bright windows on it): on the smooth
+                // surface, not the tipped one (ice is frosted inside and wet outside), and never weaker than glass's own
+                // reflection, however little the glass is made to bend; a cloudy glass, seen as a lit body, more
+                let c0 = (-dot(n0, d)).clamp(0.0, 1.0);
+                let f0c = f0.max(0.04);
+                let coat = ((f0c + (1.0 - f0c) * (1.0 - c0).powi(5)) * (1.0 + 2.5 * s.haze.clamp(0.0, 1.0))).min(1.0);
+                let room = self.room_for_glass(self.to_world(add(d, mul(n0, 2.0 * c0))), s.rough * 0.3);
+                acc = [0, 1, 2].map(|c| acc[c] + thr[c] * coat * room[c]);
+                if s.haze > 0.0 {
+                    // a cloudy glass is lit as a drawn face is: lighter where it faces the light and above, deeper away
+                    let nw = self.to_world(n);
+                    let lit = (dot(nw, self.studio.key) * 0.5 + 0.5 + nw[1].max(0.0) * 0.35).clamp(0.0, 1.3);
+                    haze_lit = 0.5 + 0.55 * lit;
+                    // and a light rim along its rounded edges
+                    let rim = smooth(0.55, 0.98, 1.0 - cosi) * 0.45 * s.haze.min(1.0);
+                    acc = [0, 1, 2].map(|c| acc[c] + thr[c] * rim);
+                }
+            }
+            if k2 < 0.0 {
+                // all of it mirrored back inside; the second time round it is let out to the room as a plain glint
+                d = unit(mirror);
+                mirrored += 1;
+                if mirrored >= 2 {
+                    let g = self.beyond_in(at, d, rough.max(0.2), true);
+                    return [0, 1, 2].map(|c| acc[c] + thr[c] * g[c]);
+                }
+            } else {
+                thr = thr.map(|v| v * (1.0 - fresnel));
+                d = unit(add(mul(d, eta), mul(n, eta * cosi - k2.sqrt())));
+                if going_in {
+                    within.push(k);
+                } else {
+                    within.retain(|&w| w != k);
+                }
+            }
+            o = at;
+            cur = self.hit(o, d);
+            if thr.iter().all(|v| *v < 0.01) {
+                break;
+            }
+        }
+        // (a ray still caught in the glass after all its turns: the plate behind it, as near as can be said)
+        let g = self.beyond_in(o, d, rough.max(0.3), true);
+        [0, 1, 2].map(|c| acc[c] + thr[c] * g[c])
     }
 
     /// How much light from the studio reaches the ground at world point `g`, per colour (1 is all of it).
     fn ground_light(&self, g: V, salt: u32, rays: u32) -> [f32; 3] {
-        let see_through = matches!(self.solid.material, Material::Glass | Material::Jelly);
-        // light through glass is only a little dimmed, and takes its colour
-        let pass = if see_through { self.colour.map(|c| 0.35 + 0.5 * c) } else { [0.0; 3] };
+        // light through glass is only a little dimmed, and takes its colour (clear glass less)
+        let pass = |k: usize| {
+            let s = self.objects[k].solid;
+            let c = s.colour.map(to_linear);
+            match s.material {
+                Material::Crystal => c.map(|c| 0.7 + 0.25 * c),
+                m if m.clear() => c.map(|c| 0.35 + 0.5 * c),
+                _ => [0.0; 3],
+            }
+        };
         let o = self.to_object(g);
         let mut through = [0.0f32; 3];
         let mut weight = 0.0;
@@ -597,8 +938,10 @@ impl Scene<'_> {
                 let r = ((i as f32 + noise(salt, 3, 5)) / rays as f32).sqrt() * spread;
                 let a = i as f32 * 2.399_963 + noise(salt, 0, 9) * std::f32::consts::TAU;
                 let d = unit(add(dir, add(mul(side, r * a.cos()), mul(up, r * a.sin()))));
-                let hit = self.tree.hit(o, self.to_object(d)).is_some();
-                let got = if hit { pass } else { [1.0; 3] };
+                let got = match self.hit(o, self.to_object(d)) {
+                    Some((k, _)) => pass(k),
+                    None => [1.0; 3],
+                };
                 through = [through[0] + got[0] * w, through[1] + got[1] * w, through[2] + got[2] * w];
                 weight += w;
             }
@@ -626,6 +969,7 @@ fn tree_of(s: &Solid) -> Arc<Tree> {
     let mut h = DefaultHasher::new();
     (s.form as u8, s.depth.to_bits(), s.bevel.to_bits(), s.count, s.merge.to_bits(), s.seed).hash(&mut h);
     s.size.map(f32::to_bits).hash(&mut h);
+    (s.at.map(f32::to_bits), s.scale.to_bits(), s.spin.map(f32::to_bits)).hash(&mut h);
     for p in &s.parts {
         (p.form as u8, p.size.map(f32::to_bits), p.at.map(f32::to_bits), p.bevel.to_bits()).hash(&mut h);
     }
@@ -641,7 +985,8 @@ fn tree_of(s: &Solid) -> Arc<Tree> {
         return t.clone();
     }
     let tree = Arc::new(Tree::new(mesh::build(s)));
-    if kept.len() >= 8 {
+    // (enough for a scene: a jar and what is in it)
+    if kept.len() >= 32 {
         kept.remove(0);
     }
     kept.push((key, tree.clone()));
@@ -691,20 +1036,19 @@ fn each_row<T: Send>(out: &mut [T], n: usize, y0: usize, y1: usize, step: usize,
 /// shadow it casts on that ground.
 pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     let n = ground.sharp.n;
-    let tree = tree_of(solid);
     let studio = studio_for(solid.light);
-    let colour = solid.colour.map(to_linear);
-    let mut scene = Scene { tree: &tree, solid, colour, ground, studio: &studio, view: *view, turn: rotation(solid), ext: [0.0; 4] };
-    scene.ext = {
+    let objects = std::iter::once(solid).chain(solid.inside.iter()).map(|s| Obj { tree: tree_of(s), solid: s, ext: [0.0; 4] }).collect();
+    let mut scene = Scene { objects, solid, ground, studio: &studio, view: *view, turn: rotation(solid) };
+    for k in 0..scene.objects.len() {
         let mut e = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
-        for t in &tree.mesh.corners {
+        for t in &scene.objects[k].tree.mesh.corners {
             for p in t {
                 let w = scene.to_world(*p);
                 e = [e[0].min(w[0]), e[1].max(w[0]), e[2].min(w[1]), e[3].max(w[1])];
             }
         }
-        e
-    };
+        scene.objects[k].ext = e;
+    }
     // the box the object can reach: its ball, seen with the eye's perspective
     let reach = view.unit * EYE / (EYE - 1.1) * 1.1;
     let span = |c: f32, r: f32| (((c - r).floor().max(0.0)) as usize, ((c + r).ceil().max(0.0) as usize).min(n));
@@ -712,11 +1056,13 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     let mut image = Image::new(n);
     let mut shadow = vec![[1.0f32; 3]; n * n];
     if x0 >= x1 || y0 >= y1 {
-        return Shot { image, shadow };
+        return Shot { image, shadow, cut: false };
     }
     let rough = view.samples == 0;
     let side = view.samples.clamp(1, 3);
-    let step = if rough { 2 } else { 1 };
+    // (a rough picture of clear glass, slow to trace, is worked out on a coarser grid still)
+    let glassy = scene.objects.iter().any(|o| o.solid.material == Material::Crystal);
+    let step = if !rough { 1 } else if glassy { 4 } else { 2 };
     let eye = [0.0, 0.0, EYE];
     let pixel = |x: usize, y: usize| -> [f32; 4] {
         let mut sum = [0.0f32; 4];
@@ -736,7 +1082,13 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
         }
         sum.map(|v| v / (side * side) as f32)
     };
+    let begun = stops();
+    let stoppable = STOPPABLE.with(|s| s.get());
+    let given_up = || stoppable && !rough && stops() != begun;
     each_row(&mut image.pixels, n, y0, y1, step, |y, row| {
+        if given_up() {
+            return;
+        }
         for x in (x0 / step * step..x1).step_by(step) {
             let p = pixel(x, y);
             for dy in 0..row.len() / n {
@@ -749,10 +1101,13 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     // the shadow reaches further than the object, down and away from the light
     let far = reach * 1.45;
     let ((sx0, sx1), (sy0, sy1)) = (span(view.centre[0], far), span(view.centre[1], far));
-    let rays = if rough { 3 } else { 32 };
+    let rays = if rough { 3 } else if view.samples == 1 { 12 } else { 32 };
     let k = (EYE - GROUND) / EYE;
-    let sstep = if rough { 4 } else if n >= 256 { 4 } else { 2 };
+    let sstep = if rough && glassy { 8 } else if rough || n >= 256 { 4 } else { 2 };
     each_row(&mut shadow, n, sy0, sy1, sstep, |y, row| {
+        if given_up() {
+            return;
+        }
         for x in (sx0 / sstep * sstep..sx1).step_by(sstep) {
             let g = [(x as f32 + 0.5 - view.centre[0]) / view.unit * k, (view.centre[1] - y as f32 - 0.5) / view.unit * k, GROUND];
             let got = scene.ground_light(g, (y * n + x) as u32, rays);
@@ -765,31 +1120,39 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     });
     // (a few rays a pixel are grainy, and the shadow was worked out on a coarser grid: smoothed)
     let r = (n as f32 / 60.0).ceil().max(sstep as f32 * 1.5) as isize;
+    // (a running sum along each line: the same box as adding up the 2r+1 pixels round each one, in a fraction of the time)
     for pass in 0..4 {
-        let (along, across) = if pass % 2 == 0 { (1isize, n as isize) } else { (n as isize, 1isize) };
         let copy = shadow.clone();
-        for y in sy0..sy1 {
-            for x in sx0..sx1 {
-                let i = (y * n + x) as isize;
-                let mut sum = [0.0f32; 3];
-                let mut count = 0.0;
-                for k in -r..=r {
-                    let (xx, yy) = if pass % 2 == 0 { (x as isize + k, y as isize) } else { (x as isize, y as isize + k) };
-                    if xx < 0 || yy < 0 || xx >= n as isize || yy >= n as isize {
-                        continue;
-                    }
-                    let p = copy[(i + k * along) as usize];
+        let rows = pass % 2 == 0;
+        let (lines, (a0, a1)) = if rows { ((sy0, sy1), (sx0, sx1)) } else { ((sx0, sx1), (sy0, sy1)) };
+        for line in lines.0..lines.1 {
+            let at = |j: isize| if rows { line * n + j as usize } else { j as usize * n + line };
+            let (mut sum, mut count) = ([0.0f32; 3], 0.0f32);
+            let first = a0 as isize;
+            for j in (first - r).max(0)..(first + r + 1).min(n as isize) {
+                let p = copy[at(j)];
+                sum = [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]];
+                count += 1.0;
+            }
+            for x in a0..a1 {
+                shadow[at(x as isize)] = sum.map(|v| v / count);
+                let (gone, come) = (x as isize - r, x as isize + r + 1);
+                if gone >= 0 {
+                    let p = copy[at(gone)];
+                    sum = [sum[0] - p[0], sum[1] - p[1], sum[2] - p[2]];
+                    count -= 1.0;
+                }
+                if come < n as isize {
+                    let p = copy[at(come)];
                     sum = [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]];
                     count += 1.0;
                 }
-                let _ = across;
-                shadow[i as usize] = sum.map(|v| v / count);
             }
         }
     }
     if !rough {
         // (the edge is the glass's: matte and metal things get only a hint of it)
-        let edge = if matches!(solid.material, Material::Glass | Material::Jelly) { 1.0 } else { 0.35 };
+        let edge = if solid.material.clear() { 1.0 } else { 0.35 };
         fringe(&mut image, solid.fringe * edge, (x0, x1, y0, y1));
         // the shadow parts a little, red one way and blue the other, as the glass's shadows do
         let off = ((n as f32 / 110.0) * solid.fringe).round() as isize;
@@ -803,7 +1166,7 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
             }
         }
     }
-    Shot { image, shadow }
+    Shot { image, shadow, cut: given_up() }
 }
 
 /// The coloured edge of the desktop's glass along the inside of the object's outline: red to one side, blue to the other,

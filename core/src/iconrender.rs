@@ -507,6 +507,9 @@ pub struct Renderer {
     in_dark: bool,
     /// draw 3D objects roughly, as the editor does while something is dragged
     pub draft: bool,
+    /// draw 3D objects with one ray a pixel (sharp, a little rough at the edges): the editor's first picture once a drag is
+    /// over, before the careful one
+    pub quick: bool,
     /// the colour of the icon being drawn, when its plate is to be of that colour (`GlassTune::dress`)
     own: Option<[f32; 3]>,
     /// the icon being drawn is a folder or a file (`IconContext::is_object`): its layers are not dressed
@@ -1278,45 +1281,72 @@ impl Renderer {
     fn draw_solid(&mut self, layer: &Layer, p: &Props, app: Appearance, accum: &mut Buf, place: Place, mask: Option<&[f32]>) {
         use crate::solid;
         let Some(mut s) = solid::Solid::from_svg(&layer.svg) else { return };
-        if app.is_tinted() {
-            let t = self.tint_override.unwrap_or_else(|| self.tint());
-            // (the parts keep how much lighter or darker than the object they are)
-            let lum = |c: [f32; 3]| (c[0] + c[1] + c[2]) / 3.0;
-            let base = lum(s.colour).max(0.05);
-            for part in &mut s.parts {
-                let k = lum(part.colour) / base;
-                part.colour = if k >= 1.0 { let w = ((k - 1.0) / k).min(1.0); t.map(|v| v + (1.0 - v) * w) } else { t.map(|v| v * k) };
+        // (what the object holds is recoloured as the object is)
+        let recolour = |s: &mut solid::Solid, t: Option<[f32; 3]>| {
+            if let Some(t) = t {
+                // (the parts keep how much lighter or darker than the object they are)
+                let lum = |c: [f32; 3]| (c[0] + c[1] + c[2]) / 3.0;
+                let base = lum(s.colour).max(0.05);
+                for part in &mut s.parts {
+                    let k = lum(part.colour) / base;
+                    part.colour = if k >= 1.0 { let w = ((k - 1.0) / k).min(1.0); t.map(|v| v + (1.0 - v) * w) } else { t.map(|v| v * k) };
+                }
+                s.colour = t;
+            } else {
+                let grey = |c: [f32; 3]| [(c[0] + c[1] + c[2]) / 3.0; 3];
+                s.colour = grey(s.colour);
+                for part in &mut s.parts {
+                    part.colour = grey(part.colour);
+                }
             }
-            s.colour = t;
-        } else if app.is_clear() {
-            let grey = |c: [f32; 3]| [(c[0] + c[1] + c[2]) / 3.0; 3];
-            s.colour = grey(s.colour);
-            for part in &mut s.parts {
-                part.colour = grey(part.colour);
+        };
+        if app.is_tinted() || app.is_clear() {
+            let t = app.is_tinted().then(|| self.tint_override.unwrap_or_else(|| self.tint()));
+            recolour(&mut s, t);
+            for inner in &mut s.inside {
+                recolour(inner, t);
             }
         }
         let n = accum.n;
         let nf = n as f32;
         let k = p.scale * place.scale;
         let centre = [nf / 2.0 + p.offset[0] * nf * place.scale + place.off[0], nf / 2.0 + p.offset[1] * nf * place.scale + place.off[1]];
-        let samples = if self.draft { 0 } else if n <= 1024 { 3 } else { 2 };
+        // (3 by 3 rays a pixel for a small icon, where every pixel shows; 2 by 2 for a big one, as smooth to the eye and
+        // twice as quick: clear glass, traced through many surfaces, is slow)
+        let samples = if self.draft { 0 } else if self.quick { 1 } else if n <= 384 { 3 } else { 2 };
         let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)] };
         let ground = solid::Image { n, pixels: (0..n * n).map(|i| [accum.c[0][i], accum.c[1][i], accum.c[2][i], accum.c[3][i]]).collect() };
+        let ground_key = hash_of(&[&|h| ground.pixels.iter().for_each(|p| p.map(f32::to_bits).hash(h))]);
         // (the same object on the same ground is the same picture: the editor draws the icon again for every change)
         let key = hash_of(&[
             &|h| layer.svg.hash(h),
             &|h| (s.colour.map(f32::to_bits), centre.map(f32::to_bits), view.unit.to_bits(), samples).hash(h),
-            &|h| ground.pixels.iter().for_each(|p| p.map(f32::to_bits).hash(h)),
+            &|h| ground_key.hash(h),
         ]);
         static KEPT: std::sync::Mutex<Vec<(u64, Arc<solid::Shot>)>> = std::sync::Mutex::new(Vec::new());
         let kept = KEPT.lock().unwrap().iter().find(|k| k.0 == key).map(|k| k.1.clone());
         let shot = kept.unwrap_or_else(|| {
-            let shot = Arc::new(solid::render(&s, &solid::Ground::new(&ground), &view));
+            // (the ground is kept too: while an object is turned it stays the same, and its blurred copy is slow to make)
+            static GROUNDS: std::sync::Mutex<Vec<(u64, Arc<solid::Ground>)>> = std::sync::Mutex::new(Vec::new());
+            let kept_ground = GROUNDS.lock().unwrap().iter().find(|g| g.0 == ground_key).map(|g| g.1.clone());
+            let ground = kept_ground.unwrap_or_else(|| {
+                let g = Arc::new(solid::Ground::new(&ground));
+                let mut all = GROUNDS.lock().unwrap();
+                if all.len() >= 4 {
+                    all.remove(0);
+                }
+                all.push((ground_key, g.clone()));
+                g
+            });
+            let shot = Arc::new(solid::render(&s, &ground, &view));
             let mut all = KEPT.lock().unwrap();
             if all.len() >= 24 {
                 all.remove(0);
             }
-            all.push((key, shot.clone()));
+            // (one given up half done is not kept)
+            if !shot.cut {
+                all.push((key, shot.clone()));
+            }
             shot
         });
         let out = &shot.image;
@@ -1872,7 +1902,9 @@ fn composite_any(accum: &mut Buf, mut layer: Buf, p: &Props, mask: Option<&[f32]
                 let (nx, ny) = (-nrm_x[i], -nrm_y[i]);
                 // (each colour is read only from its own plane)
                 let at = |k: usize, f: f32| behind.sample_plane(k, x as f32 + nx * bend * k2 * f, y as f32 + ny * bend * k2 * f);
-                let v = [at(0, 1.0 + 0.1 * tune.dispersion), at(1, 1.0), at(2, 1.0 - 0.1 * tune.dispersion), at(3, 1.0)];
+                // (a fringe asked for splits what is behind much more)
+                let split = 0.1 * tune.dispersion * (1.0 + 6.0 * g.fringe);
+                let v = [at(0, 1.0 + split), at(1, 1.0), at(2, 1.0 - split), at(3, 1.0)];
                 for k in 0..4 {
                     accum.c[k][i] = mix(accum.c[k][i], v[k], w);
                 }
@@ -1971,7 +2003,7 @@ fn composite_any(accum: &mut Buf, mut layer: Buf, p: &Props, mask: Option<&[f32]
         blur_grow(&mut near, n, 10.0 * unit.max(0.25), bb, room);
         // the fine line on the edge from the shape blurred a little, so that it is smooth along a curve (antialiased)
         let mut line = alpha.clone();
-        blur_grow(&mut line, n, ((1.6 + (0.55 - 1.6) * sharp01) * unit * tune.edge_width).max(0.6), bb, room);
+        let line_reach = blur_grow(&mut line, n, ((1.6 + (0.55 - 1.6) * sharp01) * unit * tune.edge_width).max(0.6), bb, room);
         for i in (bb.y0..bb.y1).flat_map(|y| y * n + bb.x0..y * n + bb.x1) {
             let a = alpha[i];
             if a <= 0.0 {
@@ -2015,6 +2047,53 @@ fn composite_any(accum: &mut Buf, mut layer: Buf, p: &Props, mask: Option<&[f32]
                 let lit = if da > 1e-4 && deepen > 1.0 { da * (lit / da).clamp(0.0, 1.0).powf(deepen) } else { lit };
                 let lit = (lit - da * dark).clamp(0.0, da);
                 accum.c[k][i] = mix(c0, lit, a.min(1.0));
+            }
+        }
+        // the exterior light (Icon Composer's "Exterior" specular): the same edge line again on the outer side of the edge,
+        // on what lies under the glass, so the edge is lit on both its sides
+        if g.exterior > 0.0 {
+            for i in (line_reach.y0..line_reach.y1).flat_map(|y| y * n + line_reach.x0..y * n + line_reach.x1) {
+                let a = alpha[i].min(1.0);
+                let da = accum.c[3][i];
+                if a >= 1.0 || da <= 0.0 || line[i] <= 0.0 {
+                    continue;
+                }
+                // (the blurred shape is 0.5 on the edge and falls outwards: a thin band just outside it)
+                let band = ((2.0 * line[i]).clamp(0.0, 1.0) * (1.0 - a)).powf(1.5);
+                let nd = nrm_x[i] * lx + nrm_y[i] * ly;
+                let spec = nd.max(0.0).powf(1.6) + (-nd).max(0.0).powf(2.4) * 0.65;
+                let light = (band * (0.15 + 0.55 * spec) * (0.55 + 1.3 * sharp01) * tune.edge_line * rim * g.exterior * 1.3).min(1.0);
+                for k in 0..3 {
+                    let c = accum.c[k][i];
+                    accum.c[k][i] = (c + (da - c) * light).clamp(0.0, da);
+                }
+            }
+        }
+    }
+
+    // the coloured fringe of a lens: along the edge the light splits, warm on the outer side of the edge and cool on its
+    // inner side, stronger where the edge faces the light
+    if glass && g.fringe > 0.0 {
+        let (lx, ly) = tune.light_dir();
+        let mut soft = alpha.clone();
+        let reach = blur_grow(&mut soft, n, (1.1 * unit).max(0.6), bb, room);
+        let normals = !nrm_x.is_empty();
+        let (warm, cool) = ([1.0f32, 0.32, 0.18], [0.22f32, 0.5, 1.0]);
+        for i in (reach.y0..reach.y1).flat_map(|y| y * n + reach.x0..y * n + reach.x1) {
+            let (v, da) = (soft[i], accum.c[3][i]);
+            if v <= 0.02 || v >= 0.98 || da <= 0.0 {
+                continue;
+            }
+            // (0.5 is the edge: the warm band lies outside it, the cool one inside)
+            let out = smooth((v - 0.08) / 0.3) * (1.0 - smooth((v - 0.42) / 0.16));
+            let inn = smooth((v - 0.5) / 0.14) * (1.0 - smooth((v - 0.72) / 0.22));
+            let facing = if normals { 0.55 + 0.45 * (nrm_x[i] * lx + nrm_y[i] * ly).max(0.0) } else { 0.8 };
+            let w_out = (out * g.fringe * facing * 0.65 * p.opacity).min(0.9);
+            let w_in = (inn * g.fringe * facing * 0.45 * p.opacity).min(0.9);
+            for k in 0..3 {
+                let c = accum.c[k][i];
+                let c = mix(c, da * warm[k], w_out);
+                accum.c[k][i] = mix(c, da * cool[k], w_in);
             }
         }
     }
@@ -2357,6 +2436,16 @@ fn for_each_doc(docs: &[IconDoc], tune: GlassTune, cpu: bool, sizes: Option<&'st
 
 /// Write the pictures of one icon into the themes of all the looks (a quick version of `build_theme`, for the live preview
 /// while editing), and tell the shell.
+/// Make the calling thread (and the threads it starts from now on, which take its priority) the last to get the processor:
+/// work done in the background that must not slow down what is being done by hand.
+pub fn lower_priority() {
+    // (on Linux the "niceness" is the thread's own, and a new thread is given its maker's)
+    unsafe {
+        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+        libc::setpriority(libc::PRIO_PROCESS, tid, 19);
+    }
+}
+
 pub fn build_one(doc: &IconDoc, tune: GlassTune, source: &str, notify: bool) -> Result<(), String> {
     // the other names of this icon that have no document of their own (none when the drawing they are links to has one:
     // they are that document's)
@@ -2833,7 +2922,7 @@ mod tests {
         let ids: Vec<u32> = doc.layers().iter().map(|l| l.id).collect();
         for (k, id) in ids.iter().enumerate() {
             let p = &mut doc.find_mut(*id).unwrap().props_mut().default;
-            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: if k == 0 { ShadowKind::Chromatic } else { ShadowKind::Neutral }, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3 };
+            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: if k == 0 { ShadowKind::Chromatic } else { ShadowKind::Neutral }, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0 };
             p.blend = if k == 2 { Blend::Overlay } else { Blend::Normal };
         }
         let group = doc.nodes[1].id;

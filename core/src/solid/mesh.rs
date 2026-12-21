@@ -84,6 +84,33 @@ impl Soup {
 }
 
 pub fn build(s: &Solid) -> Mesh {
+    let mut mesh = build_pieces(s);
+    // (moved and made bigger as a whole: the normals stay as they are, the scale being the same every way)
+    let k = if s.scale.is_finite() && s.scale > 0.01 { s.scale } else { 1.0 };
+    // (turned about its middle first, by the same roll, turn and tip as an object is turned in the world)
+    if s.spin != [0.0; 3] {
+        let [t, p, r] = s.spin.map(f32::to_radians);
+        let turn = |v: V| {
+            let v = [v[0] * r.cos() - v[1] * r.sin(), v[0] * r.sin() + v[1] * r.cos(), v[2]];
+            let v = [v[0] * t.cos() + v[2] * t.sin(), v[1], -v[0] * t.sin() + v[2] * t.cos()];
+            [v[0], v[1] * p.cos() - v[2] * p.sin(), v[1] * p.sin() + v[2] * p.cos()]
+        };
+        for t in &mut mesh.corners {
+            *t = t.map(turn);
+        }
+        for n in &mut mesh.normals {
+            *n = n.map(turn);
+        }
+    }
+    if k != 1.0 || s.at != [0.0; 3] {
+        for t in &mut mesh.corners {
+            *t = t.map(|p| add(mul(p, k), s.at));
+        }
+    }
+    mesh
+}
+
+fn build_pieces(s: &Solid) -> Mesh {
     let mut mesh = build_main(s);
     if s.parts.is_empty() {
         return mesh;

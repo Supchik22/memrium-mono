@@ -5,7 +5,7 @@
 //! Only a dedicated card is used, and only when the GPU preset (gpu.toml) would start a program on it now: an integrated one
 //! is slower at this than the processor's cores (Intel UHD of a 12450HX: 42 s for the whole theme, the processor 27 s, an
 //! RTX 3050 6 s). The decision is made once, when a program first draws an icon. `MEMRIUM_ICONS_CPU=1` keeps the drawing on
-//! the processor.
+//! the processor; `MEMRIUM_ICONS_ANY_GPU=1` takes any card (to compare the two).
 
 use super::*;
 use std::sync::OnceLock;
@@ -64,6 +64,10 @@ struct Params {
     hue_mix: f32,
     edge_dark: f32,
     inner_dark: f32,
+    exterior: f32,
+    fringe: f32,
+    // (the whole is a multiple of 16 bytes, as a uniform block is on the card)
+    _pad_end: [f32; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -87,9 +91,10 @@ enum Pass {
     Bevel,
     Specular,
     Pack,
+    Fringe,
 }
 
-const ENTRIES: [&str; 19] = ["zero", "copy", "place", "plate", "transform", "mask_mul", "blur", "blur_row", "hill", "bevel_slope", "glow", "shadow", "frost", "bend_behind", "inner_bend", "put_layer", "bevel", "specular", "pack"];
+const ENTRIES: [&str; 20] = ["zero", "copy", "place", "plate", "transform", "mask_mul", "blur", "blur_row", "hill", "bevel_slope", "glow", "shadow", "frost", "bend_behind", "inner_bend", "put_layer", "bevel", "specular", "pack", "fringe"];
 
 // the planes of a render: the layer being put on, two for the blur, the slope of the glass, the slope of the bevel, two for
 // what is blurred, then the pictures being drawn on (the icon, and one for each group drawn on its own inside another)
@@ -134,13 +139,15 @@ impl Gpu {
         // (Vulkan only: the dedicated card is reached through it, and asking for every backend loads the GL drivers too,
         // which takes longer than drawing a whole icon)
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
+        // (`MEMRIUM_ICONS_ANY_GPU=1`: any card, the integrated one too, to check the passes against the processor's)
+        let any = std::env::var_os("MEMRIUM_ICONS_ANY_GPU").is_some();
         // the dedicated card, when the preset would start a program there now (gpu.toml: on mains power by default)
-        if !crate::gpu::wants_discrete(crate::gpu::load_mode(), None, crate::gpu::on_ac()) {
+        if !any && !crate::gpu::wants_discrete(crate::gpu::load_mode(), None, crate::gpu::on_ac()) {
             return Err("the GPU preset keeps the dedicated card off now".into());
         }
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).map_err(|e| e.to_string())?;
         let info = adapter.get_info();
-        if info.device_type != wgpu::DeviceType::DiscreteGpu {
+        if !any && info.device_type != wgpu::DeviceType::DiscreteGpu {
             return Err(format!("no dedicated graphics card ({} is slower at this than the processor)", info.name));
         }
         let limits = adapter.limits();
@@ -307,7 +314,10 @@ impl Job {
             specular: g.specular,
             bend_out: nf * 0.11 * g.refraction,
             bend_in: nf * 0.05 * g.refraction * tune.inner_bend,
-            dispersion: tune.dispersion,
+            // (a fringe asked for splits what is behind much more)
+            dispersion: tune.dispersion * (1.0 + 6.0 * g.fringe),
+            exterior: g.exterior,
+            fringe: g.fringe,
             lx,
             ly,
             sharp01,
@@ -363,6 +373,10 @@ impl Job {
             self.blur(LAYER, B1, 10.0 * unit.max(0.25));
             self.blur(LAYER, B2, ((1.6 + (0.55 - 1.6) * sharp01) * unit * tune.edge_width).max(0.6));
             self.op(Pass::Specular, Params { src2: NRM, src3: B1, src4: B2, ..base });
+        }
+        if glass && g.fringe > 0.0 {
+            self.blur(LAYER, B1, (1.1 * unit).max(0.6));
+            self.op(Pass::Fringe, Params { src: B1, src2: NRM, flag: slope as u32, ..base });
         }
     }
 }

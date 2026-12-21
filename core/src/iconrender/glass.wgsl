@@ -62,6 +62,11 @@ struct Params {
     hue_mix: f32,
     edge_dark: f32,
     inner_dark: f32,
+    exterior: f32,
+    fringe: f32,
+    _pe0: f32,
+    _pe1: f32,
+    _pe2: f32,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -467,7 +472,7 @@ fn specular(@builtin(global_invocation_id) g: vec3<u32>) {
     if g.x >= n || g.y >= n { return; }
     let i = g.y * n + g.x;
     let a = planes[at(p.src, i)].w;
-    if a <= 0.0 { return; }
+    if a <= 0.0 && p.exterior <= 0.0 { return; }
     let nrm = planes[at(p.src2, i)].xy;
     // (none in a stroke thinner than the lens: an even rim and no soft light there, else the light is patches)
     let thick = planes[at(p.src2, i)].w;
@@ -512,7 +517,45 @@ fn specular(@builtin(global_invocation_id) g: vec3<u32>) {
         lit = base + vec3<f32>(da * (light + sheen));
     }
     lit = clamp(lit - vec3<f32>(da * dark), vec3<f32>(0.0), vec3<f32>(da));
-    planes[j] = vec4<f32>(mix(acc.rgb, lit, min(a, 1.0)), da);
+    var out = acc.rgb;
+    if a > 0.0 {
+        out = mix(acc.rgb, lit, min(a, 1.0));
+    }
+    // the exterior light: the same edge line again on the outer side of the edge, on what lies under the glass
+    let line = planes[at(p.src4, i)].w;
+    if p.exterior > 0.0 && a < 1.0 && da > 0.0 && line > 0.0 {
+        let band = spow(clamp(2.0 * line, 0.0, 1.0) * (1.0 - max(a, 0.0)), 1.5);
+        let spec_o = spow(max(nd, 0.0), 1.6) + spow(max(-nd, 0.0), 2.4) * 0.65;
+        let light_o = min(band * (0.15 + 0.55 * spec_o) * (0.55 + 1.3 * p.sharp01) * p.edge_line * p.rim * p.exterior * 1.3, 1.0);
+        out = clamp(out + (vec3<f32>(da) - out) * light_o, vec3<f32>(0.0), vec3<f32>(da));
+    }
+    planes[j] = vec4<f32>(out, da);
+}
+
+// the coloured fringe of a lens: warm on the outer side of the edge, cool on its inner side (src: the layer blurred a
+// little; src2: the slope, when flag is 1)
+@compute @workgroup_size(8, 8)
+fn fringe(@builtin(global_invocation_id) g: vec3<u32>) {
+    let n = p.n;
+    if g.x >= n || g.y >= n { return; }
+    let i = g.y * n + g.x;
+    let v = planes[at(p.src, i)].w;
+    let j = at(p.dst, i);
+    let acc = planes[j];
+    let da = acc.w;
+    if v <= 0.02 || v >= 0.98 || da <= 0.0 { return; }
+    let out = ease((v - 0.08) / 0.3) * (1.0 - ease((v - 0.42) / 0.16));
+    let inn = ease((v - 0.5) / 0.14) * (1.0 - ease((v - 0.72) / 0.22));
+    var facing = 0.8;
+    if p.flag != 0u {
+        let nrm = planes[at(p.src2, i)].xy;
+        facing = 0.55 + 0.45 * max(nrm.x * p.lx + nrm.y * p.ly, 0.0);
+    }
+    let w_out = min(out * p.fringe * facing * 0.65 * p.opacity, 0.9);
+    let w_in = min(inn * p.fringe * facing * 0.45 * p.opacity, 0.9);
+    var c = mix(acc.rgb, da * vec3<f32>(1.0, 0.32, 0.18), w_out);
+    c = mix(c, da * vec3<f32>(0.22, 0.5, 1.0), w_in);
+    planes[j] = vec4<f32>(c, da);
 }
 
 // Buf::to_image: straight alpha, 8 bits a channel

@@ -93,6 +93,40 @@ white layer a Dark patch with `fill` (the accent colour, a darker/lighter shade 
 opacity ~1. Layers that already have their own colours (a multicolour globe, an eye, a keyhole) need no patch. Always
 look at the Dark column of the preview before saving.
 
+## Lessons from Parakeet (the user's reading list, 2026-12-21)
+
+The user pointed to three posts by Parakeet (Louie Mantia, Luka Grafera): "The Shape of Apps", "Liquid Glass App Icons",
+"GrindLab" (parakeet.co/blog). What to apply:
+
+- **Basic shapes first.** "An app icon is only ever as good as its basic shapes": pick a strong, simple silhouette
+  (symmetry helps) before any glass. Judge it flat, at small size; effects never save a weak shape.
+- **The squircle is a canvas, not a container.** Prefer art that uses the whole plate (a board, a map, a landscape
+  printed on it) over a small logo dropped in the middle. An icon tells what the program does; a logo only names who made it.
+- **Things printed on the plate have no glass of their own.** A pattern that reaches the edge (a checker board, a grid,
+  stripes) goes in with `glass.enabled = false` and `Blend::Multiply` (darker marks) or `Blend::Screen` (lighter marks).
+  Then it tints the plate and the plate's rim light and edge shade still show over it. With its own glass every square
+  gets its own little rim, and an opaque pattern hides the plate's edge ("why doesn't the light cover the grid").
+  See `grids()` in `shell/examples/chess_variants.rs`.
+- **The background is the source of the refraction.** (GrindLab: a warm grid behind a glass coffee bean, "bending along
+  the edges of the subject".) Glass bends only what is behind it, so put a pattern with contrast behind the glass symbol
+  and make the symbol see-through enough to show it: `translucency` ~0.4, `refraction` 1.0, `blur` ~0.1, `specular` 1.0,
+  opacity ~0.9. Higher translucency loses the silhouette at the bottom (our translucency fades downward, as on OS 27).
+- **Hand-drawn light, little of it.** A facet softly lit (a white gradient clipped to the symbol, fading out, opacity ~0.6)
+  and one thin swipe of reflected light along the bottom edge (stroke ~4, opacity ~0.7) seat the object on the plate.
+  Hard-edged facet cuts look wrong. "A little bit of texture and shading goes a long way": low contrast.
+- **Refraction edges get jagged**: a small blur (5-10%) smooths them at the cost of crispness.
+- **Two edge settings of our own glass (2026-12-21, format MEMICON8):** `Glass.exterior` (0..1, "Exterior light" in the
+  editor) draws the edge light again on the OUTER side of the edge, on what lies under the glass, as Icon Composer's
+  "Exterior" specular; it needs `specular` > 0. `Glass.fringe` (0..1, "Coloured edge") is the lens's chromatic fringe:
+  a thin warm band outside the edge, a cool one inside, stronger facing the light, and what is behind split much more
+  in the refraction. Use fringe 0.3-0.6 on a clear lens or a see-through piece over a busy background; exterior 0.5-1 on
+  a glass symbol over a plain plate. `shell/examples/glass_edges.rs` draws both (and `diff` compares CPU and GPU:
+  `MEMRIUM_ICONS_CPU=1` vs `MEMRIUM_ICONS_ANY_GPU=1`, they agree within 1/255).
+- **Every look is tuned apart**: effects read differently on light and dark plates. Chromatic shadows suit light plates
+  and look too strong on dark ones: keep the Dark look's shadow Neutral (our default).
+- **Render big, scale down**: small sizes show aliasing; the theme is drawn per size from the vectors anyway, but check
+  the 32 px and 16 px pictures for mush.
+
 ## Gotchas
 
 - Clear and tinted looks recolour layers automatically, so use white or very light colours for the symbol and put the
@@ -143,3 +177,16 @@ plate, is the one chosen). Copy its way for every 3D icon:
   Without it the light look is a flat gradient (the dark look looked right only because of the black plate). Chromatic rim light
   and a soft shadow round the edge on every plate, in every look.
 - Dark look: `darken` is not needed for solids; the same object on the automatic black plate reads well.
+
+## Real glass and objects held in it (2026-12-21)
+
+`Material::Crystal` ("Clear glass" in the editor) is traced as glass is: Snell refraction in and out, Schlick Fresnel
+(the studio's soft boxes mirrored on it, more at a glancing angle, total reflection past the critical angle), colour taken
+by the way through (`density`, by its square), dispersion as three rays. The old `Glass` stays the frosted "milk" of the flat
+icons. `Solid::inside` holds other solids (paint in a jar, pencils in a glass, a ribbon in a marble) in the main object's
+space: they are traced in ONE scene with it, so the glass shows them bent and squeezed at its edges and one hides what it
+covers of another. Never draw contents as separate solid layers under or over a glass: each layer is traced alone and put
+on over the others (the lowest layer's top shows over the ones above it, the glass washes what is under it to milk).
+Several solids of different colours that touch (stacked layers) are one solid with `parts`, or `inside` items.
+A jar is ONE closed lathe line: the outside up, round the rim, the inside back down. `shell/examples/paint_3d.rs`:
+`glass_round`, designs 12 (jar of rainbow layers) and 16 (pencils in a glass), which the user liked ("сочні").
