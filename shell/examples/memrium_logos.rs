@@ -190,6 +190,7 @@ fn green(mut doc: IconDoc) -> IconDoc {
 }
 
 fn variants() -> Vec<(&'static str, Vec<L>)> {
+    const J: &str = "stroke='#FFFFFF' stroke-linejoin='round'";
     let m = "M112 396 V132 L256 300 L400 132 V396";
     vec![
         // 1: the M as it is now
@@ -448,6 +449,135 @@ fn variants() -> Vec<(&'static str, Vec<L>)> {
             ("body", cells(BODY, W), 0.97, glass(0.85, 0.25), "#FF7DB9"),
             ("wings", cells(WINGS, W), 0.6, glass(0.75, 0.4), "#B0306E"),
             ("eyes and stripe", cells(&[EYES, &[(5, 4, 1, 3)]].concat(), PINK), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 52: an M folded of paper
+        ("origami M", vec![
+            ("left fold", "<polygon points='100,120 170,150 256,256 256,340' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='16' stroke-linejoin='round'/>".into(), 0.6, glass(0.7, 0.4), "#9C2A62"),
+            ("right fold", "<polygon points='412,120 342,150 256,256 256,340' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='16' stroke-linejoin='round'/>".into(), 0.8, glass(0.8, 0.3), "#D9468E"),
+            ("legs", "<path d='M100 410 V120 L170 150 V410 Z M412 410 V120 L342 150 V410 Z' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='16' stroke-linejoin='round'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 53: two linked rings
+        ("rings", vec![
+            ("left ring", "<circle cx='196' cy='256' r='112' fill='none' stroke='#FFFFFF' stroke-width='44'/>".into(), 0.65, glass(0.75, 0.4), "#B0306E"),
+            ("right ring", "<circle cx='316' cy='256' r='112' fill='none' stroke='#FFFFFF' stroke-width='44'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 54: a memory chip with an M
+        ("chip", vec![
+            ("pins", stroke(&[180, 230, 282, 332].iter().map(|v| format!("M{v} 136 V84 M{v} 376 V428 M136 {v} H84 M376 {v} H428 ")).collect::<String>(), W, 24), 0.65, glass(0.7, 0.35), "#B0306E"),
+            ("chip", "<rect x='136' y='136' width='240' height='240' rx='44' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("M", stroke("M206 308 V204 L256 262 L306 204 V308", PINK, 30), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 55: a window with an M
+        ("window M", vec![
+            ("window", "<rect x='64' y='92' width='384' height='328' rx='60' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("buttons", "<path d='M102 146 a16 16 0 1 0 32 0 a16 16 0 1 0 -32 0 Z M146 146 a16 16 0 1 0 32 0 a16 16 0 1 0 -32 0 Z M190 146 a16 16 0 1 0 32 0 a16 16 0 1 0 -32 0 Z' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+            ("M", stroke("M176 366 V242 L256 318 L336 242 V366", PINK, 40), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 56: a pinwheel
+        ("pinwheel", (0..4).map(|k| {
+            let (op, dark) = [(0.97, "#FF8CC6"), (0.8, "#E0448F"), (0.62, "#B0306E"), (0.85, "#D9468E")][k];
+            (["blade 1", "blade 2", "blade 3", "blade 4"][k], format!("<path d='M256 256 V72 A92 92 0 0 1 256 256 Z' fill='#FFFFFF' transform='rotate({} 256 256)'/>", k * 90), op, glass(0.85, 0.3), dark)
+        }).collect()),
+        // 57: a bookmark with an M
+        ("bookmark", vec![
+            ("bookmark", format!("<path d='M146 64 H366 A30 30 0 0 1 396 94 V448 L256 352 L116 448 V94 A30 30 0 0 1 146 64 Z' fill='#FFFFFF' {J} stroke-width='20'/>"), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("M", stroke("M196 254 V150 L256 216 L316 150 V254", PINK, 34), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 58: an hourglass
+        ("hourglass", vec![
+            ("top", format!("<path d='M136 84 H376 L256 250 Z' fill='#FFFFFF' {J} stroke-width='30'/>"), 0.55, glass(0.7, 0.4), "#9C2A62"),
+            ("sand", format!("<path d='M256 262 L376 428 H136 Z' fill='#FFFFFF' {J} stroke-width='30'/>"), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+            ("bars", stroke("M100 66 H412 M100 446 H412", W, 30), 0.85, glass(0.8, 0.3), "#D9468E"),
+        ]),
+        // 59: a speech bubble
+        ("bubble", vec![
+            ("bubble", "<path d='M136 92 H376 A76 76 0 0 1 452 168 V300 A76 76 0 0 1 376 376 H236 L148 444 V376 H136 A76 76 0 0 1 60 300 V168 A76 76 0 0 1 136 92 Z' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("dots", "<path d='M146 234 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z M228 234 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z M310 234 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 60: a magnet
+        ("magnet", vec![
+            ("magnet", "<path d='M140 150 V260 A116 116 0 0 0 372 260 V150' fill='none' stroke='#FFFFFF' stroke-width='96'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("tips", "<path d='M92 76 H188 V146 H92 Z M324 76 H420 V146 H324 Z' fill='#FFFFFF'/>".into(), 0.6, glass(0.7, 0.4), "#9C2A62"),
+        ]),
+        // 61: a crown
+        ("crown", vec![
+            ("crown", format!("<polygon points='96,388 78,156 178,256 256,108 334,256 434,156 416,388' fill='#FFFFFF' {J} stroke-width='30'/>"), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("gems", "<path d='M154 330 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z M234 330 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z M314 330 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 62: a heart of jelly
+        ("heart", vec![
+            ("heart", "<path d='M256 440 C 120 348 58 270 58 188 A100 100 0 0 1 256 150 A100 100 0 0 1 454 188 C 454 270 392 348 256 440 Z' fill='#FFFFFF'/>".into(), 0.93, glass(0.9, 0.3), "#FF6FB0"),
+            ("glint", "<ellipse cx='150' cy='178' rx='44' ry='22' fill='#EC3F8C' transform='rotate(-36 150 178)'/>".into(), 0.35, detail(), "#FFC4DF"),
+        ]),
+        // 63: a lotus
+        ("lotus", vec![
+            ("sides", "<path d='M256 390 C 160 390 92 310 76 204 C 170 214 240 284 256 390 Z M256 390 C 352 390 420 310 436 204 C 342 214 272 284 256 390 Z' fill='#FFFFFF'/>".into(), 0.65, glass(0.75, 0.4), "#B0306E"),
+            ("middle", "<path d='M256 88 C 322 168 322 306 256 392 C 190 306 190 168 256 88 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 64: a tulip
+        ("tulip", vec![
+            ("stem and leaf", "<path d='M241 300 H271 V440 A15 15 0 0 1 241 440 Z M248 432 C 190 430 150 398 138 344 C 200 346 240 378 248 432 Z' fill='#FFFFFF'/>".into(), 0.65, glass(0.7, 0.4), "#9C2A62"),
+            ("flower", format!("<path d='M150 96 L204 154 L256 86 L308 154 L362 96 V222 A106 106 0 0 1 150 222 Z' fill='#FFFFFF' {J} stroke-width='22'/>"), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 65: a mushroom
+        ("mushroom", vec![
+            ("stem", "<path d='M196 262 H316 L334 414 A32 32 0 0 1 302 446 H210 A32 32 0 0 1 178 414 Z' fill='#FFFFFF'/>".into(), 0.7, glass(0.75, 0.35), "#B0306E"),
+            ("cap", format!("<path d='M72 272 A184 176 0 0 1 440 272 Z' fill='#FFFFFF' {J} stroke-width='24'/>"), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("spots", "<path d='M164 196 a30 30 0 1 0 60 0 a30 30 0 1 0 -60 0 Z M274 152 a22 22 0 1 0 44 0 a22 22 0 1 0 -44 0 Z M332 226 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0 Z' fill='#EC3F8C'/>".into(), 0.9, detail(), "#3A0A22"),
+        ]),
+        // 66: a rainbow of three arcs
+        ("arcs", vec![
+            ("outer", stroke("M66 390 A190 190 0 0 1 446 390", W, 44), 0.5, glass(0.65, 0.4), "#9C2A62"),
+            ("middle", stroke("M130 390 A126 126 0 0 1 382 390", W, 44), 0.75, glass(0.75, 0.35), "#D9468E"),
+            ("inner", stroke("M194 390 A62 62 0 0 1 318 390", W, 44), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 67: a circle of two halves
+        ("halves", vec![
+            ("dim half", "<path d='M256 66 A190 190 0 0 1 256 446 A95 95 0 0 0 256 256 A95 95 0 0 1 256 66 Z' fill='#FFFFFF'/>".into(), 0.55, glass(0.7, 0.4), "#9C2A62"),
+            ("bright half", "<path d='M256 66 A190 190 0 0 0 256 446 A95 95 0 0 0 256 256 A95 95 0 0 1 256 66 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 68: a keyhole
+        ("keyhole", vec![
+            ("disc", "<circle cx='256' cy='256' r='194' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("keyhole", "<path d='M256 132 A66 66 0 0 1 294 252 L322 380 H190 L218 252 A66 66 0 0 1 256 132 Z' fill='#EC3F8C' stroke='#EC3F8C' stroke-width='12' stroke-linejoin='round'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 69: an M with a drop over it
+        ("drop over M", vec![
+            ("M", stroke("M112 428 V244 L256 376 L400 244 V428", W, 58), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("drop", "<path d='M256 56 C 290 104 318 136 318 174 A62 62 0 0 1 194 174 C 194 136 222 104 256 56 Z' fill='#FFFFFF'/>".into(), 0.85, glass(0.85, 0.3), "#FFB3D6"),
+        ]),
+        // 70: four quarter circles
+        ("quarters", vec![
+            ("top left", "<path d='M96 96 H256 A160 160 0 0 1 96 256 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+            ("top right", "<path d='M416 96 V256 A160 160 0 0 1 256 96 Z' fill='#FFFFFF'/>".into(), 0.6, glass(0.7, 0.4), "#9C2A62"),
+            ("bottom left", "<path d='M96 416 V256 A160 160 0 0 1 256 416 Z' fill='#FFFFFF'/>".into(), 0.75, glass(0.8, 0.35), "#C23A7C"),
+            ("bottom right", "<path d='M416 416 H256 A160 160 0 0 1 416 256 Z' fill='#FFFFFF'/>".into(), 0.88, glass(0.85, 0.3), "#E0448F"),
+        ]),
+        // 71: an open book
+        ("book", vec![
+            ("left page", "<path d='M248 144 C 196 108 130 98 66 114 V396 C 130 380 196 388 248 424 Z' fill='#FFFFFF'/>".into(), 0.7, glass(0.75, 0.35), "#B0306E"),
+            ("right page", "<path d='M264 144 C 316 108 382 98 446 114 V396 C 382 380 316 388 264 424 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 72: a tag
+        ("tag", vec![
+            ("tag", format!("<path d='M92 230 V112 A20 20 0 0 1 112 92 H230 L420 282 A28 28 0 0 1 420 322 L322 420 A28 28 0 0 1 282 420 Z' fill='#FFFFFF' {J} stroke-width='24'/>"), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("hole", "<circle cx='176' cy='176' r='32' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 73: a bell
+        ("bell", vec![
+            ("clapper", "<circle cx='256' cy='412' r='38' fill='#FFFFFF'/>".into(), 0.7, glass(0.75, 0.35), "#B0306E"),
+            ("bell", format!("<path d='M256 62 A30 30 0 0 1 286 92 C 362 110 386 176 386 256 V322 L428 374 H84 L126 322 V256 C 126 176 150 110 226 92 A30 30 0 0 1 256 62 Z' fill='#FFFFFF' {J} stroke-width='16'/>"), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 74: three chevrons
+        ("chevrons", vec![
+            ("top", stroke("M100 120 L256 230 L412 120", W, 50), 0.5, glass(0.65, 0.4), "#9C2A62"),
+            ("middle", stroke("M100 210 L256 320 L412 210", W, 50), 0.75, glass(0.75, 0.35), "#D9468E"),
+            ("bottom", stroke("M100 300 L256 410 L412 300", W, 50), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 75: a comet
+        ("comet", vec![
+            ("tail", "<path d='M262 104 C 196 200 136 306 70 442 C 206 380 314 320 408 252 Z' fill='#FFFFFF'/>".into(), 0.5, glass(0.65, 0.45), "#9C2A62"),
+            ("head", "<circle cx='334' cy='178' r='100' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
         ]),
     ]
 }
