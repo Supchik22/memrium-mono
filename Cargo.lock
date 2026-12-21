@@ -3306,6 +3306,7 @@ dependencies = [
 name = "memrium-core"
 version = "0.1.0"
 dependencies = [
+ "biformis",
  "bytemuck",
  "bzip2",
  "chebrium",

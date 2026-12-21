@@ -465,7 +465,8 @@ fn main() {
     let only: Option<Vec<usize>> = std::env::var("ONLY").ok().map(|s| s.split(',').filter_map(|v| v.parse().ok()).collect());
     let mut r = Renderer::new();
     r.tune = GlassTune::load();
-    r.cpu = true;
+    // (`CARD=1`: the 3D objects' shadows may go to the dedicated card, as in the editor)
+    r.cpu = std::env::var_os("CARD").is_none();
     let docs: Vec<IconDoc> = designs().into_iter().enumerate().filter(|(i, _)| only.as_ref().is_none_or(|o| o.contains(&(i + 1)))).map(|(_, d)| d).collect();
     let n: u32 = std::env::var("N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     let (gap, cols) = (34u32, 4u32);

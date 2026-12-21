@@ -4,6 +4,7 @@
 //! The world: x to the right, y up, z to the viewer. An object fits a ball of radius 1; the ground is a plane behind it.
 
 mod mesh;
+mod shadow;
 mod trace;
 
 pub use mesh::{import, outlines};
@@ -237,7 +238,7 @@ mod tests {
     }
 
     fn view() -> View {
-        View { centre: [48.0, 48.0], unit: 34.0, samples: 1, plate: [0.0, 96.0] }
+        View { centre: [48.0, 48.0], unit: 34.0, samples: 1, plate: [0.0, 96.0], card: false }
     }
 
     #[test]

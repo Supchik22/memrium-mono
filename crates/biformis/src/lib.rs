@@ -127,6 +127,11 @@ impl Device {
         Gpu::all().into_iter().next().map(Device::Gpu)
     }
 
+    /// The dedicated graphics card, opening no other (an integrated one is often no faster than the processor).
+    pub fn dedicated() -> Option<Device> {
+        Gpu::dedicated().map(Device::Gpu)
+    }
+
     /// Every graphics card wgpu reaches, the fastest kind first.
     pub fn gpus() -> Vec<Device> {
         Gpu::all().into_iter().map(Device::Gpu).collect()

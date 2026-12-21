@@ -122,9 +122,24 @@ Result, read-back and parameter buffers are reused between calls of the same siz
 Run it: `cargo run --release -p biformis --example bvh <out-dir>`. Env: `W`, `H`, `TRIS` (thousands), `RUNS`.
 Run the tests: `cargo test --release -p biformis`; they run every kernel on every device found.
 
+## In use
+
+The shadows of the 3D objects in icons (`core/src/solid/shadow.rs`, 2026-12-21): how much of the studio's light reaches
+each point of the ground, through glass coloured, past solid things none. It replaced the per-point code of the tracer
+and is the only code for it now; on the processor it gives the very same numbers as that code did.
+
+| shadow of a glass jar, 256 px | 12 rays a light | 32 rays a light |
+|---|---|---|
+| processor, 12 threads | 8.9 ms | 21.2 ms |
+| RTX 3050 (dedicated) | 3.0 ms | 7.4 ms |
+| Intel UHD (integrated) | 18 ms | 52 ms |
+
+The card differs from the processor by at most 2e-7, and the 3D sample sheet (`paint_3d`, 512 px) comes out the same
+to the pixel. Only the dedicated card is used, by the GPU preset's rules, and only for shadows of 150k rays or more.
+
 ## Next
 
 - An explicit kept input (`device.keep(&slice)`) so a large scene is not hashed every call.
 - Writable buffers and atomics.
 - A persistent `Bound` input for scenes larger than a hash is worth.
-- Port `core/src/solid/trace.rs`'s `Scene::hit` (80% of the icon tracer's time) as the first real user.
+- The 3D icons' pixel pass (`trace.rs`: shading, the studio, glass with its bounces): the heaviest part of glass objects.

@@ -79,6 +79,15 @@ impl Gpu {
             .collect()
     }
 
+    /// The dedicated card, if there is one, reached through Vulkan alone (the other cards are not opened, and no GL driver is
+    /// loaded): what a program wants that uses a card only where it beats the processor.
+    pub fn dedicated() -> Option<Gpu> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
+        let adapter = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter().find(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)?;
+        let name = adapter.get_info().name;
+        Gpu::open(adapter).map_err(|e| eprintln!("biformis: {name} can not be used: {e}")).ok()
+    }
+
     fn open(adapter: wgpu::Adapter) -> Result<Gpu, String> {
         let info = adapter.get_info();
         let have = adapter.limits();

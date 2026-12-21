@@ -1314,7 +1314,7 @@ impl Renderer {
         // (3 by 3 rays a pixel for a small icon, where every pixel shows; 2 by 2 for a big one, as smooth to the eye and
         // twice as quick: clear glass, traced through many surfaces, is slow)
         let samples = if self.draft { 0 } else if self.quick { 1 } else if n <= 384 { 3 } else { 2 };
-        let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)] };
+        let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)], card: !self.cpu && !cfg!(test) };
         let ground = solid::Image { n, pixels: (0..n * n).map(|i| [accum.c[0][i], accum.c[1][i], accum.c[2][i], accum.c[3][i]]).collect() };
         let ground_key = hash_of(&[&|h| ground.pixels.iter().for_each(|p| p.map(f32::to_bits).hash(h))]);
         // (the same object on the same ground is the same picture: the editor draws the icon again for every change)

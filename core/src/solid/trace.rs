@@ -4,6 +4,7 @@
 //! ground, and has the red and blue edge of the desktop's glass.
 
 use super::mesh::{self, add, cross, dot, mul, sub, unit, Mesh, V};
+use super::shadow::kernel::noise;
 use super::{Material, Solid};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -103,16 +104,6 @@ fn smooth(lo: f32, hi: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// A number in 0 .. 1 that looks random, from a few others.
-fn noise(a: u32, b: u32, c: u32) -> f32 {
-    let mut h = a.wrapping_mul(0x9E3779B1) ^ b.wrapping_mul(0x85EBCA77) ^ c.wrapping_mul(0xC2B2AE3D);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2C1B3C6D);
-    h ^= h >> 12;
-    h = h.wrapping_mul(0x297A2D39);
-    h ^= h >> 15;
-    (h >> 8) as f32 / (1 << 24) as f32
-}
 
 /// The picture behind the object in linear light, sharp and blurred (for the rough materials).
 pub struct Ground {
@@ -185,6 +176,8 @@ pub struct View {
     pub samples: u32,
     /// nothing of the ground is taken from outside these pixels (the plate)
     pub plate: [f32; 2],
+    /// the shadow may be traced on the dedicated graphics card (when the GPU preset keeps it on)
+    pub card: bool,
 }
 
 // (far: next to no perspective, the parallel edges of an isometric drawing)
@@ -914,39 +907,63 @@ impl Scene<'_> {
         [0, 1, 2].map(|c| acc[c] + thr[c] * g[c])
     }
 
-    /// How much light from the studio reaches the ground at world point `g`, per colour (1 is all of it).
-    fn ground_light(&self, g: V, salt: u32, rays: u32) -> [f32; 3] {
-        // light through glass is only a little dimmed, and takes its colour (clear glass less)
-        let pass = |k: usize| {
-            let s = self.objects[k].solid;
+    /// How much light from the studio reaches the ground under the object, per colour (1 is all of it), on a grid of points
+    /// `step` pixels apart over `x0..x1, y0..y1`; each point fills its `step` by `step` square of `out`. The scene goes to
+    /// the kernel in `shadow.rs` as flat lists: every object's tree and triangles one after another.
+    /// `device`: where to trace it, else as `shadow::device` decides.
+    fn shadow(&self, out: &mut [[f32; 3]], (x0, x1, y0, y1): (usize, usize, usize, usize), step: usize, rays: u32, device: Option<&biformis::Device>) {
+        use super::shadow::kernel::{light, Node, Object, Setup, Tri};
+        use biformis::v3;
+        let n = self.ground.sharp.n;
+        let v = |p: V| v3(p[0], p[1], p[2]);
+        let (mut nodes, mut tris, mut objects) = (Vec::new(), Vec::new(), Vec::new());
+        for ob in &self.objects {
+            let t = &ob.tree;
+            let (first_node, first_tri) = (nodes.len() as u32, tris.len() as u32);
+            // light through glass is only a little dimmed, and takes its colour (clear glass less)
+            let s = ob.solid;
             let c = s.colour.map(to_linear);
-            match s.material {
+            let pass = match s.material {
                 Material::Crystal => c.map(|c| 0.7 + 0.25 * c),
                 m if m.clear() => c.map(|c| 0.35 + 0.5 * c),
                 _ => [0.0; 3],
-            }
+            };
+            objects.push(Object { root: if t.nodes.is_empty() { u32::MAX } else { first_node }, pass: v(pass) });
+            nodes.extend(t.nodes.iter().map(|nd| Node { lo: v(nd.lo), hi: v(nd.hi), at: nd.at + if nd.count == 0 { first_node } else { first_tri }, count: nd.count }));
+            tris.extend(t.mesh.corners.iter().map(|c| Tri { a: v(c[0]), b: v(c[1]), c: v(c[2]) }));
+        }
+        let (gx, gy) = (x0 / step * step, y0 / step * step);
+        let (cols, rows) = ((x1 - gx).div_ceil(step), (y1 - gy).div_ceil(step));
+        let setup = Setup {
+            turn_x: v(self.turn[0]),
+            turn_y: v(self.turn[1]),
+            turn_z: v(self.turn[2]),
+            key: v(self.studio.key),
+            top: v(self.studio.top),
+            centre_x: self.view.centre[0],
+            centre_y: self.view.centre[1],
+            unit: self.view.unit,
+            k: (EYE - GROUND) / EYE,
+            ground: GROUND,
+            n: n as u32,
+            x0: gx as u32,
+            y0: gy as u32,
+            cols: cols as u32,
+            step: step as u32,
+            rays,
+            objects: objects.len() as u32,
         };
-        let o = self.to_object(g);
-        let mut through = [0.0f32; 3];
-        let mut weight = 0.0;
-        // the two big boxes, and the open sky over the plate (what makes a contact shadow)
-        for (dir, spread, w) in [(self.studio.key, 0.38, 0.4), (self.studio.top, 0.5, 0.3), ([0.0, 0.0, 1.0], 0.9, 0.3)] {
-            let side = unit(cross(dir, if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] }));
-            let up = cross(side, dir);
-            for i in 0..rays {
-                // (an even spread of rays, turned by another angle at every point: no steps, and the grain is blurred away)
-                let r = ((i as f32 + noise(salt, 3, 5)) / rays as f32).sqrt() * spread;
-                let a = i as f32 * 2.399_963 + noise(salt, 0, 9) * std::f32::consts::TAU;
-                let d = unit(add(dir, add(mul(side, r * a.cos()), mul(up, r * a.sin()))));
-                let got = match self.hit(o, self.to_object(d)) {
-                    Some((k, _)) => pass(k),
-                    None => [1.0; 3],
-                };
-                through = [through[0] + got[0] * w, through[1] + got[1] * w, through[2] + got[2] * w];
-                weight += w;
+        let count = (cols * rows) as u32;
+        let device = device.unwrap_or_else(|| super::shadow::device(self.view.card, count as u64 * rays as u64 * 3));
+        let got = light::run(device, count, &nodes, &tris, &objects, &[setup]);
+        for (i, l) in got.into_iter().enumerate() {
+            let (x, y) = (gx + (i % cols) * step, gy + (i / cols) * step);
+            for dy in 0..step.min(n - y) {
+                for dx in 0..step.min(n - x) {
+                    out[(y + dy) * n + x + dx] = l;
+                }
             }
         }
-        through.map(|v| v / weight)
     }
 }
 
@@ -1102,22 +1119,10 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     let far = reach * 1.45;
     let ((sx0, sx1), (sy0, sy1)) = (span(view.centre[0], far), span(view.centre[1], far));
     let rays = if rough { 3 } else if view.samples == 1 { 12 } else { 32 };
-    let k = (EYE - GROUND) / EYE;
     let sstep = if rough && glassy { 8 } else if rough || n >= 256 { 4 } else { 2 };
-    each_row(&mut shadow, n, sy0, sy1, sstep, |y, row| {
-        if given_up() {
-            return;
-        }
-        for x in (sx0 / sstep * sstep..sx1).step_by(sstep) {
-            let g = [(x as f32 + 0.5 - view.centre[0]) / view.unit * k, (view.centre[1] - y as f32 - 0.5) / view.unit * k, GROUND];
-            let got = scene.ground_light(g, (y * n + x) as u32, rays);
-            for dy in 0..row.len() / n {
-                for dx in 0..sstep.min(n - x) {
-                    row[dy * n + x + dx] = got;
-                }
-            }
-        }
-    });
+    if !given_up() {
+        scene.shadow(&mut shadow, (sx0, sx1, sy0, sy1), sstep, rays, None);
+    }
     // (a few rays a pixel are grainy, and the shadow was worked out on a coarser grid: smoothed)
     let r = (n as f32 / 60.0).ceil().max(sstep as f32 * 1.5) as isize;
     // (a running sum along each line: the same box as adding up the 2r+1 pixels round each one, in a fraction of the time)
@@ -1220,6 +1225,45 @@ fn fringe(img: &mut Image, amount: f32, (x0, x1, y0, y1): (usize, usize, usize, 
             for c in 0..3 {
                 p[c] = (p[c] * (1.0 - 0.25 * amount * (red + blue).min(1.0)) + add[c] * amount * 1.1 * a).min(a);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shadow of a tinted glass jar with a ball in it: there, coloured by the glass, and the same on every real card
+    /// as on the processor (the one kernel in `shadow.rs`).
+    #[test]
+    fn the_shadow_is_the_same_on_the_processor_and_every_card() {
+        let n = 256;
+        let mut img = Image::new(n);
+        for p in img.pixels.iter_mut() {
+            *p = [0.8, 0.7, 0.6, 1.0];
+        }
+        let ground = Ground::new(&img);
+        let ball = Solid { colour: [0.1, 0.9, 0.2], at: [0.3, 0.0, 0.0], ..Solid::held(super::super::Form::Sphere) };
+        let solid = Solid { material: Material::Crystal, colour: [0.9, 0.5, 0.3], inside: vec![ball], ..Solid::of(super::super::Form::Cube) };
+        let view = View { centre: [128.0, 128.0], unit: 90.0, samples: 2, plate: [0.0, 256.0], card: false };
+        let studio = studio_for(solid.light);
+        let objects = std::iter::once(&solid).chain(solid.inside.iter()).map(|s| Obj { tree: tree_of(s), solid: s, ext: [0.0; 4] }).collect();
+        let scene = Scene { objects, solid: &solid, ground: &ground, studio: &studio, view, turn: rotation(&solid) };
+        let (area, step, rays) = ((20, 236, 30, 250), 2, 12);
+        let mut want = vec![[1.0f32; 3]; n * n];
+        scene.shadow(&mut want, area, step, rays, Some(&biformis::Device::cpu()));
+        let shaded = want.iter().filter(|p| p[0] < 0.95).count();
+        assert!(shaded > 2000, "there is a shadow: {shaded}");
+        // (the glass lets the light through in its own colour: red more than blue; the ball stops it)
+        assert!(want.iter().any(|p| p[0] > p[2] + 0.05 && p[0] < 0.95), "coloured by the glass");
+        // (glass lets most of the light through: its shadow is light, a little deeper where the ball is too)
+        let darkest = want.iter().map(|p| p[0] + p[1] + p[2]).fold(3.0, f32::min);
+        assert!(darkest > 2.0 && darkest < 2.8, "a glass's shadow is light: {darkest}");
+        for d in biformis::Device::gpus().into_iter().filter(|d| matches!(d, biformis::Device::Gpu(g) if !g.software())) {
+            let mut got = vec![[1.0f32; 3]; n * n];
+            scene.shadow(&mut got, area, step, rays, Some(&d));
+            let off = want.iter().zip(&got).filter(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 0.02)).count();
+            assert!(off * 1000 < n * n, "{}: {off} pixels differ", d.name());
         }
     }
 }

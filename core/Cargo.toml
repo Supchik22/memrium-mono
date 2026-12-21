@@ -22,6 +22,8 @@ zbus = "5"
 wgpu = { version = "25" }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
+# one kernel for the processor and the graphics card (the 3D objects' shadows, solid/shadow.rs)
+biformis = { path = "../crates/biformis" }
 # the shared thumbnail cache (~/.cache/thumbnails): MD5 file names, text fields in the PNG
 md-5 = "0.10"
 png = "0.17"
