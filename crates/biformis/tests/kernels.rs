@@ -425,6 +425,16 @@ fn methods_and_options() {
 
 #[biformis::module]
 mod edge {
+    /// shifts by an `i32` and by a `u32` (the card takes only a `u32` there)
+    #[kernel]
+    pub fn shifts(i: u32) -> i32 {
+        let a = i as i32 + 1;
+        let s = (i % 3) as i32;
+        let mut b = a << s;
+        b >>= s;
+        (b << 2u32) + (a >> s)
+    }
+
     /// an `Option` worked out by an `if` whose first branch is `None`, a typed `None`, `None::<T>`
     #[kernel]
     pub fn first_none(i: u32) -> u32 {
@@ -440,6 +450,11 @@ fn options_without_a_value_first() {
     for d in devices() {
         let got = edge::first_none::run(&d, 6);
         assert_eq!(got, vec![18, 13, 15, 18, 19, 11], "{}", d.name());
+        let want: Vec<i32> = (0..50u32).map(|i| {
+            let (a, s) = (i as i32 + 1, (i % 3) as i32);
+            (((a << s) >> s) << 2) + (a >> s)
+        }).collect();
+        assert_eq!(edge::shifts::run(&d, 50), want, "{}", d.name());
     }
 }
 

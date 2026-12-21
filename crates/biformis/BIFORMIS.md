@@ -27,7 +27,8 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
   of the same name with `KERNEL` (the WGSL) and `run(&device, n, args...) -> Vec<R>`.
 - The WGSL is made at build time from the kernel and everything it reaches: the module's structs, its constants and
   the functions it calls. naga checks it at the same time, so a kernel the card can't run is a compile error. The
-  error shows naga's message and the numbered WGSL.
+  error points at the Rust line the wrong WGSL line was made from, with naga's message in a line; a second error at
+  the kernel's name has naga's whole message and the numbered WGSL.
 - `Device::Cpu` calls the function for every index on all cores, in runs handed out in turn (64 to 1024 indices, at
   least 16 runs a thread, so the slow indices of a few runs do not keep the other threads waiting).
 - `Device::Gpu` is any card wgpu reaches: Vulkan, or OpenGL if Vulkan reaches none. It asks only for WebGPU's
@@ -86,7 +87,8 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
   - `break`, `continue`, `return`, and a tail expression.
   - `debug_assert!` is dropped.
 - **Expressions.**
-  - All the arithmetic, comparison, logic and bit operators (`!` on a number is `~`); `as` casts.
+  - All the arithmetic, comparison, logic and bit operators (`!` on a number is `~`; a shift by any integer, made a
+    `u32` for the card); `as` casts.
   - Fields, indexing, struct literals, `[0u32; N]` (zeroed arrays only), and a value `if` with plain branches (`select`).
   - `f32::{MAX, MIN, EPSILON, INFINITY, NEG_INFINITY}`, `u32::MAX`, `i32::{MIN, MAX}`, `std::f32::consts::*`.
   - `f32::from_bits`, `.to_bits()`, `slice.len()`.
@@ -184,7 +186,10 @@ only what that loop reads (the triangles' corners apart from their normals and c
 
 ## Next
 
-- An explicit kept input (`device.keep(&slice)`) so a large scene is not hashed every call.
-- Writable buffers and atomics.
-- A persistent `Bound` input for scenes larger than a hash is worth.
-- Errors from naga pointed at the Rust line, not only at the WGSL.
+Not done, by measurement: `device.keep` (a scene kept on the card without hashing) and an asynchronous `run`. On the 3D
+icons a call's sending and hashing is about 1 ms of 10-48 and reading back 0.4 ms; the rest is the kernel itself.
+
+- Writable buffers and atomics (histograms, light summed into a grid, particles).
+- The kernel's speed on the card itself, where the time goes: the walk's stack of 64 in each thread's own memory, the
+  workgroup size, rays of one group that part ways in glass.
+- A kept input (`device.keep`) for programs that do send the same large scene call after call.

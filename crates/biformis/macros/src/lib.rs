@@ -37,13 +37,21 @@ fn expand(m: &mut ItemMod) -> syn::Result<proc_macro2::TokenStream> {
     let mut extra = vec![];
     for k in &kernels {
         let name = &k.sig.ident;
-        let source = module.kernel(k)?;
+        let (source, spans) = module.kernel(k)?;
         if let Err(e) = wgsl::check(&source) {
             let numbered: String = source.lines().enumerate().map(|(n, l)| format!("{:4} | {l}\n", n + 1)).collect();
-            return Err(syn::Error::new(
+            // at the Rust the wrong line was made from, if it was made from any (else at the kernel's name)
+            let at = e.line.and_then(|l| spans.get(l - 1).copied().flatten());
+            let wgsl_line = e.line.map(|l| format!(" (line {l} of its WGSL)")).unwrap_or_default();
+            let mut err = syn::Error::new(
+                at.unwrap_or(name.span()),
+                format!("biformis: the graphics card does not take this{wgsl_line}: {}", e.short),
+            );
+            err.combine(syn::Error::new(
                 name.span(),
-                format!("biformis: the graphics-card form of `{name}` does not compile:\n{e}\n--- the WGSL made from it ---\n{numbered}"),
+                format!("biformis: the graphics-card form of `{name}` does not compile:\n{}\n--- the WGSL made from it ---\n{numbered}", e.full),
             ));
+            return Err(err);
         }
         // the arguments of `run`: the kernel's own, without the index
         let mut ins = vec![];

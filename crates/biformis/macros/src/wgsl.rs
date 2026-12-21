@@ -380,7 +380,10 @@ impl Module {
     }
 
     /// The whole WGSL module of one kernel: its buffers, the structs and constants, the functions it reaches, the entry.
-    pub fn kernel(&self, k: &ItemFn) -> R<String> {
+    /// The WGSL of a kernel, and for each of its lines the Rust it was made from (where there is such a line: a struct or
+    /// the entry point the macro writes has none).
+    pub fn kernel(&self, k: &ItemFn) -> R<(String, Vec<Option<proc_macro2::Span>>)> {
+        let mut spans = vec![];
         let sig = &k.sig;
         let mut args = sig.inputs.iter();
         let first = args.next();
@@ -455,7 +458,9 @@ impl Module {
                 continue;
             }
             let item = &self.fns[&f];
-            let (text, calls) = Fx::new(self).function(item, self.owners.get(&f).map(String::as_str), &bindings)?;
+            let (text, calls, at) = Fx::new(self).function(item, self.owners.get(&f).map(String::as_str), &bindings)?;
+            spans.resize(out.matches('\n').count(), None);
+            spans.extend(at.into_iter().map(Some));
             out += &text;
             todo.extend(calls);
         }
@@ -469,14 +474,33 @@ impl Module {
             pass.concat(),
             self.store(ret_ty, "biformis_r")?
         );
-        Ok(out)
+        spans.resize(out.matches('\n').count(), None);
+        Ok((out, spans))
     }
 }
 
+/// What naga found wrong with a WGSL module: its message, the message in a line, and the line it points at (from 1).
+pub struct Wrong {
+    pub full: String,
+    pub short: String,
+    pub line: Option<usize>,
+}
+
 /// naga's verdict on a WGSL module.
-pub fn check(src: &str) -> std::result::Result<(), String> {
-    let module = naga::front::wgsl::parse_str(src).map_err(|e| e.emit_to_string(src))?;
-    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).map_err(|e| e.emit_to_string(src))?;
+pub fn check(src: &str) -> std::result::Result<(), Wrong> {
+    let module = naga::front::wgsl::parse_str(src).map_err(|e| Wrong { full: e.emit_to_string(src), short: e.message().to_string(), line: e.location(src).map(|l| l.line_number as usize) })?;
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).map_err(|e| {
+        // (the innermost of the causes says the most: "expected selection argument types to match")
+        let mut short = e.as_inner().to_string();
+        let mut cause: Option<&dyn std::error::Error> = std::error::Error::source(e.as_inner());
+        while let Some(c) = cause {
+            short = c.to_string();
+            cause = c.source();
+        }
+        // (the last span is the innermost: the expression rather than the function)
+        let line = e.spans().filter_map(|(sp, _)| Some(sp.location(src).line_number)).filter(|&l| l > 0).last().map(|l| l as usize);
+        Wrong { full: e.emit_to_string(src), short, line }
+    })?;
     Ok(())
 }
 
@@ -504,6 +528,9 @@ struct Fx<'a> {
     /// the types of the values given to a `Tail::Assign`, innermost `let` last (the variable is typed by them)
     given: Vec<Vec<Option<String>>>,
     marks: usize,
+    /// the Rust being translated now, and the Rust of each line of `out`
+    at: proc_macro2::Span,
+    spans: Vec<proc_macro2::Span>,
 }
 
 /// What becomes of the value at the end of a block.
@@ -521,10 +548,11 @@ impl<'a> Fx<'a> {
         let mut used: HashSet<String> = m.fns.keys().map(|s| esc(s)).collect();
         used.extend(m.consts.iter().map(|c| esc(&c.ident.to_string())));
         used.extend(m.structs.iter().map(|s| esc(&s.name)));
-        Fx { m, out: String::new(), depth: 1, scopes: vec![HashMap::new()], used, bindings: HashMap::new(), calls: vec![], ret: None, given: vec![], marks: 0 }
+        Fx { m, out: String::new(), depth: 1, scopes: vec![HashMap::new()], used, bindings: HashMap::new(), calls: vec![], ret: None, given: vec![], marks: 0, at: proc_macro2::Span::call_site(), spans: vec![] }
     }
 
     fn line(&mut self, s: &str) {
+        self.spans.extend(std::iter::repeat_n(self.at, s.matches('\n').count() + 1));
         for _ in 0..self.depth {
             self.out += "    ";
         }
@@ -566,7 +594,7 @@ impl<'a> Fx<'a> {
         format!("/*biformis_mark_{}*/", self.marks)
     }
 
-    fn function(mut self, f: &ItemFn, owner: Option<&str>, bindings: &HashMap<String, Binding>) -> R<(String, Vec<String>)> {
+    fn function(mut self, f: &ItemFn, owner: Option<&str>, bindings: &HashMap<String, Binding>) -> R<(String, Vec<String>, Vec<proc_macro2::Span>)> {
         let sig = &f.sig;
         if !sig.generics.params.is_empty() {
             return bad(&sig.generics, "biformis: a kernel's function can not be generic");
@@ -637,7 +665,10 @@ impl<'a> Fx<'a> {
         let tail = if self.ret.is_some() { Tail::Return } else { Tail::Not };
         self.stmts(&f.block, &tail)?;
         let head = format!("fn {}({}){} {{\n", esc(&sig.ident.to_string()), params.join(", "), self.ret.as_ref().map(|r| format!(" -> {r}")).unwrap_or_default());
-        Ok((format!("{head}{}}}\n", self.out), self.calls))
+        let mut spans = vec![sig.ident.span()];
+        spans.append(&mut self.spans);
+        spans.push(f.block.brace_token.span.close());
+        Ok((format!("{head}{}}}\n", self.out), self.calls, spans))
     }
 
     /// The statements of a block, in the scope it opens (the braces are the caller's).
@@ -661,6 +692,13 @@ impl<'a> Fx<'a> {
     }
 
     fn stmt(&mut self, s: &Stmt, last: bool, tail: &Tail) -> R<()> {
+        let outer = std::mem::replace(&mut self.at, s.span());
+        let r = self.stmt_at(s, last, tail);
+        self.at = outer;
+        r
+    }
+
+    fn stmt_at(&mut self, s: &Stmt, last: bool, tail: &Tail) -> R<()> {
         match s {
             Stmt::Local(l) => self.local(l),
             Stmt::Item(i) => bad(i, "biformis: items inside a kernel's function have no graphics-card form; put them in the module"),
@@ -987,8 +1025,10 @@ impl<'a> Fx<'a> {
             }
             Expr::Binary(b) if assign_op(&b.op).is_some() => {
                 let (l, _) = self.expr(&b.left)?;
-                let (r, _) = self.expr(&b.right)?;
-                self.line(&format!("{l} {} {r};", assign_op(&b.op).unwrap()));
+                let (r, rt) = self.expr(&b.right)?;
+                let op = assign_op(&b.op).unwrap();
+                let r = if matches!(op, "<<=" | ">>=") { shift_by(r, rt.as_deref()) } else { r };
+                self.line(&format!("{l} {op} {r};"));
                 Ok(())
             }
             Expr::Return(r) => {
@@ -1170,12 +1210,13 @@ impl<'a> Fx<'a> {
                 let t = match op {
                     "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => Some("bool".to_string()),
                     "<<" | ">>" => lt,
-                    _ => match (lt, rt) {
+                    _ => match (lt, rt.clone()) {
                         (Some(a), _) if a.starts_with("vec") => Some(a),
                         (_, Some(b)) if b.starts_with("vec") => Some(b),
                         (a, b) => a.or(b),
                     },
                 };
+                let r = if matches!(op, "<<" | ">>") { shift_by(r, rt.as_deref()) } else { r };
                 (format!("({l} {op} {r})"), t)
             }
             Expr::Cast(c) => {
@@ -1682,6 +1723,11 @@ fn simple_if(i: &ExprIf) -> bool {
         None => false,
     };
     then_ok && else_ok
+}
+
+/// How far to shift: a `u32` on the card, whatever it is in Rust (which takes any integer there).
+fn shift_by(r: String, t: Option<&str>) -> String {
+    if t == Some("u32") { r } else { format!("u32({r})") }
 }
 
 /// `None`
