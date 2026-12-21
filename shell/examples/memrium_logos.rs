@@ -1,5 +1,6 @@
 //! Variants of the Memrium logo on its pink plate, for choosing one: `memrium_logos <sheet.png> [ONLY=k] [save]`.
-//! The sheet is numbered left to right, the default look above the dark one; `save` (with ONLY) keeps the chosen
+//! `FLAT=1` (or a folder for the SVGs): flat logos, white on black and black on white. `SCHEMES=1`: every symbol in
+//! seven colourings. The sheet is numbered left to right, the default look above the dark one; `save` (with ONLY) keeps the chosen
 //! one as the document `memrium` (the one there is moved to icons-backup first).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
 use memrium_de::iconrender::{GlassTune, Renderer};
@@ -26,6 +27,104 @@ const W: &str = "#FFFFFF";
 
 /// (name, svg body, opacity, glass, colour in the dark look or "" for its own)
 type L = (&'static str, String, f32, Glass, &'static str);
+
+/// A colouring of a logo: the plate, and what the white symbol and its pink details become.
+struct Scheme {
+    top: &'static str,
+    bottom: &'static str,
+    symbol: &'static str,
+    accent: &'static str,
+}
+
+const SCHEMES: &[Scheme] = &[
+    // pink, as now
+    Scheme { top: "#FF7DB9", bottom: "#EC3F8C", symbol: "#FFFFFF", accent: "#EC3F8C" },
+    // white plate, pink symbol
+    Scheme { top: "#FDFDFD", bottom: "#E4E6E4", symbol: "#EC3F8C", accent: "#FFFFFF" },
+    // one tone of pink
+    Scheme { top: "#FF7DB9", bottom: "#EC3F8C", symbol: "#FFC4DF", accent: "#C42F70" },
+    // black on pink
+    Scheme { top: "#FF7DB9", bottom: "#EC3F8C", symbol: "#1A1A1D", accent: "#FF7DB9" },
+    // black on white
+    Scheme { top: "#FDFDFD", bottom: "#E4E6E4", symbol: "#1A1A1D", accent: "#FFFFFF" },
+    // white on black
+    Scheme { top: "#2A2A2E", bottom: "#050506", symbol: "#FFFFFF", accent: "#1A1A1D" },
+    // colour: sunset to violet
+    Scheme { top: "#FFB347", bottom: "#8A3CFF", symbol: "#FFFFFF", accent: "#C04A9A" },
+];
+
+fn coloured(layers: &[L], sc: &Scheme) -> Vec<L> {
+    layers.iter().map(|(n, body, op, g, d)| (*n, body.replace(W, "#SYMBOL").replace(PINK, sc.accent).replace("#SYMBOL", sc.symbol), *op, *g, *d)).collect()
+}
+
+fn doc_in(layers: &[L], sc: &Scheme) -> IconDoc {
+    let mut doc = doc_of(&coloured(layers, sc));
+    doc.background.default.top = rgb(sc.top);
+    doc.background.default.bottom = rgb(sc.bottom);
+    doc
+}
+
+/// Every colour of a layer turned to the plate's, and every shape grown by a gap: drawn under the next layer, it
+/// cuts it free of the ones behind (a flat logo has no transparency to tell overlapping shapes apart).
+fn gap_of(body: &str, plate: &str, gap: u32) -> String {
+    let mut out = String::new();
+    for el in body.split_inclusive("/>") {
+        let mut e = el.to_string();
+        // every colour is the plate's
+        let mut k = 0;
+        while let Some(i) = e[k..].find("'#") {
+            let at = k + i + 1;
+            e.replace_range(at..at + 7, plate);
+            k = at + 7;
+        }
+        if let Some(i) = e.find("stroke-width='") {
+            let from = i + 14;
+            let to = from + e[from..].find('\'').unwrap();
+            let w: u32 = e[from..to].parse().unwrap();
+            e.replace_range(from..to, &(w + 2 * gap).to_string());
+        } else if let Some(i) = e.rfind("/>") {
+            e.insert_str(i, &format!(" stroke='{plate}' stroke-width='{}' stroke-linejoin='round'", 2 * gap));
+        }
+        out += &e;
+    }
+    out
+}
+
+/// A logo flat in two colours, as a plain SVG: `ink` shapes on a `plate` squircle, the details cut out, nothing
+/// see-through, no glass and no shadow (for print, a site, a sticker).
+fn flat_svg(layers: &[L], plate: &str, ink: &str) -> String {
+    // the squircle as a superellipse (|x|^5 + |y|^5 = 1), a hair inside the canvas
+    let mut d = String::new();
+    for k in 0..256 {
+        let t = k as f64 / 256.0 * std::f64::consts::TAU;
+        let (c, s) = (t.cos(), t.sin());
+        let x = 256.0 + 252.0 * c.signum() * c.abs().powf(0.4);
+        let y = 256.0 + 252.0 * s.signum() * s.abs().powf(0.4);
+        d += &format!("{}{x:.1} {y:.1} ", if k == 0 { "M" } else { "L" });
+    }
+    let mut out = format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><path d='{d}Z' fill='{plate}'/>");
+    for (k, (_, body, _, _, _)) in layers.iter().enumerate() {
+        // (a detail cut out in the plate's colour needs no gap of its own: it would only grow thick)
+        if k > 0 && body.contains(W) {
+            out += &gap_of(body, plate, 16);
+        }
+        out += &body.replace(W, "#INK000").replace(PINK, plate).replace("#INK000", ink);
+    }
+    out + "</svg>"
+}
+
+fn raster(svg: &str, n: u32) -> image::RgbaImage {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).unwrap();
+    let mut pm = resvg::tiny_skia::Pixmap::new(n, n).unwrap();
+    let k = n as f32 / 512.0;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
+    let mut img = image::RgbaImage::new(n, n);
+    for (p, q) in img.pixels_mut().zip(pm.pixels()) {
+        let c = q.demultiply();
+        *p = image::Rgba([c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    img
+}
 
 fn doc_of(layers: &[L]) -> IconDoc {
     let mut doc = IconDoc::new("memrium");
@@ -132,6 +231,44 @@ fn main() {
     let mut r = Renderer::new();
     r.tune = GlassTune::load();
     let all: Vec<_> = variants().into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == k + 1)).collect();
+    if std::env::var_os("FLAT").is_some() {
+        // white on black above, black on white below; six symbols a row (FLAT=<dir> also writes the SVGs there)
+        let n = 200u32;
+        let pad = 18i64;
+        let cell = n as i64 + pad;
+        let rows = (all.len() as i64 + 5) / 6;
+        let mut sheet = image::RgbaImage::from_pixel((cell * 6 + pad) as u32, (cell * rows * 2 + pad * 2) as u32, image::Rgba([132, 134, 140, 255]));
+        for (c, (plate, ink)) in [("#000000", "#FFFFFF"), ("#FFFFFF", "#000000")].iter().enumerate() {
+            for (j, (_, (_, layers))) in all.iter().enumerate() {
+                let svg = flat_svg(layers, plate, ink);
+                if let Ok(dir) = std::env::var("FLAT") {
+                    if dir != "1" {
+                        std::fs::create_dir_all(&dir).unwrap();
+                        std::fs::write(format!("{dir}/memrium-logo-{:02}-{}.svg", j + 1, if c == 0 { "white-on-black" } else { "black-on-white" }), &svg).unwrap();
+                    }
+                }
+                let img = raster(&svg, n);
+                let y = pad + c as i64 * (cell * rows + pad) + (j as i64 / 6) * cell;
+                image::imageops::overlay(&mut sheet, &img, pad + (j as i64 % 6) * cell, y);
+            }
+        }
+        sheet.save(&args[1]).unwrap();
+        return;
+    }
+    if std::env::var_os("SCHEMES").is_some() {
+        let n = 160u32;
+        let pad = 16i64;
+        let cell = n as i64 + pad;
+        let mut sheet = image::RgbaImage::from_pixel((cell * SCHEMES.len() as i64 + pad) as u32, (cell * all.len() as i64 + pad) as u32, image::Rgba([132, 134, 140, 255]));
+        for (j, (_, (_, layers))) in all.iter().enumerate() {
+            for (c, sc) in SCHEMES.iter().enumerate() {
+                let img = r.render(&doc_in(layers, sc), Appearance::Default, n);
+                image::imageops::overlay(&mut sheet, &img, pad + c as i64 * cell, pad + j as i64 * cell);
+            }
+        }
+        sheet.save(&args[1]).unwrap();
+        return;
+    }
     let n = 256u32;
     let pad = 24i64;
     let cols = all.len().min(6) as i64;
