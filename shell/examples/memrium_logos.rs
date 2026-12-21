@@ -222,6 +222,68 @@ fn variants() -> Vec<(&'static str, Vec<L>)> {
             ("planet", format!("<circle cx='256' cy='256' r='136' fill='{W}'/>"), 0.95, glass(0.9, 0.3), "#FF7DB9"),
             ("ring before", stroke("M440 222 C 400 262 300 312 200 340 C 120 362 84 352 72 330", W, 24), 0.85, glass(0.75, 0.3), "#E8509A"),
         ]),
+        // 13: a blob of jelly with a glint
+        ("blob", vec![
+            ("blob", format!("<path d='M256 64 C 366 62 448 142 442 252 C 436 366 376 448 252 446 C 128 444 68 362 70 250 C 72 140 150 66 256 64 Z' fill='{W}'/>"), 0.88, glass(0.85, 0.35), "#FF6FB0"),
+            ("glint", format!("<ellipse cx='188' cy='162' rx='64' ry='30' fill='{PINK}' transform='rotate(-28 188 162)'/>"), 0.35, detail(), "#FFC4DF"),
+        ]),
+        // 14: two drops, a big and a small one
+        ("twin drops", vec![
+            ("big drop", format!("<path d='M200 96 C 262 184 330 246 330 318 A130 130 0 0 1 70 318 C 70 246 138 184 200 96 Z' fill='{W}'/>"), 0.95, glass(0.85, 0.3), "#FF7DB9"),
+            ("small drop", format!("<path d='M362 196 C 400 250 442 290 442 334 A80 80 0 0 1 282 334 C 282 290 324 250 362 196 Z' fill='{W}'/>"), 0.7, glass(0.8, 0.4), "#C23A7C"),
+        ]),
+        // 15: a drop in a window
+        ("window drop", vec![
+            ("window", format!("<rect x='70' y='70' width='372' height='372' rx='112' fill='none' stroke='{W}' stroke-width='34'/>"), 0.6, glass(0.7, 0.35), "#B0306E"),
+            ("drop", format!("<path d='M256 132 C 302 200 356 248 356 304 A100 100 0 0 1 156 304 C 156 248 210 200 256 132 Z' fill='{W}'/>"), 0.97, glass(0.85, 0.25), "#FF7DB9"),
+        ]),
+        // 16: the pointer
+        ("pointer", vec![("pointer", format!("<polygon points='156,82 156,410 236,336 290,448 344,424 290,314 398,314' fill='{W}' stroke='{W}' stroke-width='34' stroke-linejoin='round'/>"), 0.97, glass(0.85, 0.25), "#FF7DB9")]),
+        // 17: an M in a hexagon
+        ("hexagon", vec![
+            ("hexagon", format!("<polygon points='256,58 428,158 428,354 256,454 84,354 84,158' fill='{W}' stroke='{W}' stroke-width='30' stroke-linejoin='round'/>"), 0.95, glass(0.85, 0.25), "#FF7DB9"),
+            ("M", stroke("M176 338 V190 L256 286 L336 190 V338", PINK, 50), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 18: a window and the dock under it
+        ("dock", vec![
+            ("window", format!("<rect x='118' y='62' width='276' height='168' rx='40' fill='{W}'/>"), 0.55, glass(0.7, 0.4), "#B0306E"),
+            ("dock", format!("<rect x='56' y='262' width='400' height='124' rx='62' fill='{W}'/>"), 0.97, glass(0.85, 0.25), "#FF7DB9"),
+            ("programs", format!("<path d='M126 324 a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0 Z M222 324 a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0 Z M318 324 a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0 Z' fill='{PINK}'/>"), 0.9, detail(), "#3A0A22"),
+        ]),
+        // 19: a sprout of two leaves
+        ("sprout", vec![
+            ("stem", stroke("M256 446 V258", W, 34), 0.8, glass(0.6, 0.3), "#C23A7C"),
+            ("left leaf", format!("<path d='M246 318 C 160 318 96 258 96 170 C 184 170 246 226 246 318 Z' fill='{W}'/>"), 0.72, glass(0.75, 0.35), "#D9468E"),
+            ("right leaf", format!("<path d='M266 262 C 266 168 330 92 424 92 C 424 194 360 262 266 262 Z' fill='{W}'/>"), 0.97, glass(0.85, 0.25), "#FF8CC6"),
+        ]),
+        // 20: two lenses overlapping
+        ("lens", vec![
+            ("left", format!("<circle cx='190' cy='256' r='146' fill='{W}'/>"), 0.55, glass(0.75, 0.4), "#B0306E"),
+            ("right", format!("<circle cx='322' cy='256' r='146' fill='{W}'/>"), 0.85, glass(0.85, 0.3), "#FF7DB9"),
+        ]),
+        // 21: a spark (the Super key's diamond, grown)
+        ("spark", vec![
+            ("spark", format!("<path d='M236 52 C 256 190 302 236 440 256 C 302 276 256 322 236 460 C 216 322 170 276 32 256 C 170 236 216 190 236 52 Z' fill='{W}'/>"), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("small spark", format!("<path d='M400 58 C 406 100 420 112 462 118 C 420 124 406 136 400 178 C 394 136 380 124 338 118 C 380 112 394 100 400 58 Z' fill='{W}'/>"), 0.75, glass(0.8, 0.35), "#C23A7C"),
+        ]),
+        // 22: two peaks
+        ("peaks", vec![
+            ("far peak", format!("<polygon points='206,118 368,398 44,398' fill='{W}' stroke='{W}' stroke-width='44' stroke-linejoin='round'/>"), 0.55, glass(0.7, 0.4), "#B0306E"),
+            ("near peak", format!("<polygon points='334,186 468,398 200,398' fill='{W}' stroke='{W}' stroke-width='44' stroke-linejoin='round'/>"), 0.97, glass(0.85, 0.25), "#FF7DB9"),
+        ]),
+        // 23: programs in a grid, one of them round
+        ("grid", vec![
+            ("first", format!("<rect x='72' y='72' width='168' height='168' rx='48' fill='{W}'/>"), 0.97, glass(0.85, 0.25), "#FF8CC6"),
+            ("fourth", format!("<rect x='272' y='272' width='168' height='168' rx='48' fill='{W}'/>"), 0.97, glass(0.85, 0.25), "#FF7DB9"),
+            ("round one", format!("<circle cx='356' cy='156' r='84' fill='{W}'/>"), 0.7, glass(0.8, 0.35), "#E8509A"),
+            ("third", format!("<rect x='72' y='272' width='168' height='168' rx='48' fill='{W}'/>"), 0.6, glass(0.7, 0.4), "#B0306E"),
+        ]),
+        // 24: pebbles in balance
+        ("pebbles", vec![
+            ("bottom", format!("<ellipse cx='256' cy='378' rx='176' ry='72' fill='{W}'/>"), 0.6, glass(0.7, 0.4), "#B0306E"),
+            ("middle", format!("<ellipse cx='246' cy='264' rx='124' ry='56' fill='{W}'/>"), 0.8, glass(0.8, 0.3), "#E0448F"),
+            ("top", format!("<ellipse cx='264' cy='166' rx='78' ry='42' fill='{W}'/>"), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
     ]
 }
 
@@ -230,7 +292,9 @@ fn main() {
     let only: Option<usize> = std::env::var("ONLY").ok().and_then(|v| v.parse().ok());
     let mut r = Renderer::new();
     r.tune = GlassTune::load();
-    let all: Vec<_> = variants().into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == k + 1)).collect();
+    // (FROM=13: only the variants from the 13th on)
+    let from: usize = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let all: Vec<_> = variants().into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == k + 1) && k + 1 >= from).collect();
     if std::env::var_os("FLAT").is_some() {
         // white on black above, black on white below; six symbols a row (FLAT=<dir> also writes the SVGs there)
         let n = 200u32;
@@ -244,7 +308,7 @@ fn main() {
                 if let Ok(dir) = std::env::var("FLAT") {
                     if dir != "1" {
                         std::fs::create_dir_all(&dir).unwrap();
-                        std::fs::write(format!("{dir}/memrium-logo-{:02}-{}.svg", j + 1, if c == 0 { "white-on-black" } else { "black-on-white" }), &svg).unwrap();
+                        std::fs::write(format!("{dir}/memrium-logo-{:02}-{}.svg", all[j].0 + 1, if c == 0 { "white-on-black" } else { "black-on-white" }), &svg).unwrap();
                     }
                 }
                 let img = raster(&svg, n);
