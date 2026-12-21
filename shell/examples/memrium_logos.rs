@@ -284,6 +284,134 @@ fn variants() -> Vec<(&'static str, Vec<L>)> {
             ("middle", format!("<ellipse cx='246' cy='264' rx='124' ry='56' fill='{W}'/>"), 0.8, glass(0.8, 0.3), "#E0448F"),
             ("top", format!("<ellipse cx='264' cy='166' rx='78' ry='42' fill='{W}'/>"), 0.97, glass(0.9, 0.25), "#FF8CC6"),
         ]),
+        // 25: a planet in its orbit with a moon
+        ("orbit", vec![
+            ("orbit", "<circle cx='256' cy='256' r='172' fill='none' stroke='#FFFFFF' stroke-width='30'/>".into(), 0.55, glass(0.7, 0.4), "#9C2A62"),
+            ("planet", "<circle cx='256' cy='256' r='94' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("moon", "<circle cx='378' cy='134' r='42' fill='#FFFFFF'/>".into(), 0.9, glass(0.85, 0.3), "#FFB3D6"),
+        ]),
+        // 26: a crescent and a spark
+        ("crescent", vec![
+            ("crescent", "<path d='M286 62 A196 196 0 1 0 450 330 A150 150 0 1 1 286 62 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+            ("spark", "<path d='M380 120 C 386 162 400 174 442 180 C 400 186 386 198 380 240 C 374 198 360 186 318 180 C 360 174 374 162 380 120 Z' fill='#FFFFFF'/>".into(), 0.8, glass(0.8, 0.3), "#FFB3D6"),
+        ]),
+        // 27: an M of pills
+        ("pill M", vec![
+            ("middle", stroke("M150 166 L256 300 L362 166", W, 72), 0.65, glass(0.7, 0.4), "#B0306E"),
+            ("sides", "<path d='M88 158 A39 39 0 0 1 166 158 V362 A39 39 0 0 1 88 362 Z M346 158 A39 39 0 0 1 424 158 V362 A39 39 0 0 1 346 362 Z' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 28: squircles inside each other
+        ("nested", vec![
+            ("outer", "<rect x='56' y='56' width='400' height='400' rx='132' fill='#FFFFFF'/>".into(), 0.38, glass(0.6, 0.45), "#6E1C45"),
+            ("middle", "<rect x='118' y='118' width='276' height='276' rx='92' fill='#FFFFFF'/>".into(), 0.66, glass(0.75, 0.35), "#B0306E"),
+            ("inner", "<rect x='180' y='180' width='152' height='152' rx='52' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 29: a jelly bean
+        ("jelly bean", vec![
+            ("bean", "<path d='M146 136 C 228 76 384 106 414 200 C 444 300 384 424 270 404 C 216 394 222 330 168 330 C 86 330 64 196 146 136 Z' fill='#FFFFFF'/>".into(), 0.9, glass(0.9, 0.35), "#FF6FB0"),
+            ("glint", "<ellipse cx='210' cy='158' rx='56' ry='24' fill='#EC3F8C' transform='rotate(-18 210 158)'/>".into(), 0.35, detail(), "#FFC4DF"),
+        ]),
+        // 30: three waves
+        ("waves", vec![
+            ("far", stroke("M64 176 C 128 120 192 232 256 176 C 320 120 384 232 448 176", W, 40), 0.5, glass(0.6, 0.4), "#9C2A62"),
+            ("middle", stroke("M64 256 C 128 200 192 312 256 256 C 320 200 384 312 448 256", W, 40), 0.75, glass(0.75, 0.35), "#D9468E"),
+            ("near", stroke("M64 336 C 128 280 192 392 256 336 C 320 280 384 392 448 336", W, 40), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 31: a leaf
+        ("leaf", vec![
+            ("leaf", "<path d='M104 408 C 104 222 226 100 424 90 C 424 290 302 408 104 408 Z' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("vein", stroke("M138 374 C 218 294 298 214 384 128", PINK, 16), 0.9, detail(), "#3A0A22"),
+        ]),
+        // 32: a spiral
+        ("spiral", vec![("spiral", stroke("M256 256 a30 30 0 0 1 60 0 a60 60 0 0 1 -120 0 a90 90 0 0 1 180 0 a120 120 0 0 1 -240 0 a150 150 0 0 1 300 0", W, 34), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
+        // 33: the Super key: a key cap with the diamond
+        ("key cap", vec![
+            ("cap", "<rect x='88' y='88' width='336' height='336' rx='84' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("diamond", "<polygon points='256,168 344,256 256,344 168,256' fill='#EC3F8C' stroke='#EC3F8C' stroke-width='26' stroke-linejoin='round'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 34: a sun
+        ("sun", vec![
+            ("rays", stroke(&(0..8).map(|k| { let a = k as f64 * std::f64::consts::FRAC_PI_4; format!("M{:.0} {:.0} L{:.0} {:.0} ", 256.0 + 146.0 * a.cos(), 256.0 + 146.0 * a.sin(), 256.0 + 204.0 * a.cos(), 256.0 + 204.0 * a.sin()) }).collect::<String>(), W, 36), 0.72, glass(0.7, 0.35), "#C23A7C"),
+            ("sun", "<circle cx='256' cy='256' r='104' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 35: a cloud
+        ("cloud", vec![("cloud", "<path d='M146 388 A92 92 0 0 1 136 206 A124 124 0 0 1 366 172 A108 108 0 0 1 372 388 Z' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.3), "#FF7DB9")]),
+        // 36: a snowflake (a crystal)
+        ("snowflake", vec![("flake", stroke(&(0..6).map(|k| { let a = k as f64 * std::f64::consts::PI / 3.0 - std::f64::consts::FRAC_PI_2; let p = |r: f64, da: f64| (256.0 + r * (a + da).cos(), 256.0 + r * (a + da).sin()); let (x, y) = p(196.0, 0.0); let (bx, by) = p(120.0, 0.0); let (l, m) = p(160.0, -0.32); let (q, t) = p(160.0, 0.32); format!("M256 256 L{x:.0} {y:.0} M{bx:.0} {by:.0} L{l:.0} {m:.0} M{bx:.0} {by:.0} L{q:.0} {t:.0} ") }).collect::<String>(), W, 30), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
+        // 37: an M of pixels
+        ("pixel M", vec![("pixels", {
+            let rows = ["X...X", "XX.XX", "X.X.X", "X...X", "X...X"];
+            let mut d = String::new();
+            for (r, row) in rows.iter().enumerate() {
+                for (c, ch) in row.chars().enumerate() {
+                    if ch == 'X' {
+                        let (x, y) = (86 + c as i32 * 70, 86 + r as i32 * 70);
+                        d += &format!("M{} {y} H{} A14 14 0 0 1 {} {} V{} A14 14 0 0 1 {} {} H{} A14 14 0 0 1 {x} {} V{} A14 14 0 0 1 {} {y} Z ", x + 14, x + 46, x + 60, y + 14, y + 46, x + 46, y + 60, x + 14, y + 46, y + 14, x + 14);
+                    }
+                }
+            }
+            format!("<path d='{d}' fill='#FFFFFF'/>")
+        }, 0.97, glass(0.85, 0.25), "#FF7DB9")]),
+        // 38: a glass cube
+        ("cube", vec![
+            ("left", "<polygon points='92,166 256,260 256,446 92,352' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='24' stroke-linejoin='round'/>".into(), 0.6, glass(0.7, 0.4), "#9C2A62"),
+            ("right", "<polygon points='256,260 420,166 420,352 256,446' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='24' stroke-linejoin='round'/>".into(), 0.8, glass(0.8, 0.3), "#D9468E"),
+            ("top", "<polygon points='256,70 420,166 256,260 92,166' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='24' stroke-linejoin='round'/>".into(), 0.97, glass(0.9, 0.25), "#FF8CC6"),
+        ]),
+        // 39: a prism splitting a beam
+        ("prism", vec![
+            ("beams", stroke("M36 322 L196 262 M318 250 L476 176 M318 262 L476 256 M318 274 L476 336", W, 24), 0.75, glass(0.6, 0.3), "#C23A7C"),
+            ("prism", "<polygon points='256,92 414,372 98,372' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='34' stroke-linejoin='round'/>".into(), 0.92, glass(0.9, 0.3), "#FF7DB9"),
+        ]),
+        // 40: a small m in a circle
+        ("circle m", vec![
+            ("circle", "<circle cx='256' cy='256' r='194' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("m", stroke("M160 344 V256 A48 48 0 0 1 256 256 V344 M256 256 A48 48 0 0 1 352 256 V344", PINK, 40), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 41: an eye
+        ("eye", vec![
+            ("eye", "<path d='M52 256 C 146 124 366 124 460 256 C 366 388 146 388 52 256 Z' fill='#FFFFFF'/>".into(), 0.92, glass(0.9, 0.3), "#FF7DB9"),
+            ("iris", "<circle cx='256' cy='256' r='86' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+            ("glint", "<circle cx='288' cy='224' r='24' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.2), "#FFC4DF"),
+        ]),
+        // 42: a butterfly
+        ("butterfly", vec![
+            ("lower left", "<ellipse cx='194' cy='336' rx='66' ry='86' fill='#FFFFFF' transform='rotate(25 194 336)'/>".into(), 0.65, glass(0.75, 0.35), "#B0306E"),
+            ("lower right", "<ellipse cx='318' cy='336' rx='66' ry='86' fill='#FFFFFF' transform='rotate(-25 318 336)'/>".into(), 0.65, glass(0.75, 0.35), "#B0306E"),
+            ("upper left", "<ellipse cx='176' cy='192' rx='96' ry='122' fill='#FFFFFF' transform='rotate(-32 176 192)'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("upper right", "<ellipse cx='336' cy='192' rx='96' ry='122' fill='#FFFFFF' transform='rotate(32 336 192)'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 43: a flower
+        ("flower", vec![
+            ("petals", format!("<path d='{}' fill='#FFFFFF'/>", (0..5).map(|k| { let a = k as f64 * std::f64::consts::TAU / 5.0 - std::f64::consts::FRAC_PI_2; let (x, y) = (256.0 + 116.0 * a.cos(), 256.0 + 116.0 * a.sin()); format!("M{:.0} {y:.0} a84 84 0 1 0 168 0 a84 84 0 1 0 -168 0 Z ", x - 84.0) }).collect::<String>()), 0.9, glass(0.85, 0.3), "#FF7DB9"),
+            ("middle", "<circle cx='256' cy='256' r='60' fill='#EC3F8C'/>".into(), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 44: a star with soft points
+        ("star", vec![("star", format!("<polygon points='{}' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='44' stroke-linejoin='round'/>", (0..10).map(|k| { let a = k as f64 * std::f64::consts::PI / 5.0 - std::f64::consts::FRAC_PI_2; let r = if k % 2 == 0 { 188.0 } else { 86.0 }; format!("{:.0},{:.0} ", 256.0 + r * a.cos(), 272.0 + r * a.sin()) }).collect::<String>()), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
+        // 45: an M on a shield
+        ("shield", vec![
+            ("shield", "<path d='M256 56 L424 118 V250 C 424 352 352 424 256 458 C 160 424 88 352 88 250 V118 Z' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='20' stroke-linejoin='round'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("M", stroke("M180 334 V200 L256 290 L332 200 V334", PINK, 44), 0.95, detail(), "#3A0A22"),
+        ]),
+        // 46: a bolt
+        ("bolt", vec![("bolt", "<polygon points='296,48 118,292 238,292 206,464 396,206 274,206' fill='#FFFFFF' stroke='#FFFFFF' stroke-width='22' stroke-linejoin='round'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
+        // 47: a seed
+        ("seed", vec![
+            ("seed", "<ellipse cx='256' cy='256' rx='118' ry='196' fill='#FFFFFF' transform='rotate(38 256 256)'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("line", stroke("M162 376 C 230 300 290 220 350 136", PINK, 18), 0.9, detail(), "#3A0A22"),
+        ]),
+        // 48: a window with tabs
+        ("tabs", vec![
+            ("tabs behind", "<path d='M64 196 V120 A32 32 0 0 1 96 88 H178 A32 32 0 0 1 210 120 V196 Z M224 196 V120 A32 32 0 0 1 256 88 H338 A32 32 0 0 1 370 120 V196 Z' fill='#FFFFFF'/>".into(), 0.55, glass(0.7, 0.4), "#9C2A62"),
+            ("window", "<rect x='64' y='160' width='384' height='272' rx='44' fill='#FFFFFF'/>".into(), 0.97, glass(0.9, 0.25), "#FF7DB9"),
+        ]),
+        // 49: a feather
+        ("feather", vec![
+            ("feather", "<path d='M412 66 C 266 84 152 218 140 378 L118 446 L164 422 C 326 410 430 258 412 66 Z' fill='#FFFFFF'/>".into(), 0.95, glass(0.9, 0.25), "#FF7DB9"),
+            ("shaft", stroke("M142 420 C 232 302 302 202 386 104", PINK, 14), 0.9, detail(), "#3A0A22"),
+        ]),
+        // 50: an M of dots
+        ("dot M", vec![("dots", format!("<path d='{}' fill='#FFFFFF'/>", [(124, 388), (124, 300), (124, 212), (124, 124), (190, 202), (256, 280), (322, 202), (388, 124), (388, 212), (388, 300), (388, 388)].iter().map(|(x, y)| format!("M{} {y} a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0 Z ", x - 34)).collect::<String>()), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
     ]
 }
 
