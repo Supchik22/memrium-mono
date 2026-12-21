@@ -3868,6 +3868,10 @@ impl App for Composer {
             // smaller (shown stretched to the stage: soft while it turns, sharp once it is let go)
             let mut rough_scale = 1.0f32;
             let mut rough_samples = 0u32;
+            // (the time of the rough pictures, an average of the last few: one slow picture, the processor busy with
+            // something else for a moment, does not make the next ones rough)
+            let mut rough_ms = 0.0f32;
+            let mut rough_seen = 0u32;
             // (the last rough picture was as careful as the final one: once let go, there is nothing more to draw)
             let mut rough_full = false;
             // requests that arrived while the six looks were being drawn
@@ -3925,15 +3929,19 @@ impl App for Composer {
                     let img = renderer.render(&job.doc, job.look, n);
                     if job.draft {
                         let aim: f32 = if solid::on_card() { 110.0 } else { 30.0 };
-                        let ms = since.elapsed().as_secs_f32() * 1000.0;
+                        let this = since.elapsed().as_secs_f32() * 1000.0;
+                        rough_ms = if rough_seen == 0 { this } else { rough_ms * 0.6 + this * 0.4 };
+                        rough_seen += 1;
+                        let ms = rough_ms;
                         let full = Renderer::full_samples(job.n as usize);
                         // (a stage made bigger has fewer rays at the most)
                         rough_samples = rough_samples.min(full);
+                        let before = (rough_samples, rough_scale);
                         rough_full = n == job.n && rough_samples >= full;
                         // (how much longer the next step takes, measured: much of a picture is not the rays)
                         let grows = |s: u32| [1.4, 1.5, 1.8].get(s as usize).copied().unwrap_or(2.0);
                         if std::env::var_os("MEMRIUM_ICONS_DRAFT_LOG").is_some() {
-                            eprintln!("[icons] turning: {n} of {} px, {} rays a side, {ms:.0} ms", job.n, rough_samples);
+                            eprintln!("[icons] turning: {n} of {} px, {} rays a side, {this:.0} ms (on average {ms:.0})", job.n, rough_samples);
                         }
                         if ms > aim * 1.25 && rough_samples > 0 {
                             rough_samples -= 1;
@@ -3943,6 +3951,12 @@ impl App for Composer {
                             rough_scale = (rough_scale * 0.5 + want * 0.5).clamp(0.3, 1.0);
                         } else if rough_samples < full && ms * grows(rough_samples) < aim * 0.95 {
                             rough_samples += 1;
+                        }
+                        // (each way of drawing is judged by two pictures of its own at least)
+                        if rough_seen < 2 {
+                            (rough_samples, rough_scale) = before;
+                        } else if (rough_samples, rough_scale) != before {
+                            rough_seen = 0;
                         }
                     } else {
                         rough_full = false;

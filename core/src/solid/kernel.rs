@@ -882,6 +882,8 @@ static ON_CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 /// Fewer rays than this are quicker on the processor than the trip to the card and back.
 const CARD_FROM: u64 = 150_000;
+/// ... and once the card is open.
+const CARD_OPEN_FROM: u64 = 30_000;
 
 /// Where `rays` rays in all are traced: the dedicated card when `card` allows it, the preset keeps the card on now and the
 /// work is worth the trip (the same rules as the icons drawn on the card), else the processor.
@@ -889,7 +891,10 @@ pub fn device(card: bool, rays: u64) -> &'static Device {
     static CPU: OnceLock<Device> = OnceLock::new();
     static CARD: OnceLock<Option<Device>> = OnceLock::new();
     let cpu = || CPU.get_or_init(Device::cpu);
-    if !card || rays < CARD_FROM {
+    // (once the card is open a trip to it costs a millisecond or two, and a smaller call is worth it too: the rough
+    // pictures of an object being turned, which would otherwise go to the processor just as it is busiest)
+    let from = if matches!(CARD.get(), Some(Some(_))) { CARD_OPEN_FROM } else { CARD_FROM };
+    if !card || rays < from {
         return cpu();
     }
     let got = CARD.get_or_init(|| {
