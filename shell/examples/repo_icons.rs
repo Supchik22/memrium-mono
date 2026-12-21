@@ -11,6 +11,11 @@ fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
 }
 
+/// a rounded rectangle as path data (to put several in one path)
+fn rounded(x: i32, y: i32, w: i32, h: i32, r: i32) -> String {
+    format!("M{} {y} H{} A{r} {r} 0 0 1 {} {} V{} A{r} {r} 0 0 1 {} {} H{} A{r} {r} 0 0 1 {x} {} V{} A{r} {r} 0 0 1 {} {y} Z", x + r, x + w - r, x + w, y + r, y + h - r, x + w - r, y + h, x + r, y + h - r, y + r, x + r)
+}
+
 fn rgb(h: &str) -> [f32; 3] {
     let v = u32::from_str_radix(h.trim_start_matches('#'), 16).unwrap();
     [(v >> 16 & 255) as f32 / 255.0, (v >> 8 & 255) as f32 / 255.0, (v & 255) as f32 / 255.0]
@@ -116,12 +121,13 @@ fn icons() -> Vec<Icon> {
             top: "#A2E352",
             bottom: "#43A81C",
             layers: vec![
-                ("clock", format!("<rect x='64' y='64' width='180' height='180' rx='44' fill='{w}'/>"), 0.95, glass(0.8, 0.25), "#8BDB45"),
-                ("clock hands", "<circle cx='154' cy='154' r='58' fill='none' stroke='#4DB321' stroke-width='14'/><path d='M154 154 V112 M154 154 L186 170' stroke='#4DB321' stroke-width='14' stroke-linecap='round'/>".into(), 0.95, detail(), ""),
-                ("weather", format!("<rect x='268' y='64' width='180' height='180' rx='44' fill='{w}'/>"), 0.78, glass(0.7, 0.35), "#5FBF2B"),
+                ("clock", format!("<rect x='64' y='64' width='180' height='180' rx='44' fill='{w}'/>"), 0.95, glass(0.8, 0.25), "#2F7A17"),
+                // (one path each, so the dark look can recolour the whole detail: it recolours a layer's first shape)
+                ("clock hands", "<path d='M154 96 A58 58 0 1 1 153.9 96 Z M154 154 V114 M154 154 L184 170' fill='none' stroke='#4DB321' stroke-width='14' stroke-linecap='round' stroke-linejoin='round'/>".into(), 0.95, detail(), "#D2F7A6"),
+                ("weather", format!("<rect x='268' y='64' width='180' height='180' rx='44' fill='{w}'/>"), 0.78, glass(0.7, 0.35), "#245F12"),
                 ("sun", "<circle cx='358' cy='154' r='42' fill='#FFC23A'/>".into(), 0.95, detail(), "#FFD45E"),
-                ("chart", format!("<rect x='64' y='268' width='384' height='180' rx='44' fill='{w}'/>"), 0.86, glass(0.75, 0.3), "#74CC37"),
-                ("bars", "<rect x='120' y='350' width='40' height='56' rx='12' fill='#4DB321'/><rect x='190' y='318' width='40' height='88' rx='12' fill='#4DB321'/><rect x='260' y='300' width='40' height='106' rx='12' fill='#4DB321'/><rect x='330' y='336' width='40' height='70' rx='12' fill='#4DB321'/>".into(), 0.95, detail(), ""),
+                ("chart", format!("<rect x='64' y='268' width='384' height='180' rx='44' fill='{w}'/>"), 0.86, glass(0.75, 0.3), "#2A6C15"),
+                ("bars", format!("<path d='{}' fill='#4DB321'/>", [(120, 350, 56), (190, 318, 88), (260, 300, 106), (330, 336, 70)].iter().map(|&(x, y, h)| rounded(x, y, 40, h, 12)).collect::<String>()), 0.95, detail(), "#D2F7A6"),
             ],
         },
         // the toolkit: a panel of controls (a switch, a button, a slider)
