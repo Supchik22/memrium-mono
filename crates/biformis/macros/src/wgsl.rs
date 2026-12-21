@@ -1,0 +1,1074 @@
+//! The translation of a kernel's Rust to WGSL.
+//!
+//! Mostly a matter of spelling: WGSL has the same operators, `if`, `while`, `loop`, `for`, structs and functions.
+//! What differs and is handled here: `let mut` is `var`; a name declared again (Rust's shadowing) gets a new name;
+//! `as T` is `T(..)`; methods are WGSL's built-in functions; slices are the kernel's buffers (module-scope variables,
+//! so a helper that takes one must be passed it under the kernel's own name); `usize` is `u32`; `V3` is `vec3<f32>`;
+//! a tail expression is a `return`. Types are followed only as far as WGSL needs them spelled out (the type of a `for`
+//! counter, `!` on a number, a zeroed array); everything else WGSL infers itself, and naga checks the result.
+
+use std::collections::{HashMap, HashSet};
+use syn::spanned::Spanned;
+use syn::*;
+
+type R<T> = syn::Result<T>;
+
+fn bad<T>(at: impl Spanned, what: impl std::fmt::Display) -> R<T> {
+    Err(Error::new(at.span(), what))
+}
+
+/// WGSL keywords, reserved words and built-in functions a Rust name must not be spelled as.
+const RESERVED: &[&str] = &[
+    "alias", "array", "atomic", "bitcast", "bool", "break", "case", "const", "const_assert", "continue", "continuing", "default", "diagnostic", "discard",
+    "else", "enable", "f16", "f32", "false", "fn", "for", "function", "i32", "if", "let", "loop", "mat2x2", "mat3x3", "mat4x4", "override", "private", "ptr",
+    "requires", "return", "sampler", "storage", "struct", "switch", "true", "u32", "uniform", "var", "vec2", "vec3", "vec4", "while", "workgroup",
+    "NULL", "Self", "abstract", "active", "alignas", "alignof", "as", "asm", "asm_fragment", "async", "attribute", "auto", "await", "become", "binding_array",
+    "cast", "catch", "class", "co_await", "co_return", "co_yield", "coherent", "column_major", "common", "compile", "compile_fragment", "concept", "const_cast",
+    "consteval", "constexpr", "constinit", "crate", "debugger", "decltype", "delete", "demote", "demote_to_helper", "do", "dynamic_cast", "enum", "explicit",
+    "export", "extends", "extern", "external", "fallthrough", "filter", "final", "finally", "friend", "from", "fxgroup", "get", "goto", "groupshared",
+    "highp", "impl", "implements", "import", "inline", "instanceof", "interface", "layout", "lowp", "macro", "macro_rules", "match", "mediump", "meta",
+    "mod", "module", "move", "mut", "mutable", "namespace", "new", "nil", "noexcept", "noinline", "nointerpolation", "non_coherent", "noncoherent",
+    "noperspective", "null", "nullptr", "of", "operator", "package", "packoffset", "partition", "pass", "patch", "pixelfragment", "precise", "precision",
+    "premerge", "priv", "protected", "pub", "public", "readonly", "ref", "regardless", "register", "reinterpret_cast", "require", "resource", "restrict",
+    "self", "set", "shared", "sizeof", "smooth", "snorm", "static", "static_assert", "static_cast", "std", "subroutine", "super", "target", "template",
+    "this", "thread_local", "throw", "trait", "try", "type", "typedef", "typeid", "typename", "typeof", "union", "unless", "unorm", "unsafe", "unsized",
+    "use", "using", "varying", "virtual", "volatile", "wgsl", "where", "with", "writeonly", "yield", "sample", "in", "out", "handle", "texture",
+    // built-in functions (a declaration of the same name would hide them)
+    "abs", "acos", "acosh", "all", "any", "arrayLength", "asin", "asinh", "atan", "atan2", "atanh", "ceil", "clamp", "cos", "cosh", "countLeadingZeros",
+    "countOneBits", "countTrailingZeros", "cross", "degrees", "determinant", "distance", "dot", "exp", "exp2", "extractBits", "faceForward", "firstLeadingBit",
+    "firstTrailingBit", "floor", "fma", "fract", "frexp", "insertBits", "inverseSqrt", "ldexp", "length", "log", "log2", "max", "min", "mix", "modf",
+    "normalize", "pow", "quantizeToF16", "radians", "reflect", "refract", "reverseBits", "round", "saturate", "select", "sign", "sin", "sinh", "smoothstep",
+    "sqrt", "step", "tan", "tanh", "transpose", "trunc", "pack4x8unorm", "unpack4x8unorm",
+];
+
+fn esc(name: &str) -> String {
+    if RESERVED.contains(&name) || name.starts_with("__") || name.starts_with("biformis_") {
+        format!("{}_", name.trim_start_matches('_'))
+    } else {
+        name.to_string()
+    }
+}
+
+fn is_int(t: &str) -> bool {
+    t == "u32" || t == "i32"
+}
+
+/// A Rust type as WGSL spells it.
+fn ty(t: &Type, m: &Module) -> R<String> {
+    match t {
+        Type::Paren(p) => ty(&p.elem, m),
+        Type::Group(g) => ty(&g.elem, m),
+        Type::Reference(r) if !matches!(&*r.elem, Type::Slice(_)) => ty(&r.elem, m),
+        Type::Array(a) => Ok(format!("array<{}, {}>", ty(&a.elem, m)?, Fx::new(m).count(&a.len)?)),
+        Type::Path(p) if p.qself.is_none() => {
+            let last = p.path.segments.last().unwrap().ident.to_string();
+            Ok(match last.as_str() {
+                "f32" | "u32" | "i32" | "bool" => last,
+                "usize" => "u32".into(),
+                "isize" => "i32".into(),
+                "V2" => "vec2<f32>".into(),
+                "V3" => "vec3<f32>".into(),
+                "V4" => "vec4<f32>".into(),
+                s if m.structs.iter().any(|st| st.name == s) => esc(s),
+                _ => return bad(t, format!("biformis: the type `{last}` has no graphics-card form (f32, u32, i32, bool, usize, V2/V3/V4, arrays and this module's structs do)")),
+            })
+        }
+        _ => bad(t, "biformis: this type has no graphics-card form"),
+    }
+}
+
+/// The element type of a slice argument (`&[f32]`), if it is one.
+fn slice_elem(t: &Type) -> Option<&Type> {
+    match t {
+        Type::Reference(r) => match &*r.elem {
+            Type::Slice(s) => Some(&s.elem),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+struct Struct {
+    name: String,
+    fields: Vec<(String, Type)>,
+}
+
+pub struct Module {
+    structs: Vec<Struct>,
+    consts: Vec<ItemConst>,
+    fns: HashMap<String, ItemFn>,
+}
+
+impl Module {
+    pub fn read(items: &[Item]) -> R<Module> {
+        let mut m = Module { structs: vec![], consts: vec![], fns: HashMap::new() };
+        for it in items {
+            match it {
+                Item::Struct(s) => {
+                    if !s.generics.params.is_empty() {
+                        return bad(&s.generics, "biformis: a kernel's struct can not be generic");
+                    }
+                    let Fields::Named(f) = &s.fields else { return bad(&s.fields, "biformis: a kernel's struct needs named fields") };
+                    let fields = f.named.iter().map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone())).collect();
+                    m.structs.push(Struct { name: s.ident.to_string(), fields });
+                }
+                Item::Const(c) => m.consts.push(c.clone()),
+                Item::Fn(f) => {
+                    m.fns.insert(f.sig.ident.to_string(), f.clone());
+                }
+                _ => {}
+            }
+        }
+        Ok(m)
+    }
+
+    fn field_ty(&self, st: &str, field: &str) -> Option<String> {
+        let s = self.structs.iter().find(|s| esc(&s.name) == st)?;
+        let (_, t) = s.fields.iter().find(|(n, _)| n == field)?;
+        ty(t, self).ok()
+    }
+
+    /// The whole WGSL module of one kernel: its buffers, the structs and constants, the functions it reaches, the entry.
+    pub fn kernel(&self, k: &ItemFn) -> R<String> {
+        let sig = &k.sig;
+        let mut args = sig.inputs.iter();
+        let first = args.next();
+        let ok_first = matches!(first, Some(FnArg::Typed(t)) if matches!(&*t.pat, Pat::Ident(_)) && ty(&t.ty, self).ok().as_deref() == Some("u32"));
+        if !ok_first {
+            return bad(sig, "biformis: a kernel's first argument is its index: `i: u32`");
+        }
+        let ret = match &sig.output {
+            ReturnType::Type(_, t) => {
+                let r = ty(t, self)?;
+                let plain = |s: &str| matches!(s, "u32" | "i32" | "f32");
+                let ok = plain(&r) || r.strip_prefix("array<").and_then(|s| s.split(',').next()).is_some_and(plain);
+                if !ok {
+                    return bad(t, "biformis: a kernel returns u32, i32, f32 or an array of them (one result per index)");
+                }
+                r
+            }
+            ReturnType::Default => return bad(sig, "biformis: a kernel returns its result for the index (u32, i32, f32 or an array of them)"),
+        };
+        let mut bindings = HashMap::new();
+        let mut decls = String::new();
+        let mut scalars = vec![];
+        let mut slot = 2;
+        for a in args {
+            let FnArg::Typed(t) = a else { return bad(a, "biformis: a kernel is a free function") };
+            let Pat::Ident(p) = &*t.pat else { return bad(&t.pat, "biformis: name the argument") };
+            let name = p.ident.to_string();
+            if let Some(e) = slice_elem(&t.ty) {
+                if matches!(&*t.ty, Type::Reference(r) if r.mutability.is_some()) {
+                    return bad(&t.ty, "biformis: a kernel only reads its slices; what it makes is its return value");
+                }
+                let et = ty(e, self)?;
+                if !matches!(et.as_str(), "u32" | "i32" | "f32") {
+                    return bad(e, "biformis: a kernel's slices hold u32, i32 or f32");
+                }
+                decls += &format!("@group(0) @binding({slot}) var<storage, read> {}: array<{et}>;\n", esc(&name));
+                bindings.insert(name, et);
+                slot += 1;
+            } else {
+                let st = ty(&t.ty, self)?;
+                if !matches!(st.as_str(), "u32" | "i32" | "f32") {
+                    return bad(&t.ty, "biformis: a kernel takes u32, i32 or f32 by value (put the rest in a slice)");
+                }
+                scalars.push((esc(&name), st));
+            }
+        }
+        if slot - 2 > 6 {
+            return bad(sig, "biformis: a kernel reads at most 6 slices (every graphics card allows 8 buffers)");
+        }
+        let mut out = String::new();
+        out += "struct Biformis_Params {\n    biformis_count: u32,\n    biformis_stride: u32,\n    biformis_base: u32,\n    biformis_pad: u32,\n";
+        for (n, t) in &scalars {
+            out += &format!("    {n}: {t},\n");
+        }
+        out += "}\n@group(0) @binding(0) var<uniform> biformis_params: Biformis_Params;\n";
+        out += &format!("@group(0) @binding(1) var<storage, read_write> biformis_out: array<{ret}>;\n");
+        out += &decls;
+        for s in &self.structs {
+            out += &format!("struct {} {{\n", esc(&s.name));
+            for (n, t) in &s.fields {
+                out += &format!("    {}: {},\n", esc(n), ty(t, self)?);
+            }
+            out += "}\n";
+        }
+        for c in &self.consts {
+            let mut fx = Fx::new(self);
+            let (v, _) = fx.expr(&c.expr)?;
+            out += &format!("const {}: {} = {v};\n", esc(&c.ident.to_string()), ty(&c.ty, self)?);
+        }
+        // the kernel, then every function it reaches
+        let mut done = HashSet::new();
+        let mut todo = vec![sig.ident.to_string()];
+        while let Some(f) = todo.pop() {
+            if !done.insert(f.clone()) {
+                continue;
+            }
+            let item = &self.fns[&f];
+            let (text, calls) = Fx::new(self).function(item, &bindings)?;
+            out += &text;
+            todo.extend(calls);
+        }
+        let pass: Vec<String> = scalars.iter().map(|(n, _)| format!(", biformis_params.{n}")).collect();
+        out += &format!(
+            "@compute @workgroup_size(64)\nfn biformis_main(@builtin(global_invocation_id) biformis_id: vec3<u32>) {{\n    let biformis_j = biformis_id.x + biformis_id.y * biformis_params.biformis_stride;\n    if (biformis_j >= biformis_params.biformis_count) {{\n        return;\n    }}\n    biformis_out[biformis_j] = {}(biformis_params.biformis_base + biformis_j{});\n}}\n",
+            esc(&sig.ident.to_string()),
+            pass.concat()
+        );
+        Ok(out)
+    }
+}
+
+/// naga's verdict on a WGSL module.
+pub fn check(src: &str) -> std::result::Result<(), String> {
+    let module = naga::front::wgsl::parse_str(src).map_err(|e| e.emit_to_string(src))?;
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).map_err(|e| e.emit_to_string(src))?;
+    Ok(())
+}
+
+/// Translating one function.
+struct Fx<'a> {
+    m: &'a Module,
+    out: String,
+    depth: usize,
+    /// Rust name -> (WGSL name, WGSL type if known), innermost scope last
+    scopes: Vec<HashMap<String, (String, Option<String>)>>,
+    used: HashSet<String>,
+    /// the kernel's buffers: Rust name -> element type
+    bindings: HashMap<String, String>,
+    calls: Vec<String>,
+    ret: Option<String>,
+}
+
+enum Tail {
+    /// the block is a function's body: its last expression is returned
+    Return,
+    /// a statement block: no value
+    Not,
+}
+
+impl<'a> Fx<'a> {
+    fn new(m: &'a Module) -> Fx<'a> {
+        let mut used: HashSet<String> = m.fns.keys().map(|s| esc(s)).collect();
+        used.extend(m.consts.iter().map(|c| esc(&c.ident.to_string())));
+        used.extend(m.structs.iter().map(|s| esc(&s.name)));
+        Fx { m, out: String::new(), depth: 1, scopes: vec![HashMap::new()], used, bindings: HashMap::new(), calls: vec![], ret: None }
+    }
+
+    fn line(&mut self, s: &str) {
+        for _ in 0..self.depth {
+            self.out += "    ";
+        }
+        self.out += s;
+        self.out += "\n";
+    }
+
+    fn declare(&mut self, rust: &str, t: Option<String>) -> String {
+        let base = esc(rust);
+        let mut name = base.clone();
+        let mut k = 1;
+        while self.used.contains(&name) {
+            k += 1;
+            name = format!("{base}_{k}");
+        }
+        self.used.insert(name.clone());
+        self.scopes.last_mut().unwrap().insert(rust.to_string(), (name.clone(), t));
+        name
+    }
+
+    fn var(&self, rust: &str) -> Option<(String, Option<String>)> {
+        self.scopes.iter().rev().find_map(|s| s.get(rust).cloned())
+    }
+
+    fn function(mut self, f: &ItemFn, bindings: &HashMap<String, String>) -> R<(String, Vec<String>)> {
+        let sig = &f.sig;
+        if !sig.generics.params.is_empty() {
+            return bad(&sig.generics, "biformis: a kernel's function can not be generic");
+        }
+        self.bindings = bindings.clone();
+        for b in bindings.keys() {
+            self.used.insert(esc(b));
+        }
+        let mut params = vec![];
+        let mut copies = vec![];
+        for a in &sig.inputs {
+            let FnArg::Typed(t) = a else { return bad(a, "biformis: `self` has no graphics-card form; write a free function") };
+            let Pat::Ident(p) = &*t.pat else { return bad(&t.pat, "biformis: name the argument") };
+            let name = p.ident.to_string();
+            if slice_elem(&t.ty).is_some() {
+                if !bindings.contains_key(&name) {
+                    return bad(&t.pat, format!("biformis: on the graphics card a slice is one of the kernel's buffers, so `{name}` must be a slice argument of the kernel under the same name"));
+                }
+                continue;
+            }
+            let wt = ty(&t.ty, self.m)?;
+            if p.mutability.is_some() {
+                let inner = self.declare(&format!("{name}__in"), Some(wt.clone()));
+                params.push(format!("{inner}: {wt}"));
+                let w = self.declare(&name, Some(wt.clone()));
+                copies.push(format!("var {w} = {inner};"));
+            } else {
+                let w = self.declare(&name, Some(wt.clone()));
+                params.push(format!("{w}: {wt}"));
+            }
+        }
+        self.ret = match &sig.output {
+            ReturnType::Type(_, t) => Some(ty(t, self.m)?),
+            ReturnType::Default => None,
+        };
+        for c in copies {
+            self.line(&c);
+        }
+        let tail = if self.ret.is_some() { Tail::Return } else { Tail::Not };
+        self.stmts(&f.block, &tail)?;
+        let head = format!("fn {}({}){} {{\n", esc(&sig.ident.to_string()), params.join(", "), self.ret.as_ref().map(|r| format!(" -> {r}")).unwrap_or_default());
+        Ok((format!("{head}{}}}\n", self.out), self.calls))
+    }
+
+    /// The statements of a block, in the scope it opens (the braces are the caller's).
+    fn stmts(&mut self, b: &Block, tail: &Tail) -> R<()> {
+        self.scopes.push(HashMap::new());
+        let n = b.stmts.len();
+        for (k, s) in b.stmts.iter().enumerate() {
+            self.stmt(s, k + 1 == n, tail)?;
+        }
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn braced(&mut self, head: &str, b: &Block, tail: &Tail) -> R<()> {
+        self.line(&format!("{head} {{"));
+        self.depth += 1;
+        self.stmts(b, tail)?;
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    fn stmt(&mut self, s: &Stmt, last: bool, tail: &Tail) -> R<()> {
+        match s {
+            Stmt::Local(l) => self.local(l),
+            Stmt::Item(i) => bad(i, "biformis: items inside a kernel's function have no graphics-card form; put them in the module"),
+            Stmt::Macro(m) => {
+                let name = m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+                if name.starts_with("debug_assert") {
+                    Ok(())
+                } else {
+                    bad(m, format!("biformis: `{name}!` does not run on the graphics card"))
+                }
+            }
+            Stmt::Expr(e, semi) => {
+                if last && semi.is_none() {
+                    if let Tail::Return = tail {
+                        return self.returned(e);
+                    }
+                }
+                self.statement(e)
+            }
+        }
+    }
+
+    /// A tail expression of a function: returned (an `if` returns from each branch).
+    fn returned(&mut self, e: &Expr) -> R<()> {
+        match e {
+            Expr::If(i) if i.else_branch.is_some() => self.if_stmt(i, &Tail::Return),
+            Expr::Block(b) => {
+                self.line("{");
+                self.depth += 1;
+                self.stmts(&b.block, &Tail::Return)?;
+                self.depth -= 1;
+                self.line("}");
+                Ok(())
+            }
+            Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) => self.statement(e),
+            Expr::If(i) if i.else_branch.is_none() => self.statement(e),
+            _ => {
+                let (v, _) = self.expr(e)?;
+                self.line(&format!("return {v};"));
+                Ok(())
+            }
+        }
+    }
+
+    fn local(&mut self, l: &Local) -> R<()> {
+        let (pat, ann) = match &l.pat {
+            Pat::Type(pt) => (&*pt.pat, Some(&*pt.ty)),
+            p => (p, None),
+        };
+        if let Some(e) = &l.init {
+            if e.diverge.is_some() {
+                return bad(l, "biformis: `let ... else` has no graphics-card form");
+            }
+        }
+        if let Pat::Wild(_) = pat {
+            if let Some(init) = &l.init {
+                let (v, _) = self.expr(&init.expr)?;
+                self.line(&format!("_ = {v};"));
+            }
+            return Ok(());
+        }
+        let Pat::Ident(p) = pat else { return bad(pat, "biformis: only `let name` and `let mut name` (no patterns) on the graphics card") };
+        let wann = match ann {
+            Some(t) => Some(ty(t, self.m)?),
+            None => None,
+        };
+        let init = match &l.init {
+            Some(i) => {
+                if wann.is_none() {
+                    if let Expr::Lit(ExprLit { lit: Lit::Int(li), .. }) = &*i.expr {
+                        if li.suffix().is_empty() {
+                            return bad(&i.expr, "biformis: write the type of this number (`let x: u32 = 0;` or `0u32`): the graphics card does not infer it from later lines");
+                        }
+                    }
+                }
+                Some(self.expr_for(&i.expr, wann.as_deref())?)
+            }
+            None => None,
+        };
+        let t = wann.clone().or_else(|| init.as_ref().and_then(|(_, t)| t.clone()));
+        let name = self.declare(&p.ident.to_string(), t.clone());
+        let is_array = t.as_deref().is_some_and(|t| t.starts_with("array<"));
+        let kw = if p.mutability.is_some() || is_array || init.is_none() { "var" } else { "let" };
+        let annot = wann.map(|t| format!(": {t}")).unwrap_or_default();
+        match init {
+            Some((v, _)) => self.line(&format!("{kw} {name}{annot} = {v};")),
+            None if annot.is_empty() => return bad(l, "biformis: a `let` without a value needs its type"),
+            None => self.line(&format!("var {name}{annot};")),
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, e: &Expr) -> R<()> {
+        match e {
+            Expr::If(i) => self.if_stmt(i, &Tail::Not),
+            Expr::While(w) => {
+                if let Expr::Let(_) = &*w.cond {
+                    return bad(&w.cond, "biformis: `while let` has no graphics-card form");
+                }
+                if w.label.is_some() {
+                    return bad(w, "biformis: labelled loops have no graphics-card form");
+                }
+                let (c, _) = self.expr(&w.cond)?;
+                self.braced(&format!("while ({c})"), &w.body, &Tail::Not)
+            }
+            Expr::Loop(l) => {
+                if l.label.is_some() {
+                    return bad(l, "biformis: labelled loops have no graphics-card form");
+                }
+                self.braced("loop", &l.body, &Tail::Not)
+            }
+            Expr::ForLoop(f) => self.for_loop(f),
+            Expr::Block(b) => {
+                self.line("{");
+                self.depth += 1;
+                self.stmts(&b.block, &Tail::Not)?;
+                self.depth -= 1;
+                self.line("}");
+                Ok(())
+            }
+            Expr::Assign(a) => {
+                let (l, _) = self.expr(&a.left)?;
+                let (r, _) = self.expr(&a.right)?;
+                self.line(&format!("{l} = {r};"));
+                Ok(())
+            }
+            Expr::Binary(b) if assign_op(&b.op).is_some() => {
+                let (l, _) = self.expr(&b.left)?;
+                let (r, _) = self.expr(&b.right)?;
+                self.line(&format!("{l} {} {r};", assign_op(&b.op).unwrap()));
+                Ok(())
+            }
+            Expr::Return(r) => {
+                match &r.expr {
+                    Some(v) => {
+                        let (v, _) = self.expr(v)?;
+                        self.line(&format!("return {v};"));
+                    }
+                    None => self.line("return;"),
+                }
+                Ok(())
+            }
+            Expr::Break(b) => {
+                if b.label.is_some() || b.expr.is_some() {
+                    return bad(b, "biformis: `break` with a label or a value has no graphics-card form");
+                }
+                self.line("break;");
+                Ok(())
+            }
+            Expr::Continue(c) => {
+                if c.label.is_some() {
+                    return bad(c, "biformis: labelled `continue` has no graphics-card form");
+                }
+                self.line("continue;");
+                Ok(())
+            }
+            Expr::Call(_) | Expr::MethodCall(_) => {
+                let (v, _) = self.expr(e)?;
+                self.line(&format!("{v};"));
+                Ok(())
+            }
+            _ => bad(e, "biformis: this statement has no graphics-card form"),
+        }
+    }
+
+    fn if_stmt(&mut self, i: &ExprIf, tail: &Tail) -> R<()> {
+        if let Expr::Let(_) = &*i.cond {
+            return bad(&i.cond, "biformis: `if let` has no graphics-card form");
+        }
+        let (c, _) = self.expr(&i.cond)?;
+        self.line(&format!("if ({c}) {{"));
+        self.depth += 1;
+        self.stmts(&i.then_branch, tail)?;
+        self.depth -= 1;
+        let mut els = &i.else_branch;
+        while let Some((_, e)) = els {
+            match &**e {
+                Expr::If(ei) => {
+                    if let Expr::Let(_) = &*ei.cond {
+                        return bad(&ei.cond, "biformis: `if let` has no graphics-card form");
+                    }
+                    let (c, _) = self.expr(&ei.cond)?;
+                    self.line(&format!("}} else if ({c}) {{"));
+                    self.depth += 1;
+                    self.stmts(&ei.then_branch, tail)?;
+                    self.depth -= 1;
+                    els = &ei.else_branch;
+                }
+                Expr::Block(b) => {
+                    self.line("} else {");
+                    self.depth += 1;
+                    self.stmts(&b.block, tail)?;
+                    self.depth -= 1;
+                    els = &None;
+                }
+                other => return bad(other, "biformis: unexpected `else`"),
+            }
+        }
+        self.line("}");
+        Ok(())
+    }
+
+    fn for_loop(&mut self, f: &ExprForLoop) -> R<()> {
+        if f.label.is_some() {
+            return bad(f, "biformis: labelled loops have no graphics-card form");
+        }
+        let Pat::Ident(p) = &*f.pat else { return bad(&f.pat, "biformis: `for name in a..b` only") };
+        let Expr::Range(r) = &*f.expr else { return bad(&f.expr, "biformis: on the graphics card `for` runs over a range: `for i in a..b`") };
+        let (Some(start), Some(end)) = (&r.start, &r.end) else { return bad(r, "biformis: the range needs both ends") };
+        let (s, st) = self.expr(start)?;
+        let (e, et) = self.expr(end)?;
+        let Some(t) = st.or(et) else {
+            return bad(r, "biformis: write the type of the range (`0u32..n`): the graphics card does not infer it");
+        };
+        let cmp = if matches!(r.limits, RangeLimits::Closed(_)) { "<=" } else { "<" };
+        // the end is worked out once, as Rust does
+        self.line("{");
+        self.depth += 1;
+        self.scopes.push(HashMap::new());
+        let end_name = self.declare("biformis_end", Some(t.clone()));
+        self.line(&format!("let {end_name}: {t} = {e};"));
+        let i = self.declare(&p.ident.to_string(), Some(t.clone()));
+        self.line(&format!("for (var {i}: {t} = {s}; {i} {cmp} {end_name}; {i}++) {{"));
+        self.depth += 1;
+        self.stmts(&f.body, &Tail::Not)?;
+        self.depth -= 1;
+        self.line("}");
+        self.scopes.pop();
+        self.depth -= 1;
+        self.line("}");
+        Ok(())
+    }
+
+    /// An array length or count: a number or a constant.
+    fn count(&mut self, e: &Expr) -> R<String> {
+        match e {
+            Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => Ok(i.base10_digits().to_string()),
+            Expr::Path(p) if p.path.get_ident().is_some() && self.m.consts.iter().any(|c| p.path.is_ident(&c.ident)) => Ok(esc(&p.path.get_ident().unwrap().to_string())),
+            _ => bad(e, "biformis: an array's length is a number or a constant of the module"),
+        }
+    }
+
+    /// An expression whose type the context gives (a typed `let`): zeroed arrays need it.
+    fn expr_for(&mut self, e: &Expr, want: Option<&str>) -> R<(String, Option<String>)> {
+        if let (Expr::Repeat(r), Some(w)) = (e, want) {
+            if is_zero(&r.expr) {
+                return Ok((format!("{w}()"), Some(w.to_string())));
+            }
+        }
+        self.expr(e)
+    }
+
+    fn expr(&mut self, e: &Expr) -> R<(String, Option<String>)> {
+        Ok(match e {
+            Expr::Lit(l) => lit(&l.lit)?,
+            Expr::Paren(p) => {
+                let (v, t) = self.expr(&p.expr)?;
+                (format!("({v})"), t)
+            }
+            Expr::Group(g) => self.expr(&g.expr)?,
+            Expr::Path(p) => self.path(p)?,
+            Expr::Reference(r) => self.expr(&r.expr)?,
+            Expr::Unary(u) => {
+                let (v, t) = self.expr(&u.expr)?;
+                match u.op {
+                    UnOp::Neg(_) => (format!("(-{v})"), t),
+                    UnOp::Not(_) => {
+                        if t.as_deref().is_some_and(is_int) {
+                            (format!("(~{v})"), t)
+                        } else {
+                            (format!("(!{v})"), Some("bool".into()))
+                        }
+                    }
+                    UnOp::Deref(_) => (v, t),
+                    _ => return bad(u, "biformis: this operator has no graphics-card form"),
+                }
+            }
+            Expr::Binary(b) => {
+                if assign_op(&b.op).is_some() {
+                    return bad(b, "biformis: an assignment is a statement here");
+                }
+                let (l, lt) = self.expr(&b.left)?;
+                let (r, rt) = self.expr(&b.right)?;
+                let op = bin_op(&b.op).ok_or_else(|| Error::new(b.op.span(), "biformis: this operator has no graphics-card form"))?;
+                let t = match op {
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => Some("bool".to_string()),
+                    "<<" | ">>" => lt,
+                    _ => match (lt, rt) {
+                        (Some(a), _) if a.starts_with("vec") => Some(a),
+                        (_, Some(b)) if b.starts_with("vec") => Some(b),
+                        (a, b) => a.or(b),
+                    },
+                };
+                (format!("({l} {op} {r})"), t)
+            }
+            Expr::Cast(c) => {
+                let t = ty(&c.ty, self.m)?;
+                let (v, _) = self.expr(&c.expr)?;
+                (format!("{t}({v})"), Some(t))
+            }
+            Expr::Field(f) => {
+                let (v, t) = self.expr(&f.base)?;
+                let Member::Named(n) = &f.member else { return bad(f, "biformis: tuple fields have no graphics-card form") };
+                let n = n.to_string();
+                let ft = match t.as_deref() {
+                    Some(s) if s.starts_with("vec") => Some("f32".to_string()),
+                    Some(s) => self.m.field_ty(s, &n),
+                    None => None,
+                };
+                (format!("{v}.{}", esc(&n)), ft)
+            }
+            Expr::Index(i) => {
+                let (v, t) = self.expr(&i.expr)?;
+                let (k, _) = self.expr(&i.index)?;
+                let et = t.and_then(|t| t.strip_prefix("array<").map(|s| s.rsplit_once(',').map_or(s, |x| x.0).trim_end_matches('>').trim().to_string()));
+                (format!("{v}[{k}]"), et)
+            }
+            Expr::Call(c) => self.call(c)?,
+            Expr::MethodCall(mc) => self.method(mc)?,
+            Expr::Struct(s) => self.struct_lit(s)?,
+            Expr::If(i) => {
+                // a value `if`: both branches are plain expressions, so it is WGSL's select
+                if !simple_if(i) {
+                    return bad(i, "biformis: an `if` that gives a value must have plain expressions in both branches (else write it as statements)");
+                }
+                let (c, _) = self.expr(&i.cond)?;
+                let (a, at) = self.expr(only_expr(&i.then_branch).unwrap())?;
+                let Some((_, eb)) = &i.else_branch else { unreachable!() };
+                let (b, bt) = match &**eb {
+                    Expr::Block(bb) => self.expr(only_expr(&bb.block).unwrap())?,
+                    other => self.expr(other)?,
+                };
+                let t = at.or(bt);
+                if t.as_deref().is_some_and(|t| !(matches!(t, "f32" | "u32" | "i32" | "bool") || t.starts_with("vec"))) {
+                    return bad(i, "biformis: an `if` that gives a struct or an array has no graphics-card form; assign it in each branch");
+                }
+                (format!("select({b}, {a}, {c})"), t)
+            }
+            Expr::Block(b) if b.block.stmts.len() == 1 => match only_expr(&b.block) {
+                Some(x) => self.expr(x)?,
+                None => return bad(b, "biformis: a block that gives a value has no graphics-card form"),
+            },
+            Expr::Array(a) => {
+                let mut items = vec![];
+                let mut t = None;
+                for x in &a.elems {
+                    let (v, xt) = self.expr(x)?;
+                    t = t.or(xt);
+                    items.push(v);
+                }
+                let at = t.map(|t| format!("array<{t}, {}>", items.len()));
+                (format!("array({})", items.join(", ")), at)
+            }
+            Expr::Repeat(r) => {
+                let (_, t) = self.expr(&r.expr)?;
+                if !is_zero(&r.expr) {
+                    return bad(r, "biformis: on the graphics card an array is made zeroed: `[0u32; N]`");
+                }
+                let Some(t) = t else { return bad(&r.expr, "biformis: write the type of the zero (`[0u32; N]`)") };
+                let n = self.count(&r.len)?;
+                let at = format!("array<{t}, {n}>");
+                (format!("{at}()"), Some(at))
+            }
+            Expr::Macro(m) => return bad(m, "biformis: macros do not run on the graphics card"),
+            Expr::Match(m) => return bad(m, "biformis: `match` has no graphics-card form yet; use if/else"),
+            Expr::Tuple(t) => return bad(t, "biformis: tuples have no graphics-card form; return a struct"),
+            Expr::Closure(c) => return bad(c, "biformis: closures have no graphics-card form; write a function"),
+            _ => return bad(e, "biformis: this expression has no graphics-card form"),
+        })
+    }
+
+    fn path(&mut self, p: &ExprPath) -> R<(String, Option<String>)> {
+        let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+        if segs.len() == 1 {
+            let n = &segs[0];
+            if let Some((w, t)) = self.var(n) {
+                return Ok((w, t));
+            }
+            if let Some(et) = self.bindings.get(n) {
+                return Ok((esc(n), Some(format!("array<{et}>"))));
+            }
+            if let Some(c) = self.m.consts.iter().find(|c| c.ident == n) {
+                return Ok((esc(n), ty(&c.ty, self.m).ok()));
+            }
+        }
+        let last = segs.last().unwrap().as_str();
+        let kind = if segs.len() >= 2 { segs[segs.len() - 2].as_str() } else { "" };
+        let f = |s: &str| Ok((s.to_string(), Some("f32".to_string())));
+        match (kind, last) {
+            ("f32", "MAX") => f("3.40282347e38f"),
+            ("f32", "MIN") => f("-3.40282347e38f"),
+            ("f32", "MIN_POSITIVE") => f("1.17549435e-38f"),
+            ("f32", "EPSILON") => f("1.1920929e-7f"),
+            ("f32", "INFINITY") => f("bitcast<f32>(0x7f800000u)"),
+            ("f32", "NEG_INFINITY") => f("bitcast<f32>(0xff800000u)"),
+            ("consts", "PI") => f("3.14159265f"),
+            ("consts", "TAU") => f("6.28318531f"),
+            ("consts", "FRAC_PI_2") => f("1.57079633f"),
+            ("consts", "FRAC_PI_4") => f("0.785398163f"),
+            ("consts", "FRAC_1_PI") => f("0.318309886f"),
+            ("consts", "E") => f("2.71828183f"),
+            ("consts", "SQRT_2") => f("1.41421356f"),
+            ("u32", "MAX") => Ok(("4294967295u".into(), Some("u32".into()))),
+            ("u32", "MIN") => Ok(("0u".into(), Some("u32".into()))),
+            ("i32", "MAX") => Ok(("2147483647i".into(), Some("i32".into()))),
+            ("i32", "MIN") => Ok(("i32(-2147483648)".into(), Some("i32".into()))),
+            _ => bad(p, format!("biformis: `{}` is not known on the graphics card (a local, a slice of the kernel, a constant of the module)", segs.join("::"))),
+        }
+    }
+
+    fn args(&mut self, a: &syn::punctuated::Punctuated<Expr, Token![,]>) -> R<Vec<(String, Option<String>)>> {
+        a.iter().map(|x| self.expr(x)).collect()
+    }
+
+    fn call(&mut self, c: &ExprCall) -> R<(String, Option<String>)> {
+        let Expr::Path(p) = &*c.func else { return bad(&c.func, "biformis: call a function by its name") };
+        let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+        let last = segs.last().unwrap().clone();
+        // a function of this module
+        if segs.len() == 1 && self.m.fns.contains_key(&last) {
+            let f = &self.m.fns[&last];
+            if c.args.len() != f.sig.inputs.len() {
+                return bad(c, "biformis: wrong number of arguments");
+            }
+            let mut pass = vec![];
+            for (arg, param) in c.args.iter().zip(&f.sig.inputs) {
+                let FnArg::Typed(pt) = param else { return bad(param, "biformis: `self` has no graphics-card form") };
+                if slice_elem(&pt.ty).is_some() {
+                    let Pat::Ident(pn) = &*pt.pat else { return bad(&pt.pat, "biformis: name the argument") };
+                    let given = match strip_ref(arg) {
+                        Expr::Path(ap) => ap.path.get_ident().map(|i| i.to_string()),
+                        _ => None,
+                    };
+                    if given.as_deref() != Some(&pn.ident.to_string()) || !self.bindings.contains_key(&pn.ident.to_string()) {
+                        return bad(arg, format!("biformis: pass the kernel's slice `{}` here under the same name (on the graphics card it is the kernel's buffer)", pn.ident));
+                    }
+                    continue;
+                }
+                pass.push(self.expr(arg)?.0);
+            }
+            self.calls.push(last.clone());
+            let rt = match &f.sig.output {
+                ReturnType::Type(_, t) => ty(t, self.m).ok(),
+                ReturnType::Default => None,
+            };
+            return Ok((format!("{}({})", esc(&last), pass.join(", ")), rt));
+        }
+        let kind = if segs.len() >= 2 { segs[segs.len() - 2].as_str() } else { "" };
+        let a = self.args(&c.args)?;
+        let vals: Vec<String> = a.iter().map(|x| x.0.clone()).collect();
+        let vec = |n: usize| (format!("vec{n}<f32>({})", vals.join(", ")), Some(format!("vec{n}<f32>")));
+        Ok(match (kind, last.as_str()) {
+            ("", "v2") | ("V2", "new") => vec(2),
+            ("", "v3") | ("V3", "new") => vec(3),
+            ("", "v4") | ("V4", "new") => vec(4),
+            ("V2", "splat") => vec(2),
+            ("V3", "splat") => vec(3),
+            ("V4", "splat") => vec(4),
+            ("f32", "from_bits") => (format!("bitcast<f32>({})", vals[0]), Some("f32".into())),
+            ("f32" | "u32" | "i32" | "V2" | "V3" | "V4", m) if !a.is_empty() => {
+                // `f32::max(a, b)` is `a.max(b)`
+                let recv = a[0].clone();
+                return self.builtin(c.span(), m, recv, a[1..].to_vec());
+            }
+            _ => return bad(c, format!("biformis: `{}` is not known on the graphics card (a function of this module, v3(..), f32::from_bits ...)", segs.join("::"))),
+        })
+    }
+
+    fn method(&mut self, mc: &ExprMethodCall) -> R<(String, Option<String>)> {
+        let m = mc.method.to_string();
+        if m == "len" {
+            if let Expr::Path(p) = strip_ref(&mc.receiver) {
+                if let Some(n) = p.path.get_ident().map(|i| i.to_string()) {
+                    if self.bindings.contains_key(&n) && self.var(&n).is_none() {
+                        return Ok((format!("arrayLength(&{})", esc(&n)), Some("u32".into())));
+                    }
+                }
+            }
+            return bad(mc, "biformis: `.len()` works on the kernel's slices");
+        }
+        let recv = self.expr(&mc.receiver)?;
+        let args = self.args(&mc.args)?;
+        self.builtin(mc.method.span(), &m, recv, args)
+    }
+
+    /// A method of a number or a vector as WGSL's built-in function.
+    fn builtin(&mut self, at: proc_macro2::Span, m: &str, recv: (String, Option<String>), args: Vec<(String, Option<String>)>) -> R<(String, Option<String>)> {
+        let (r, rt) = recv;
+        let a: Vec<String> = args.iter().map(|x| x.0.clone()).collect();
+        let want = |n: usize| -> R<()> {
+            if a.len() == n {
+                Ok(())
+            } else {
+                Err(Error::new(at, format!("biformis: `{m}` takes {n} argument(s)")))
+            }
+        };
+        let f32t = Some("f32".to_string());
+        let u32t = Some("u32".to_string());
+        Ok(match m {
+            "sqrt" | "abs" | "floor" | "ceil" | "round" | "trunc" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "exp2" | "log2"
+            | "normalize" => {
+                want(0)?;
+                (format!("{m}({r})"), rt)
+            }
+            "length" => {
+                want(0)?;
+                (format!("length({r})"), f32t)
+            }
+            "ln" => {
+                want(0)?;
+                (format!("log({r})"), rt)
+            }
+            "to_radians" | "to_degrees" => {
+                want(0)?;
+                (format!("{}({r})", if m == "to_radians" { "radians" } else { "degrees" }), rt)
+            }
+            // Rust's fract keeps the sign (x - trunc x); WGSL's is x - floor x
+            "fract" => {
+                want(0)?;
+                (format!("({r} - trunc({r}))"), rt)
+            }
+            "recip" => {
+                want(0)?;
+                (format!("(1.0 / {r})"), rt)
+            }
+            "signum" => {
+                want(0)?;
+                (format!("select(-1.0, 1.0, {r} >= 0.0)"), rt)
+            }
+            "is_nan" => {
+                want(0)?;
+                (format!("({r} != {r})"), Some("bool".into()))
+            }
+            "to_bits" => {
+                want(0)?;
+                (format!("bitcast<u32>({r})"), u32t)
+            }
+            "count_ones" | "leading_zeros" | "trailing_zeros" | "reverse_bits" => {
+                want(0)?;
+                let w = match m {
+                    "count_ones" => "countOneBits",
+                    "leading_zeros" => "countLeadingZeros",
+                    "trailing_zeros" => "countTrailingZeros",
+                    _ => "reverseBits",
+                };
+                (format!("{w}({r})"), rt)
+            }
+            "min" | "max" | "dot" | "cross" | "distance" | "atan2" | "powf" => {
+                want(1)?;
+                let w = if m == "powf" { "pow" } else { m };
+                let t = match m {
+                    "dot" | "distance" => f32t,
+                    _ => rt,
+                };
+                (format!("{w}({r}, {})", a[0]), t)
+            }
+            "powi" => {
+                want(1)?;
+                (format!("pow({r}, f32({}))", a[0]), rt)
+            }
+            "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
+                want(1)?;
+                let op = match m {
+                    "wrapping_add" => "+",
+                    "wrapping_sub" => "-",
+                    _ => "*",
+                };
+                (format!("({r} {op} {})", a[0]), rt)
+            }
+            "hypot" => {
+                want(1)?;
+                (format!("length(vec2<f32>({r}, {}))", a[0]), f32t)
+            }
+            "clamp" | "mix" => {
+                want(2)?;
+                (format!("{m}({r}, {}, {})", a[0], a[1]), rt)
+            }
+            "mul_add" => {
+                want(2)?;
+                (format!("fma({r}, {}, {})", a[0], a[1]), rt)
+            }
+            _ => return Err(Error::new(at, format!("biformis: the method `{m}` has no graphics-card form"))),
+        })
+    }
+
+    fn struct_lit(&mut self, s: &ExprStruct) -> R<(String, Option<String>)> {
+        if s.rest.is_some() {
+            return bad(s, "biformis: `..` in a struct has no graphics-card form");
+        }
+        let name = s.path.segments.last().unwrap().ident.to_string();
+        let order: Vec<String> = match name.as_str() {
+            "V2" => vec!["x".into(), "y".into()],
+            "V3" => vec!["x".into(), "y".into(), "z".into()],
+            "V4" => vec!["x".into(), "y".into(), "z".into(), "w".into()],
+            _ => match self.m.structs.iter().find(|st| st.name == name) {
+                Some(st) => st.fields.iter().map(|f| f.0.clone()).collect(),
+                None => return bad(&s.path, format!("biformis: `{name}` is not a struct of this module")),
+            },
+        };
+        let mut given = HashMap::new();
+        for f in &s.fields {
+            let Member::Named(n) = &f.member else { return bad(f, "biformis: name the fields") };
+            given.insert(n.to_string(), self.expr(&f.expr)?.0);
+        }
+        let mut vals = vec![];
+        for f in &order {
+            match given.remove(f) {
+                Some(v) => vals.push(v),
+                None => return bad(s, format!("biformis: the field `{f}` is missing")),
+            }
+        }
+        let t = match name.as_str() {
+            "V2" => "vec2<f32>".to_string(),
+            "V3" => "vec3<f32>".to_string(),
+            "V4" => "vec4<f32>".to_string(),
+            n => esc(n),
+        };
+        Ok((format!("{t}({})", vals.join(", ")), Some(t)))
+    }
+}
+
+fn strip_ref(e: &Expr) -> &Expr {
+    match e {
+        Expr::Reference(r) => strip_ref(&r.expr),
+        Expr::Paren(p) => strip_ref(&p.expr),
+        e => e,
+    }
+}
+
+fn only_expr(b: &Block) -> Option<&Expr> {
+    match b.stmts.as_slice() {
+        [Stmt::Expr(e, None)] => Some(e),
+        _ => None,
+    }
+}
+
+/// An `if` whose two branches are single expressions (and so can be WGSL's `select`).
+fn simple_if(i: &ExprIf) -> bool {
+    let plain = |e: &Expr| !matches!(e, Expr::If(_) | Expr::Block(_) | Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Assign(_) | Expr::Break(_) | Expr::Continue(_));
+    let then_ok = only_expr(&i.then_branch).is_some_and(plain);
+    let else_ok = match &i.else_branch {
+        Some((_, e)) => match &**e {
+            Expr::Block(b) => only_expr(&b.block).is_some_and(plain),
+            Expr::If(ei) => simple_if(ei),
+            _ => false,
+        },
+        None => false,
+    };
+    then_ok && else_ok
+}
+
+fn is_zero(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => i.base10_digits() == "0",
+        Expr::Lit(ExprLit { lit: Lit::Float(f), .. }) => f.base10_digits().parse::<f64>() == Ok(0.0),
+        Expr::Lit(ExprLit { lit: Lit::Bool(b), .. }) => !b.value,
+        _ => false,
+    }
+}
+
+fn lit(l: &Lit) -> R<(String, Option<String>)> {
+    match l {
+        Lit::Int(i) => {
+            let d = i.base10_digits();
+            match i.suffix() {
+                "" => Ok((d.to_string(), None)),
+                "u32" | "usize" => Ok((format!("{d}u"), Some("u32".into()))),
+                "i32" | "isize" => Ok((format!("{d}i"), Some("i32".into()))),
+                "f32" => Ok((format!("{d}.0f"), Some("f32".into()))),
+                s => bad(i, format!("biformis: `{s}` numbers have no graphics-card form (u32, i32, f32)")),
+            }
+        }
+        Lit::Float(f) => match f.suffix() {
+            "" | "f32" => {
+                let d = f.base10_digits();
+                let d = if d.contains(['.', 'e', 'E']) { d.to_string() } else { format!("{d}.0") };
+                Ok((format!("{d}f"), Some("f32".into())))
+            }
+            s => bad(f, format!("biformis: `{s}` numbers have no graphics-card form (f32)")),
+        },
+        Lit::Bool(b) => Ok((b.value.to_string(), Some("bool".into()))),
+        _ => bad(l, "biformis: this literal has no graphics-card form"),
+    }
+}
+
+fn bin_op(op: &BinOp) -> Option<&'static str> {
+    Some(match op {
+        BinOp::Add(_) => "+",
+        BinOp::Sub(_) => "-",
+        BinOp::Mul(_) => "*",
+        BinOp::Div(_) => "/",
+        BinOp::Rem(_) => "%",
+        BinOp::And(_) => "&&",
+        BinOp::Or(_) => "||",
+        BinOp::BitXor(_) => "^",
+        BinOp::BitAnd(_) => "&",
+        BinOp::BitOr(_) => "|",
+        BinOp::Shl(_) => "<<",
+        BinOp::Shr(_) => ">>",
+        BinOp::Eq(_) => "==",
+        BinOp::Lt(_) => "<",
+        BinOp::Le(_) => "<=",
+        BinOp::Ne(_) => "!=",
+        BinOp::Ge(_) => ">=",
+        BinOp::Gt(_) => ">",
+        _ => return None,
+    })
+}
+
+fn assign_op(op: &BinOp) -> Option<&'static str> {
+    Some(match op {
+        BinOp::AddAssign(_) => "+=",
+        BinOp::SubAssign(_) => "-=",
+        BinOp::MulAssign(_) => "*=",
+        BinOp::DivAssign(_) => "/=",
+        BinOp::RemAssign(_) => "%=",
+        BinOp::BitXorAssign(_) => "^=",
+        BinOp::BitAndAssign(_) => "&=",
+        BinOp::BitOrAssign(_) => "|=",
+        BinOp::ShlAssign(_) => "<<=",
+        BinOp::ShrAssign(_) => ">>=",
+        _ => return None,
+    })
+}

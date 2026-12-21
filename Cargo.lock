@@ -477,6 +477,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "biformis"
+version = "0.1.0"
+dependencies = [
+ "biformis-macros",
+ "bytemuck",
+ "image",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "biformis-macros"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3428,11 +3449,28 @@ dependencies = [
  "chebrium",
  "flate2",
  "image",
+ "memrium-mapview",
  "prost",
  "resvg",
  "serde",
  "serde_json",
  "toml 0.8.23",
+ "wgpu",
+ "zbus",
+]
+
+[[package]]
+name = "memrium-mapview"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "chebrium",
+ "flate2",
+ "image",
+ "prost",
+ "resvg",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

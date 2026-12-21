@@ -1,0 +1,256 @@
+//! Running a translated kernel on a graphics card through wgpu.
+//!
+//! Only what every card has is asked for (WebGPU's default limits, plus the card's own buffer size), so a kernel that
+//! runs on one card runs on all of them. A call is split into runs of at most 4 million indices, so a long kernel
+//! never holds the card long enough for the driver to reset it, and every run is laid out in two dimensions (the
+//! 65535 groups a dimension allows are 4 million indices). Input buffers are kept between calls while their bytes stay
+//! the same, so a scene sent once is not sent again for the next frame.
+
+use crate::{Kernel, Params};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const GROUP: u32 = 64;
+const RUN: u32 = 1 << 22;
+
+pub struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    info: wgpu::AdapterInfo,
+    pipelines: Mutex<HashMap<usize, (wgpu::ComputePipeline, wgpu::BindGroupLayout)>>,
+    /// input buffers by (address, length): the buffer and a hash of the bytes it holds
+    kept: Mutex<HashMap<(usize, usize), (wgpu::Buffer, u64)>>,
+    /// how long the last call took: sending the inputs, running, reading the result back
+    pub last: Mutex<Times>,
+    /// the result, read-back and parameter buffers of the last call, kept for the next one of the same sizes
+    spare: Mutex<Option<Spare>>,
+}
+
+struct Spare {
+    out: u64,
+    uniform: u64,
+    out_buf: wgpu::Buffer,
+    read: wgpu::Buffer,
+    uniform_buf: wgpu::Buffer,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Times {
+    pub send: Duration,
+    pub run: Duration,
+    pub read: Duration,
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    // FNV-1a over 8 bytes at a time (a 10 MB scene is hashed in about a millisecond)
+    let mut h = 0xcbf29ce484222325u64;
+    let (words, rest) = bytes.split_at(bytes.len() / 8 * 8);
+    for w in words.chunks_exact(8) {
+        h = (h ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x100000001b3);
+    }
+    for &b in rest {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+impl Gpu {
+    /// Every card wgpu reaches (Vulkan, then OpenGL for cards Vulkan does not reach), dedicated first, software last.
+    pub fn all() -> Vec<Gpu> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN | wgpu::Backends::GL, ..Default::default() });
+        let mut adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN);
+        if adapters.is_empty() {
+            adapters = instance.enumerate_adapters(wgpu::Backends::GL);
+        }
+        let rank = |t: wgpu::DeviceType| match t {
+            wgpu::DeviceType::DiscreteGpu => 0,
+            wgpu::DeviceType::IntegratedGpu => 1,
+            wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => 2,
+            wgpu::DeviceType::Cpu => 3,
+        };
+        adapters.sort_by_key(|a| rank(a.get_info().device_type));
+        adapters
+            .into_iter()
+            .filter_map(|a| {
+                let name = a.get_info().name;
+                Gpu::open(a).map_err(|e| eprintln!("biformis: {name} can not be used: {e}")).ok()
+            })
+            .collect()
+    }
+
+    fn open(adapter: wgpu::Adapter) -> Result<Gpu, String> {
+        let info = adapter.get_info();
+        let have = adapter.limits();
+        let limits = wgpu::Limits {
+            max_storage_buffer_binding_size: have.max_storage_buffer_binding_size,
+            max_buffer_size: have.max_buffer_size,
+            ..wgpu::Limits::default()
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("biformis"), required_limits: limits, ..Default::default() }))
+            .map_err(|e| e.to_string())?;
+        Ok(Gpu { device, queue, info, pipelines: Mutex::default(), kept: Mutex::default(), last: Mutex::default(), spare: Mutex::default() })
+    }
+
+    pub fn software(&self) -> bool {
+        self.info.device_type == wgpu::DeviceType::Cpu
+    }
+
+    pub fn describe(&self) -> String {
+        let kind = match self.info.device_type {
+            wgpu::DeviceType::DiscreteGpu => "dedicated",
+            wgpu::DeviceType::IntegratedGpu => "integrated",
+            wgpu::DeviceType::Cpu => "software",
+            _ => "other",
+        };
+        format!("{} ({kind}, {:?})", self.info.name, self.info.backend)
+    }
+
+    fn pipeline(&self, k: &Kernel) -> Result<(wgpu::ComputePipeline, wgpu::BindGroupLayout), String> {
+        let key = k.wgsl.as_ptr() as usize;
+        if let Some(p) = self.pipelines.lock().unwrap().get(&key) {
+            return Ok(p.clone());
+        }
+        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(k.name), source: wgpu::ShaderSource::Wgsl(k.wgsl.into()) });
+        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let mut entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
+            storage(1, false),
+        ];
+        entries.extend((0..k.inputs as u32).map(|j| storage(2 + j, true)));
+        let layout = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(k.name), entries: &entries });
+        let pl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(k.name), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+        let pipeline = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(k.name),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("biformis_main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        if let Some(e) = pollster::block_on(self.device.pop_error_scope()) {
+            return Err(e.to_string());
+        }
+        self.pipelines.lock().unwrap().insert(key, (pipeline.clone(), layout.clone()));
+        Ok((pipeline, layout))
+    }
+
+    fn input(&self, bytes: &[u8]) -> wgpu::Buffer {
+        let key = (bytes.as_ptr() as usize, bytes.len());
+        let h = hash(bytes);
+        let mut kept = self.kept.lock().unwrap();
+        if let Some((b, kh)) = kept.get(&key) {
+            if *kh == h {
+                return b.clone();
+            }
+        }
+        // (a buffer can not be empty: 4 bytes stand for an empty slice)
+        let size = (bytes.len().max(4) as u64).next_multiple_of(4);
+        let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis input"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        if !bytes.is_empty() {
+            let mut padded;
+            let data = if bytes.len() % 4 == 0 {
+                bytes
+            } else {
+                padded = bytes.to_vec();
+                padded.resize(size as usize, 0);
+                &padded
+            };
+            self.queue.write_buffer(&b, 0, data);
+        }
+        if kept.len() > 32 {
+            kept.clear();
+        }
+        kept.insert(key, (b.clone(), h));
+        b
+    }
+
+    /// The kernel for every index below `n`, its results in order.
+    pub fn map<R: bytemuck::Pod + Default>(&self, k: &Kernel, n: u32, inputs: &[&[u8]], params: &Params) -> Result<Vec<R>, String> {
+        let mut out = vec![R::default(); n as usize];
+        if n == 0 {
+            return Ok(out);
+        }
+        let started = Instant::now();
+        let (pipeline, layout) = self.pipeline(k)?;
+        let ins: Vec<wgpu::Buffer> = inputs.iter().map(|b| self.input(b)).collect();
+        let size = std::mem::size_of::<R>() as u64;
+        let run = RUN.min(n);
+        let (out_size, uniform_size) = (run as u64 * size, (16 + params.0.len() as u64).next_multiple_of(16));
+        let spare = self.spare.lock().unwrap().take().filter(|sp| sp.out == out_size && sp.uniform == uniform_size);
+        let sp = match spare {
+            Some(sp) => sp,
+            None => Spare {
+                out: out_size,
+                uniform: uniform_size,
+                out_buf: self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis out"), size: out_size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+                read: self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis read"), size: out_size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+                uniform_buf: self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis params"), size: uniform_size, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            },
+        };
+        let (out_buf, read, uniform) = (&sp.out_buf, &sp.read, &sp.uniform_buf);
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: out_buf.as_entire_binding() },
+        ];
+        entries.extend(ins.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(k.name), layout: &layout, entries: &entries });
+        let mut times = Times { send: started.elapsed(), ..Times::default() };
+        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut base = 0u32;
+        while base < n {
+            let count = run.min(n - base);
+            let groups = count.div_ceil(GROUP);
+            let gx = groups.min(65535);
+            let gy = groups.div_ceil(gx);
+            let mut p = Vec::with_capacity(uniform.size() as usize);
+            for v in [count, gx * GROUP, base, 0] {
+                p.extend_from_slice(&v.to_le_bytes());
+            }
+            p.extend_from_slice(&params.0);
+            p.resize(uniform.size() as usize, 0);
+            self.queue.write_buffer(&uniform, 0, &p);
+            let t = Instant::now();
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(k.name) });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(k.name), timestamp_writes: None });
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind, &[]);
+                pass.dispatch_workgroups(gx, gy, 1);
+            }
+            let bytes = count as u64 * size;
+            enc.copy_buffer_to_buffer(out_buf, 0, read, 0, bytes);
+            let done = self.queue.submit([enc.finish()]);
+            let slice = read.slice(..bytes);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            self.device.poll(wgpu::PollType::WaitForSubmissionIndex(done)).map_err(|e| e.to_string())?;
+            rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+            times.run += t.elapsed();
+            let t = Instant::now();
+            out[base as usize..(base + count) as usize].copy_from_slice(bytemuck::cast_slice(&slice.get_mapped_range()));
+            read.unmap();
+            times.read += t.elapsed();
+            base += count;
+        }
+        if let Some(e) = pollster::block_on(self.device.pop_error_scope()) {
+            return Err(e.to_string());
+        }
+        *self.last.lock().unwrap() = times;
+        *self.spare.lock().unwrap() = Some(sp);
+        Ok(out)
+    }
+}
