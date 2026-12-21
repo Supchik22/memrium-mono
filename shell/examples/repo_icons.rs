@@ -178,24 +178,24 @@ fn icons() -> Vec<Icon> {
         // the shell: an M of jelly glass
         Icon {
             repo: "memrium",
-            top: "#FF62A8",
-            bottom: "#7438F5",
+            top: "#FF7DB9",
+            bottom: "#EC3F8C",
             layers: vec![
-                ("M", format!("<path d='M112 396 V132 L256 300 L400 132 V396' fill='none' stroke='{w}' stroke-width='78' stroke-linecap='round' stroke-linejoin='round'/>"), 0.97, glass(0.85, 0.25), "#E06BFF"),
+                ("M", format!("<path d='M112 396 V132 L256 300 L400 132 V396' fill='none' stroke='{w}' stroke-width='78' stroke-linecap='round' stroke-linejoin='round'/>"), 0.97, glass(0.85, 0.25), "#FF6FB0"),
             ],
         },
         // the whole desktop: a screen with a window and the dock
         Icon {
             repo: "memrium-desktop",
-            top: "#FF62A8",
-            bottom: "#7438F5",
+            top: "#FF7DB9",
+            bottom: "#EC3F8C",
             layers: vec![
-                ("stand", format!("<rect x='222' y='356' width='68' height='52' fill='{w}'/><rect x='150' y='398' width='212' height='32' rx='16' fill='{w}'/>"), 0.72, glass(0.4, 0.3), "#8C45E8"),
-                ("screen", format!("<rect x='40' y='74' width='432' height='292' rx='38' fill='{w}'/>"), 0.6, glass(0.65, 0.4), "#7A3BD6"),
-                ("window", format!("<rect x='84' y='112' width='224' height='158' rx='22' fill='{w}'/>"), 0.95, glass(0.8, 0.2), "#E7A1FF"),
-                ("small M", "<path d='M146 236 V156 L196 212 L246 156 V236' fill='none' stroke='#A44AF0' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/>".into(), 0.95, detail(), "#4A1580"),
+                ("stand", format!("<rect x='222' y='356' width='68' height='52' fill='{w}'/><rect x='150' y='398' width='212' height='32' rx='16' fill='{w}'/>"), 0.72, glass(0.4, 0.3), "#D9468E"),
+                ("screen", format!("<rect x='40' y='74' width='432' height='292' rx='38' fill='{w}'/>"), 0.6, glass(0.65, 0.4), "#B8357A"),
+                ("window", format!("<rect x='84' y='112' width='224' height='158' rx='22' fill='{w}'/>"), 0.95, glass(0.8, 0.2), "#FFB8D9"),
+                ("small M", "<path d='M146 236 V156 L196 212 L246 156 V236' fill='none' stroke='#E53F8B' stroke-width='22' stroke-linecap='round' stroke-linejoin='round'/>".into(), 0.95, detail(), "#6A1240"),
                 ("dock", format!("<rect x='156' y='298' width='200' height='44' rx='22' fill='{w}'/>"), 0.97, glass(0.8, 0.2), "#FF8CC6"),
-                ("dock icons", "<circle cx='196' cy='320' r='12' fill='#FF4F9A'/><circle cx='236' cy='320' r='12' fill='#B04CFF'/><circle cx='276' cy='320' r='12' fill='#4F8CFF'/><circle cx='316' cy='320' r='12' fill='#34C98B'/>".into(), 0.95, detail(), ""),
+                ("dock icons", "<circle cx='196' cy='320' r='12' fill='#FF4F9A'/><circle cx='236' cy='320' r='12' fill='#FF8A3D'/><circle cx='276' cy='320' r='12' fill='#4F8CFF'/><circle cx='316' cy='320' r='12' fill='#34C98B'/>".into(), 0.95, detail(), ""),
             ],
         },
     ]
