@@ -85,8 +85,8 @@ impl Default for Cpu {
 
 impl Cpu {
     /// `f(i)` for every `i` below `n`, on all threads.
-    pub fn map<R: Copy + Default + Send, F: Fn(u32) -> R + Sync>(&self, n: u32, f: F) -> Vec<R> {
-        let mut out = vec![R::default(); n as usize];
+    pub fn map<R: bytemuck::Zeroable + Copy + Send, F: Fn(u32) -> R + Sync>(&self, n: u32, f: F) -> Vec<R> {
+        let mut out = vec![R::zeroed(); n as usize];
         // runs of 1024 indices handed out in turn, so a slow part of the picture does not keep one thread busy alone
         const RUN: usize = 1024;
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -151,7 +151,7 @@ impl Device {
     /// The kernel modules made by `#[biformis::module]` call this; it is public for them.
     pub fn map<R, F>(&self, kernel: &Kernel, n: u32, f: F, inputs: &[&[u8]], params: &Params) -> Vec<R>
     where
-        R: bytemuck::Pod + Default + Send,
+        R: bytemuck::Pod + Send,
         F: Fn(u32) -> R + Sync,
     {
         match self {

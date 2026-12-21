@@ -74,6 +74,9 @@ fn expand(m: &mut ItemMod) -> syn::Result<proc_macro2::TokenStream> {
             #[doc = #doc]
             #[allow(dead_code, clippy::too_many_arguments)]
             pub mod #name {
+                // (the kernel's argument and result types are the module's)
+                #[allow(unused_imports)]
+                use super::*;
                 /// The WGSL `#[biformis::module]` made from the kernel (naga checked it while the crate was built).
                 pub const KERNEL: ::biformis::Kernel = ::biformis::Kernel { name: #label, wgsl: #source, inputs: #n_ins };
                 pub fn run(device: &::biformis::Device, n: u32, #(#decl),*) -> ::std::vec::Vec<#ret> {

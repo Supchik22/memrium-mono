@@ -70,7 +70,9 @@ fn ty(t: &Type, m: &Module) -> R<String> {
                 "V3" => "vec3<f32>".into(),
                 "V4" => "vec4<f32>".into(),
                 s if m.structs.iter().any(|st| st.name == s) => esc(s),
-                _ => return bad(t, format!("biformis: the type `{last}` has no graphics-card form (f32, u32, i32, bool, usize, V2/V3/V4, arrays and this module's structs do)")),
+                // (an enum without fields is its number)
+                s if m.enums.iter().any(|e| e.name == s) => "u32".into(),
+                _ => return bad(t, format!("biformis: the type `{last}` has no graphics-card form (f32, u32, i32, bool, usize, V2/V3/V4, arrays, this module's structs and plain enums do)")),
             })
         }
         _ => bad(t, "biformis: this type has no graphics-card form"),
@@ -91,17 +93,33 @@ fn slice_elem(t: &Type) -> Option<&Type> {
 struct Struct {
     name: String,
     fields: Vec<(String, Type)>,
+    /// `#[repr(C)]`: laid out as written, so it can go into a buffer
+    repr_c: bool,
+}
+
+/// An enum whose variants carry nothing: on the card each variant is a `u32` constant `Enum_Variant`.
+struct Enum {
+    name: String,
+    variants: Vec<(String, u64)>,
+}
+
+/// A kernel's slice: its element type in a function, and the Rust type when the buffer holds it in another form.
+#[derive(Clone)]
+struct Binding {
+    elem: String,
+    wired: Option<Type>,
 }
 
 pub struct Module {
     structs: Vec<Struct>,
+    enums: Vec<Enum>,
     consts: Vec<ItemConst>,
     fns: HashMap<String, ItemFn>,
 }
 
 impl Module {
     pub fn read(items: &[Item]) -> R<Module> {
-        let mut m = Module { structs: vec![], consts: vec![], fns: HashMap::new() };
+        let mut m = Module { structs: vec![], enums: vec![], consts: vec![], fns: HashMap::new() };
         for it in items {
             match it {
                 Item::Struct(s) => {
@@ -110,7 +128,36 @@ impl Module {
                     }
                     let Fields::Named(f) = &s.fields else { return bad(&s.fields, "biformis: a kernel's struct needs named fields") };
                     let fields = f.named.iter().map(|f| (f.ident.as_ref().unwrap().to_string(), f.ty.clone())).collect();
-                    m.structs.push(Struct { name: s.ident.to_string(), fields });
+                    let repr_c = s.attrs.iter().any(|a| {
+                        let mut c = false;
+                        if a.path().is_ident("repr") {
+                            let _ = a.parse_nested_meta(|m| {
+                                c |= m.path.is_ident("C");
+                                Ok(())
+                            });
+                        }
+                        c
+                    });
+                    m.structs.push(Struct { name: s.ident.to_string(), fields, repr_c });
+                }
+                Item::Enum(e) => {
+                    if !e.generics.params.is_empty() {
+                        return bad(&e.generics, "biformis: a kernel's enum can not be generic");
+                    }
+                    let mut variants = vec![];
+                    let mut next = 0u64;
+                    for v in &e.variants {
+                        if !matches!(v.fields, Fields::Unit) {
+                            return bad(v, "biformis: on the graphics card an enum is a number: its variants can not carry fields");
+                        }
+                        if let Some((_, d)) = &v.discriminant {
+                            let Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) = d else { return bad(d, "biformis: a variant's number is a plain number") };
+                            next = i.base10_parse()?;
+                        }
+                        variants.push((v.ident.to_string(), next));
+                        next += 1;
+                    }
+                    m.enums.push(Enum { name: e.ident.to_string(), variants });
                 }
                 Item::Const(c) => m.consts.push(c.clone()),
                 Item::Fn(f) => {
@@ -119,7 +166,146 @@ impl Module {
                 _ => {}
             }
         }
+        for e in &m.enums {
+            for (v, _) in &e.variants {
+                let c = format!("{}_{v}", e.name);
+                if m.consts.iter().any(|k| k.ident == c) || m.fns.contains_key(&c) || m.structs.iter().any(|s| s.name == c) {
+                    return Err(Error::new(proc_macro2::Span::call_site(), format!("biformis: `{}::{v}` is the constant `{c}` on the graphics card, and the module already has a `{c}`", e.name)));
+                }
+            }
+        }
         Ok(m)
+    }
+
+    /// The variant `name` of an enum (`Enum::name`, or `name` alone where only one enum has it): its WGSL constant.
+    fn variant(&self, en: Option<&str>, name: &str) -> Option<String> {
+        self.enums
+            .iter()
+            .filter(|e| en.is_none_or(|n| e.name == n))
+            .find(|e| e.variants.iter().any(|v| v.0 == name))
+            .map(|e| format!("{}_{name}", e.name))
+    }
+
+    /// A number the macro can see: a literal or a constant of the module given as one.
+    fn number(&self, e: &Expr) -> Option<usize> {
+        match e {
+            Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => i.base10_parse().ok(),
+            Expr::Path(p) => self.consts.iter().find(|c| p.path.is_ident(&c.ident)).and_then(|c| self.number(&c.expr)),
+            Expr::Paren(p) => self.number(&p.expr),
+            _ => None,
+        }
+    }
+
+    /// How a value of type `t` lies in a buffer: the WGSL type there, and whether that differs from its type in a function
+    /// (a vector is a plain array of floats there, so that it lies as Rust's `#[repr(C)]` lays it). `need` gathers the
+    /// structs that need a buffer form of their own.
+    fn wire(&self, t: &Type, need: &mut Vec<String>) -> R<(String, bool)> {
+        let fn_ty = ty(t, self)?;
+        match t {
+            Type::Paren(p) => return self.wire(&p.elem, need),
+            Type::Group(g) => return self.wire(&g.elem, need),
+            Type::Array(a) => {
+                let (w, d) = self.wire(&a.elem, need)?;
+                let n = Fx::new(self).count(&a.len)?;
+                if d && self.number(&a.len).is_none_or(|n| n > 64) {
+                    return bad(t, "biformis: an array of vectors or structs in a buffer needs a length of at most 64 the macro can see");
+                }
+                return Ok((format!("array<{w}, {n}>"), d));
+            }
+            _ => {}
+        }
+        Ok(match fn_ty.as_str() {
+            "f32" | "u32" | "i32" => (fn_ty, false),
+            "bool" => return bad(t, "biformis: a bool has no fixed form in a buffer; use u32"),
+            "vec2<f32>" => ("array<f32, 2>".into(), true),
+            "vec3<f32>" => ("array<f32, 3>".into(), true),
+            "vec4<f32>" => ("array<f32, 4>".into(), true),
+            _ => {
+                let Type::Path(p) = t else { return bad(t, "biformis: this type has no form in a buffer") };
+                let last = p.path.segments.last().unwrap().ident.to_string();
+                if self.enums.iter().any(|e| e.name == last) {
+                    return bad(t, "biformis: an enum has no fixed form in a buffer; use u32");
+                }
+                let Some(st) = self.structs.iter().find(|s| s.name == last) else { return bad(t, "biformis: this type has no form in a buffer") };
+                if !st.repr_c {
+                    return bad(t, format!("biformis: `{last}` goes into a buffer, so it needs #[repr(C)] (and bytemuck's Pod): then the processor lays it out as the card reads it"));
+                }
+                let mut differs = false;
+                for (_, ft) in &st.fields {
+                    differs |= self.wire(ft, need)?.1;
+                }
+                if differs {
+                    if !need.contains(&last) {
+                        need.push(last.clone());
+                    }
+                    (format!("Biformis_wire_{}", esc(&last)), true)
+                } else {
+                    (fn_ty, false)
+                }
+            }
+        })
+    }
+
+    /// A value of type `t` read from a buffer (`e`, in the buffer's form) as a function holds it.
+    fn load(&self, t: &Type, e: &str) -> R<String> {
+        self.convert(t, e, true)
+    }
+
+    /// A value of type `t` (`e`) in the form a buffer holds it.
+    fn store(&self, t: &Type, e: &str) -> R<String> {
+        self.convert(t, e, false)
+    }
+
+    fn convert(&self, t: &Type, e: &str, load: bool) -> R<String> {
+        if !self.wire(t, &mut vec![])?.1 {
+            return Ok(e.to_string());
+        }
+        let fn_ty = ty(t, self)?;
+        Ok(match t {
+            Type::Paren(p) => self.convert(&p.elem, e, load)?,
+            Type::Group(g) => self.convert(&g.elem, e, load)?,
+            Type::Array(a) => {
+                let n = self.number(&a.len).unwrap();
+                let items: Vec<String> = (0..n).map(|k| self.convert(&a.elem, &format!("{e}[{k}]"), load)).collect::<R<_>>()?;
+                let at = if load { fn_ty } else { self.wire(t, &mut vec![])?.0 };
+                format!("{at}({})", items.join(", "))
+            }
+            _ => match fn_ty.as_str() {
+                "vec2<f32>" | "vec3<f32>" | "vec4<f32>" => {
+                    let n = fn_ty.as_bytes()[3] - b'0';
+                    if load {
+                        format!("{fn_ty}({})", (0..n).map(|k| format!("{e}[{k}]")).collect::<Vec<_>>().join(", "))
+                    } else {
+                        format!("array<f32, {n}>({})", ["x", "y", "z", "w"][..n as usize].iter().map(|c| format!("{e}.{c}")).collect::<Vec<_>>().join(", "))
+                    }
+                }
+                st => format!("biformis_{}_{st}({e})", if load { "load" } else { "store" }),
+            },
+        })
+    }
+
+    /// The buffer forms of the structs in `need` (and of those inside them), with the functions between the two forms.
+    fn wire_structs(&self, need: &mut Vec<String>) -> R<String> {
+        let mut out = String::new();
+        let mut k = 0;
+        while k < need.len() {
+            let name = need[k].clone();
+            k += 1;
+            let st = self.structs.iter().find(|s| s.name == name).unwrap();
+            let w = format!("Biformis_wire_{}", esc(&name));
+            let n = esc(&name);
+            out += &format!("struct {w} {{\n");
+            let (mut loads, mut stores) = (vec![], vec![]);
+            for (f, ft) in &st.fields {
+                out += &format!("    {}: {},\n", esc(f), self.wire(ft, need)?.0);
+                loads.push(self.load(ft, &format!("w.{}", esc(f)))?);
+                stores.push(self.store(ft, &format!("v.{}", esc(f)))?);
+            }
+            out += "}\n";
+            out += &format!("fn biformis_load_{n}(w: {w}) -> {n} {{\n    return {n}({});\n}}\n", loads.join(", "));
+            out += &format!("fn biformis_store_{n}(v: {n}) -> {w} {{\n    return {w}({});\n}}\n", stores.join(", "));
+        }
+        Ok(out)
     }
 
     fn field_ty(&self, st: &str, field: &str) -> Option<String> {
@@ -137,17 +323,10 @@ impl Module {
         if !ok_first {
             return bad(sig, "biformis: a kernel's first argument is its index: `i: u32`");
         }
-        let ret = match &sig.output {
-            ReturnType::Type(_, t) => {
-                let r = ty(t, self)?;
-                let plain = |s: &str| matches!(s, "u32" | "i32" | "f32");
-                let ok = plain(&r) || r.strip_prefix("array<").and_then(|s| s.split(',').next()).is_some_and(plain);
-                if !ok {
-                    return bad(t, "biformis: a kernel returns u32, i32, f32 or an array of them (one result per index)");
-                }
-                r
-            }
-            ReturnType::Default => return bad(sig, "biformis: a kernel returns its result for the index (u32, i32, f32 or an array of them)"),
+        let mut need = vec![];
+        let (ret_ty, ret) = match &sig.output {
+            ReturnType::Type(_, t) => (&**t, self.wire(t, &mut need).map_err(|e| Error::new(t.span(), format!("{e} (a kernel's result goes into a buffer)")))?.0),
+            ReturnType::Default => return bad(sig, "biformis: a kernel returns its result for the index (a number, a vector, an array or a #[repr(C)] struct)"),
         };
         let mut bindings = HashMap::new();
         let mut decls = String::new();
@@ -161,12 +340,10 @@ impl Module {
                 if matches!(&*t.ty, Type::Reference(r) if r.mutability.is_some()) {
                     return bad(&t.ty, "biformis: a kernel only reads its slices; what it makes is its return value");
                 }
-                let et = ty(e, self)?;
-                if !matches!(et.as_str(), "u32" | "i32" | "f32") {
-                    return bad(e, "biformis: a kernel's slices hold u32, i32 or f32");
-                }
-                decls += &format!("@group(0) @binding({slot}) var<storage, read> {}: array<{et}>;\n", esc(&name));
-                bindings.insert(name, et);
+                let elem = ty(e, self)?;
+                let (wt, differs) = self.wire(e, &mut need)?;
+                decls += &format!("@group(0) @binding({slot}) var<storage, read> {}: array<{wt}>;\n", esc(&name));
+                bindings.insert(name, Binding { elem, wired: differs.then(|| e.clone()) });
                 slot += 1;
             } else {
                 let st = ty(&t.ty, self)?;
@@ -194,6 +371,12 @@ impl Module {
             }
             out += "}\n";
         }
+        out += &self.wire_structs(&mut need)?;
+        for e in &self.enums {
+            for (v, n) in &e.variants {
+                out += &format!("const {}_{v}: u32 = {n}u;\n", e.name);
+            }
+        }
         for c in &self.consts {
             let mut fx = Fx::new(self);
             let (v, _) = fx.expr(&c.expr)?;
@@ -213,9 +396,10 @@ impl Module {
         }
         let pass: Vec<String> = scalars.iter().map(|(n, _)| format!(", biformis_params.{n}")).collect();
         out += &format!(
-            "@compute @workgroup_size(64)\nfn biformis_main(@builtin(global_invocation_id) biformis_id: vec3<u32>) {{\n    let biformis_j = biformis_id.x + biformis_id.y * biformis_params.biformis_stride;\n    if (biformis_j >= biformis_params.biformis_count) {{\n        return;\n    }}\n    biformis_out[biformis_j] = {}(biformis_params.biformis_base + biformis_j{});\n}}\n",
+            "@compute @workgroup_size(64)\nfn biformis_main(@builtin(global_invocation_id) biformis_id: vec3<u32>) {{\n    let biformis_j = biformis_id.x + biformis_id.y * biformis_params.biformis_stride;\n    if (biformis_j >= biformis_params.biformis_count) {{\n        return;\n    }}\n    let biformis_r = {}(biformis_params.biformis_base + biformis_j{});\n    biformis_out[biformis_j] = {};\n}}\n",
             esc(&sig.ident.to_string()),
-            pass.concat()
+            pass.concat(),
+            self.store(ret_ty, "biformis_r")?
         );
         Ok(out)
     }
@@ -228,25 +412,40 @@ pub fn check(src: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// A local of a function on the card.
+#[derive(Clone)]
+struct Var {
+    name: String,
+    ty: Option<String>,
+    /// an `&mut` argument: a pointer, read and written through as `(*name)`
+    ptr: bool,
+}
+
 /// Translating one function.
 struct Fx<'a> {
     m: &'a Module,
     out: String,
     depth: usize,
-    /// Rust name -> (WGSL name, WGSL type if known), innermost scope last
-    scopes: Vec<HashMap<String, (String, Option<String>)>>,
+    /// Rust name -> the local, innermost scope last
+    scopes: Vec<HashMap<String, Var>>,
     used: HashSet<String>,
-    /// the kernel's buffers: Rust name -> element type
-    bindings: HashMap<String, String>,
+    /// the kernel's buffers by their Rust names
+    bindings: HashMap<String, Binding>,
     calls: Vec<String>,
     ret: Option<String>,
+    /// the types of the values given to a `Tail::Assign`, innermost `let` last (the variable is typed by them)
+    given: Vec<Vec<Option<String>>>,
+    marks: usize,
 }
 
+/// What becomes of the value at the end of a block.
 enum Tail {
     /// the block is a function's body: its last expression is returned
     Return,
     /// a statement block: no value
     Not,
+    /// the block gives a `let`'s or an assignment's value: it is assigned to this (a WGSL place)
+    Assign(String),
 }
 
 impl<'a> Fx<'a> {
@@ -254,7 +453,7 @@ impl<'a> Fx<'a> {
         let mut used: HashSet<String> = m.fns.keys().map(|s| esc(s)).collect();
         used.extend(m.consts.iter().map(|c| esc(&c.ident.to_string())));
         used.extend(m.structs.iter().map(|s| esc(&s.name)));
-        Fx { m, out: String::new(), depth: 1, scopes: vec![HashMap::new()], used, bindings: HashMap::new(), calls: vec![], ret: None }
+        Fx { m, out: String::new(), depth: 1, scopes: vec![HashMap::new()], used, bindings: HashMap::new(), calls: vec![], ret: None, given: vec![], marks: 0 }
     }
 
     fn line(&mut self, s: &str) {
@@ -265,7 +464,8 @@ impl<'a> Fx<'a> {
         self.out += "\n";
     }
 
-    fn declare(&mut self, rust: &str, t: Option<String>) -> String {
+    /// A WGSL name for a Rust one, not used yet in this function.
+    fn fresh(&mut self, rust: &str) -> String {
         let base = esc(rust);
         let mut name = base.clone();
         let mut k = 1;
@@ -274,15 +474,31 @@ impl<'a> Fx<'a> {
             name = format!("{base}_{k}");
         }
         self.used.insert(name.clone());
-        self.scopes.last_mut().unwrap().insert(rust.to_string(), (name.clone(), t));
         name
     }
 
-    fn var(&self, rust: &str) -> Option<(String, Option<String>)> {
+    /// `rust` stands for the WGSL `name` from here to the end of the scope.
+    fn bind(&mut self, rust: &str, name: String, ty: Option<String>, ptr: bool) {
+        self.scopes.last_mut().unwrap().insert(rust.to_string(), Var { name, ty, ptr });
+    }
+
+    fn declare(&mut self, rust: &str, t: Option<String>) -> String {
+        let name = self.fresh(rust);
+        self.bind(rust, name.clone(), t, false);
+        name
+    }
+
+    fn var(&self, rust: &str) -> Option<Var> {
         self.scopes.iter().rev().find_map(|s| s.get(rust).cloned())
     }
 
-    fn function(mut self, f: &ItemFn, bindings: &HashMap<String, String>) -> R<(String, Vec<String>)> {
+    /// A place in the text to be filled in later (the type of a variable whose value is worked out below it).
+    fn mark(&mut self) -> String {
+        self.marks += 1;
+        format!("/*biformis_mark_{}*/", self.marks)
+    }
+
+    fn function(mut self, f: &ItemFn, bindings: &HashMap<String, Binding>) -> R<(String, Vec<String>)> {
         let sig = &f.sig;
         if !sig.generics.params.is_empty() {
             return bad(&sig.generics, "biformis: a kernel's function can not be generic");
@@ -302,6 +518,16 @@ impl<'a> Fx<'a> {
                     return bad(&t.pat, format!("biformis: on the graphics card a slice is one of the kernel's buffers, so `{name}` must be a slice argument of the kernel under the same name"));
                 }
                 continue;
+            }
+            if let Type::Reference(r) = &*t.ty {
+                if r.mutability.is_some() {
+                    // `&mut T`: a pointer to the caller's variable
+                    let wt = ty(&r.elem, self.m)?;
+                    let w = self.fresh(&name);
+                    self.bind(&name, w.clone(), Some(wt.clone()), true);
+                    params.push(format!("{w}: ptr<function, {wt}>"));
+                    continue;
+                }
             }
             let wt = ty(&t.ty, self.m)?;
             if p.mutability.is_some() {
@@ -361,35 +587,131 @@ impl<'a> Fx<'a> {
             }
             Stmt::Expr(e, semi) => {
                 if last && semi.is_none() {
-                    if let Tail::Return = tail {
-                        return self.returned(e);
-                    }
+                    return self.tail_value(e, tail);
                 }
                 self.statement(e)
             }
         }
     }
 
-    /// A tail expression of a function: returned (an `if` returns from each branch).
-    fn returned(&mut self, e: &Expr) -> R<()> {
+    /// The value a block ends with: returned, assigned, or (for a statement block) done. An `if` or a `match` passes it on
+    /// to each of its branches.
+    fn tail_value(&mut self, e: &Expr, tail: &Tail) -> R<()> {
         match e {
-            Expr::If(i) if i.else_branch.is_some() => self.if_stmt(i, &Tail::Return),
-            Expr::Block(b) => {
+            Expr::If(i) if i.else_branch.is_some() => self.if_stmt(i, tail),
+            Expr::Match(m) => self.match_stmt(m, tail),
+            Expr::Block(b) if b.label.is_none() => {
                 self.line("{");
                 self.depth += 1;
-                self.stmts(&b.block, &Tail::Return)?;
+                self.stmts(&b.block, tail)?;
                 self.depth -= 1;
                 self.line("}");
                 Ok(())
             }
-            Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) => self.statement(e),
-            Expr::If(i) if i.else_branch.is_none() => self.statement(e),
-            _ => {
-                let (v, _) = self.expr(e)?;
-                self.line(&format!("return {v};"));
-                Ok(())
-            }
+            Expr::Paren(p) if flows(&p.expr) => self.tail_value(&p.expr, tail),
+            Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Break(_) | Expr::Continue(_) | Expr::If(_) => self.statement(e),
+            _ => match tail {
+                Tail::Not => self.statement(e),
+                Tail::Return => {
+                    let (v, _) = self.expr_for(e, self.ret.clone().as_deref())?;
+                    self.line(&format!("return {v};"));
+                    Ok(())
+                }
+                Tail::Assign(place) => {
+                    let (v, t) = self.expr(e)?;
+                    if let Some(g) = self.given.last_mut() {
+                        g.push(t);
+                    }
+                    self.line(&format!("{place} = {v};"));
+                    Ok(())
+                }
+            },
         }
+    }
+
+    /// `match` as an `if` chain on a copy of the value. The last arm without a guard is the final `else`: Rust has
+    /// already made sure the arms cover every value.
+    fn match_stmt(&mut self, m: &ExprMatch, tail: &Tail) -> R<()> {
+        let (v, t) = self.expr(&m.expr)?;
+        let tmp = self.fresh("biformis_m");
+        self.line(&format!("let {tmp} = {v};"));
+        let n = m.arms.len();
+        for (k, arm) in m.arms.iter().enumerate() {
+            self.scopes.push(HashMap::new());
+            let mut cond = self.pattern(&arm.pat, &tmp, t.as_deref())?;
+            if let Some((_, g)) = &arm.guard {
+                let (gv, _) = self.expr(g)?;
+                cond = if cond == "true" { gv } else { format!("{cond} && ({gv})") };
+            }
+            let rest = k + 1 == n && arm.guard.is_none();
+            let head = match (k, rest) {
+                (0, true) => "{".to_string(),
+                (0, false) => format!("if ({cond}) {{"),
+                (_, true) => "} else {".to_string(),
+                (_, false) => format!("}} else if ({cond}) {{"),
+            };
+            self.line(&head);
+            self.depth += 1;
+            match &*arm.body {
+                Expr::Block(b) if b.label.is_none() => self.stmts(&b.block, tail)?,
+                body => self.tail_value(body, tail)?,
+            }
+            self.depth -= 1;
+            self.scopes.pop();
+        }
+        if n == 0 {
+            return bad(m, "biformis: a `match` with no arms");
+        }
+        self.line("}");
+        Ok(())
+    }
+
+    /// The test a `match` arm's pattern makes of the value `v` (of type `t`); a name in it stands for `v`.
+    fn pattern(&mut self, p: &Pat, v: &str, t: Option<&str>) -> R<String> {
+        Ok(match p {
+            Pat::Wild(_) => "true".into(),
+            Pat::Paren(pp) => self.pattern(&pp.pat, v, t)?,
+            Pat::Lit(l) => format!("({v} == {})", lit(&l.lit)?.0),
+            Pat::Or(o) => {
+                let parts: Vec<String> = o.cases.iter().map(|c| self.pattern(c, v, t)).collect::<R<_>>()?;
+                if parts.iter().any(|c| c == "true") {
+                    "true".into()
+                } else {
+                    format!("({})", parts.join(" || "))
+                }
+            }
+            Pat::Range(r) => {
+                let mut parts = vec![];
+                if let Some(a) = &r.start {
+                    parts.push(format!("{} <= {v}", self.expr(a)?.0));
+                }
+                if let Some(b) = &r.end {
+                    let op = if matches!(r.limits, RangeLimits::Closed(_)) { "<=" } else { "<" };
+                    parts.push(format!("{v} {op} {}", self.expr(b)?.0));
+                }
+                format!("({})", parts.join(" && "))
+            }
+            Pat::Path(pp) => format!("({v} == {})", self.path(pp)?.0),
+            Pat::Ident(id) => {
+                let name = id.ident.to_string();
+                if id.by_ref.is_some() || id.mutability.is_some() {
+                    return bad(id, "biformis: a name in a `match` arm is a plain copy of the value (no `ref`, no `mut`)");
+                }
+                if let Some((_, sub)) = &id.subpat {
+                    let c = self.pattern(sub, v, t)?;
+                    self.bind(&name, v.to_string(), t.map(str::to_string), false);
+                    c
+                } else if let Some(c) = self.m.variant(None, &name) {
+                    format!("({v} == {c})")
+                } else if self.m.consts.iter().any(|c| c.ident == name) {
+                    format!("({v} == {})", esc(&name))
+                } else {
+                    self.bind(&name, v.to_string(), t.map(str::to_string), false);
+                    "true".into()
+                }
+            }
+            _ => return bad(p, "biformis: in a `match` the graphics card takes numbers, ranges, constants, enum variants, `|`, `_` and names"),
+        })
     }
 
     fn local(&mut self, l: &Local) -> R<()> {
@@ -409,11 +731,33 @@ impl<'a> Fx<'a> {
             }
             return Ok(());
         }
-        let Pat::Ident(p) = pat else { return bad(pat, "biformis: only `let name` and `let mut name` (no patterns) on the graphics card") };
+        match pat {
+            Pat::Tuple(tp) => return self.let_tuple(tp, l),
+            Pat::Slice(sp) => return self.let_slice(sp, l),
+            _ => {}
+        }
+        let Pat::Ident(p) = pat else { return bad(pat, "biformis: `let` takes a name, `(a, b)` or `[a, b, c]` on the graphics card") };
         let wann = match ann {
             Some(t) => Some(ty(t, self.m)?),
             None => None,
         };
+        if let Some(init) = &l.init {
+            if flows(&init.expr) {
+                // a value worked out by statements: a variable declared first and assigned in each branch
+                let w = self.fresh(&p.ident.to_string());
+                let mark = self.mark();
+                self.line(&format!("var {w}{mark};"));
+                self.given.push(vec![]);
+                self.tail_value(&init.expr, &Tail::Assign(w.clone()))?;
+                let given = self.given.pop().unwrap();
+                let Some(t) = wann.or_else(|| given.into_iter().flatten().next()) else {
+                    return bad(l, "biformis: write the type of this variable (`let x: f32 = ...`): no branch says it");
+                };
+                self.out = self.out.replacen(&mark, &format!(": {t}"), 1);
+                self.bind(&p.ident.to_string(), w, Some(t), false);
+                return Ok(());
+            }
+        }
         let init = match &l.init {
             Some(i) => {
                 if wann.is_none() {
@@ -440,9 +784,60 @@ impl<'a> Fx<'a> {
         Ok(())
     }
 
+    /// `let (a, b) = (x, y);`: both values are worked out before either name is bound, as in Rust.
+    fn let_tuple(&mut self, tp: &PatTuple, l: &Local) -> R<()> {
+        let Some(init) = &l.init else { return bad(l, "biformis: give the values: `let (a, b) = (x, y);`") };
+        let Expr::Tuple(et) = strip_paren(&init.expr) else { return bad(&init.expr, "biformis: on the graphics card `let (a, b) = ...` takes a tuple written out: `(x, y)`") };
+        if et.elems.len() != tp.elems.len() {
+            return bad(tp, "biformis: as many names as values");
+        }
+        let vals: Vec<(String, Option<String>)> = et.elems.iter().map(|e| self.expr(e)).collect::<R<_>>()?;
+        for (p, (v, t)) in tp.elems.iter().zip(vals) {
+            self.let_one(p, v, t)?;
+        }
+        Ok(())
+    }
+
+    /// `let [a, b, c] = array;`
+    fn let_slice(&mut self, sp: &PatSlice, l: &Local) -> R<()> {
+        let Some(init) = &l.init else { return bad(l, "biformis: give the array: `let [a, b] = xs;`") };
+        let (v, t) = self.expr(&init.expr)?;
+        let tmp = self.fresh("biformis_a");
+        self.line(&format!("let {tmp} = {v};"));
+        let et = t.as_deref().and_then(array_elem);
+        for (k, p) in sp.elems.iter().enumerate() {
+            self.let_one(p, format!("{tmp}[{k}]"), et.clone())?;
+        }
+        Ok(())
+    }
+
+    fn let_one(&mut self, p: &Pat, v: String, t: Option<String>) -> R<()> {
+        match p {
+            Pat::Wild(_) => Ok(()),
+            Pat::Ident(id) if id.subpat.is_none() && id.by_ref.is_none() => {
+                let is_array = t.as_deref().is_some_and(|t| t.starts_with("array<"));
+                let kw = if id.mutability.is_some() || is_array { "var" } else { "let" };
+                let name = self.declare(&id.ident.to_string(), t);
+                self.line(&format!("{kw} {name} = {v};"));
+                Ok(())
+            }
+            _ => bad(p, "biformis: a name or `_` here"),
+        }
+    }
+
     fn statement(&mut self, e: &Expr) -> R<()> {
         match e {
             Expr::If(i) => self.if_stmt(i, &Tail::Not),
+            Expr::Match(m) => self.match_stmt(m, &Tail::Not),
+            Expr::Tuple(t) if t.elems.is_empty() => Ok(()),
+            Expr::Assign(a) if flows(&a.right) => {
+                let (l, _) = self.expr(&a.left)?;
+                self.given.push(vec![]);
+                self.tail_value(&a.right, &Tail::Assign(l))?;
+                self.given.pop();
+                Ok(())
+            }
+            Expr::Return(r) if r.expr.as_deref().is_some_and(flows) => self.tail_value(r.expr.as_ref().unwrap(), &Tail::Return),
             Expr::While(w) => {
                 if let Expr::Let(_) = &*w.cond {
                     return bad(&w.cond, "biformis: `while let` has no graphics-card form");
@@ -662,8 +1057,16 @@ impl<'a> Fx<'a> {
             Expr::Index(i) => {
                 let (v, t) = self.expr(&i.expr)?;
                 let (k, _) = self.expr(&i.index)?;
-                let et = t.and_then(|t| t.strip_prefix("array<").map(|s| s.rsplit_once(',').map_or(s, |x| x.0).trim_end_matches('>').trim().to_string()));
-                (format!("{v}[{k}]"), et)
+                let et = t.as_deref().and_then(array_elem);
+                // an element of a buffer that holds it in another form (vectors as arrays of floats) is turned back
+                let wired = match strip_paren(&i.expr) {
+                    Expr::Path(p) => p.path.get_ident().filter(|n| self.var(&n.to_string()).is_none()).and_then(|n| self.bindings.get(&n.to_string())).and_then(|b| b.wired.clone()),
+                    _ => None,
+                };
+                match wired {
+                    Some(wt) => (self.m.load(&wt, &format!("{v}[{k}]"))?, et),
+                    None => (format!("{v}[{k}]"), et),
+                }
             }
             Expr::Call(c) => self.call(c)?,
             Expr::MethodCall(mc) => self.method(mc)?,
@@ -671,7 +1074,7 @@ impl<'a> Fx<'a> {
             Expr::If(i) => {
                 // a value `if`: both branches are plain expressions, so it is WGSL's select
                 if !simple_if(i) {
-                    return bad(i, "biformis: an `if` that gives a value must have plain expressions in both branches (else write it as statements)");
+                    return bad(i, "biformis: an `if` with statements in its branches gives a value as `let x = if ...`, an assignment or a function's last value");
                 }
                 let (c, _) = self.expr(&i.cond)?;
                 let (a, at) = self.expr(only_expr(&i.then_branch).unwrap())?;
@@ -712,7 +1115,7 @@ impl<'a> Fx<'a> {
                 (format!("{at}()"), Some(at))
             }
             Expr::Macro(m) => return bad(m, "biformis: macros do not run on the graphics card"),
-            Expr::Match(m) => return bad(m, "biformis: `match` has no graphics-card form yet; use if/else"),
+            Expr::Match(m) => return bad(m, "biformis: a `match` that gives a value works as a statement, a `let x = match ...`, an assignment or a function's last value"),
             Expr::Tuple(t) => return bad(t, "biformis: tuples have no graphics-card form; return a struct"),
             Expr::Closure(c) => return bad(c, "biformis: closures have no graphics-card form; write a function"),
             _ => return bad(e, "biformis: this expression has no graphics-card form"),
@@ -723,14 +1126,22 @@ impl<'a> Fx<'a> {
         let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
         if segs.len() == 1 {
             let n = &segs[0];
-            if let Some((w, t)) = self.var(n) {
-                return Ok((w, t));
+            if let Some(v) = self.var(n) {
+                return Ok((if v.ptr { format!("(*{})", v.name) } else { v.name }, v.ty));
             }
-            if let Some(et) = self.bindings.get(n) {
-                return Ok((esc(n), Some(format!("array<{et}>"))));
+            if let Some(b) = self.bindings.get(n) {
+                return Ok((esc(n), Some(format!("array<{}>", b.elem))));
             }
             if let Some(c) = self.m.consts.iter().find(|c| c.ident == n) {
                 return Ok((esc(n), ty(&c.ty, self.m).ok()));
+            }
+            if let Some(c) = self.m.variant(None, n) {
+                return Ok((c, Some("u32".into())));
+            }
+        }
+        if segs.len() >= 2 {
+            if let Some(c) = self.m.variant(Some(&segs[segs.len() - 2]), &segs[segs.len() - 1]) {
+                return Ok((c, Some("u32".into())));
             }
         }
         let last = segs.last().unwrap().as_str();
@@ -784,6 +1195,22 @@ impl<'a> Fx<'a> {
                     if given.as_deref() != Some(&pn.ident.to_string()) || !self.bindings.contains_key(&pn.ident.to_string()) {
                         return bad(arg, format!("biformis: pass the kernel's slice `{}` here under the same name (on the graphics card it is the kernel's buffer)", pn.ident));
                     }
+                    continue;
+                }
+                if matches!(&*pt.ty, Type::Reference(r) if r.mutability.is_some()) {
+                    // `&mut x` of a local: its address (or the pointer itself, if it is an `&mut` argument passed on)
+                    let local = match strip_paren(arg) {
+                        Expr::Reference(r) if r.mutability.is_some() => match strip_paren(&r.expr) {
+                            Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())),
+                            _ => None,
+                        },
+                        Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())).filter(|v| v.ptr),
+                        _ => None,
+                    };
+                    let Some(v) = local else {
+                        return bad(arg, "biformis: pass `&mut name` of a whole local variable here (the card can point only at a whole variable)");
+                    };
+                    pass.push(if v.ptr { v.name } else { format!("&{}", v.name) });
                     continue;
                 }
                 pass.push(self.expr(arg)?.0);
@@ -969,6 +1396,42 @@ impl<'a> Fx<'a> {
     }
 }
 
+/// The element type of a WGSL array type.
+fn array_elem(t: &str) -> Option<String> {
+    let s = t.strip_prefix("array<")?.strip_suffix('>')?;
+    // (the last top-level comma separates the length; the element may itself be an array)
+    let mut depth = 0;
+    let mut cut = None;
+    for (k, c) in s.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => cut = Some(k),
+            _ => {}
+        }
+    }
+    Some(cut.map_or(s, |k| &s[..k]).trim().to_string())
+}
+
+/// An expression whose value needs statements to work out: an `if` with statements in a branch, a `match`, a block.
+fn flows(e: &Expr) -> bool {
+    match e {
+        Expr::If(i) => !simple_if(i),
+        Expr::Match(_) => true,
+        Expr::Block(b) => b.label.is_none() && only_expr(&b.block).is_none_or(flows),
+        Expr::Paren(p) => flows(&p.expr),
+        _ => false,
+    }
+}
+
+fn strip_paren(e: &Expr) -> &Expr {
+    match e {
+        Expr::Paren(p) => strip_paren(&p.expr),
+        Expr::Group(g) => strip_paren(&g.expr),
+        e => e,
+    }
+}
+
 fn strip_ref(e: &Expr) -> &Expr {
     match e {
         Expr::Reference(r) => strip_ref(&r.expr),
@@ -986,7 +1449,7 @@ fn only_expr(b: &Block) -> Option<&Expr> {
 
 /// An `if` whose two branches are single expressions (and so can be WGSL's `select`).
 fn simple_if(i: &ExprIf) -> bool {
-    let plain = |e: &Expr| !matches!(e, Expr::If(_) | Expr::Block(_) | Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Assign(_) | Expr::Break(_) | Expr::Continue(_));
+    let plain = |e: &Expr| !matches!(e, Expr::If(_) | Expr::Match(_) | Expr::Block(_) | Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Assign(_) | Expr::Break(_) | Expr::Continue(_));
     let then_ok = only_expr(&i.then_branch).is_some_and(plain);
     let else_ok = match &i.else_branch {
         Some((_, e)) => match &**e {

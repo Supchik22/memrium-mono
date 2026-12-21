@@ -42,17 +42,31 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 
 - **Signature.** `fn name(i: u32, slices..., scalars...) -> R`.
   - The first argument is the index.
-  - Slices `&[u32] / &[i32] / &[f32]` are read-only buffers, at most 6.
+  - Slices are read-only buffers, at most 6. They hold numbers (`&[f32]`), vectors (`&[V3]`), arrays or the module's
+    `#[repr(C)]` structs (`&[Node]`, deriving bytemuck's `Pod` and `Zeroable`).
   - Scalars `u32 / i32 / f32` are passed by value.
-  - `R` is `u32`, `i32`, `f32` or an array of them (`[f32; 4]`): one result per index.
+  - `R` is one result per index: a number, a vector, an array or a `#[repr(C)]` struct (`-> Hit`).
+- **Buffers.** In a buffer a vector lies as Rust lays it, three floats with no gap (WGSL's own `vec3` would take 16
+  bytes). The macro gives every struct that holds vectors a buffer form with plain float arrays and turns an element
+  back as it is read (`nodes[k]`) and a result as it is written, so the bytes are the same on both sides. A `bool` or
+  an enum has no fixed size in a buffer: use `u32` there.
 - **Types.** `f32 u32 i32 bool`, plus:
   - `usize` / `isize`, which are 32-bit on the card;
   - `V2 V3 V4` (`vec2/3/4<f32>`: operators, `dot cross length normalize min max abs clamp mix splat`);
   - fixed arrays `[T; N]` (`N` a number or a constant);
-  - structs of the module with named fields.
+  - structs of the module with named fields;
+  - enums of the module whose variants carry nothing (`enum Kind { Matte, Metal = 5 }`): on the card each variant is
+    a `u32` constant `Kind_Metal`, so `kind as u32` and comparisons work.
 - **Statements.**
-  - `let` and `let mut`, with shadowing; `x = e`, `x op= e` (on fields and elements too).
+  - `let` and `let mut`, with shadowing; `let x: T;` assigned later; `x = e`, `x op= e` (on fields and elements too).
+  - `let (a, b) = (x, y);` (both values first, as in Rust) and `let [a, b, c] = array;`.
   - `if / else if / else`, `while`, `loop`, `for i in a..b` and `a..=b` (the end is computed once, as in Rust).
+  - `match` on numbers and plain enums: literals, `a..=b` / `a..b`, constants, variants, `|`, `_`, a name
+    (`n if n > 8 =>`), guards. It becomes an `if` chain; the last arm without a guard is the final `else`, since Rust
+    has already checked that the arms cover every value.
+  - Values worked out by statements: `let x = match ... {}`, `let x = if c { let t = ...; t * 2 } else { ... }`,
+    `let x = { ...; e }`, and the same as an assignment, a `return` or a function's last value. The variable is
+    declared first and each branch assigns it; its type comes from the annotation or from a branch.
   - `break`, `continue`, `return`, and a tail expression.
   - `debug_assert!` is dropped.
 - **Expressions.**
@@ -66,8 +80,15 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
   - `fract` and `signum` are spelled out so they mean what they do in Rust.
 - **Helpers.** A helper that takes a slice must be passed the kernel's slice under the same name. On the card the
   slice is the kernel's buffer, a module-scope variable.
+  - `fn bump(x: &mut u32)` takes a pointer (`ptr<function, u32>`); call it with `&mut name` of a whole local
+    variable (the card can point only at a whole variable, not at a field or an element). Inside, `*x`, `x.field` and
+    `x[k]` read and write through it, and it can be passed on (`bump(x)`).
+  - `&T` arguments are passed by value.
 - **Not supported (yet), each a clear compile error:**
-  - `match`; tuples; closures; generics; `self` methods; `&mut` arguments; recursion (naga); macros.
+  - Tuples as values (only `let (a, b) = (x, y)`); closures; generics; `self` methods; recursion (naga); macros.
+  - `match` on structs, tuples or `Option`; enums with fields.
+  - `&mut` of a field or an element; `&mut` slices (writable buffers).
+  - An `if` or a `match` with statements inside a larger expression (give it a `let` first).
   - Labelled loops; `if let` / `while let`.
   - An unannotated `let x = 0` (the card can't infer the type from later lines).
 
@@ -104,7 +125,6 @@ Run the tests: `cargo test --release -p biformis`; they run every kernel on ever
 ## Next
 
 - An explicit kept input (`device.keep(&slice)`) so a large scene is not hashed every call.
-- `match`; `&mut` local helpers (`ptr<function, T>`); structs in buffers (with WGSL's layout rules).
 - Writable buffers and atomics.
 - A persistent `Bound` input for scenes larger than a hash is worth.
 - Port `core/src/solid/trace.rs`'s `Scene::hit` (80% of the icon tracer's time) as the first real user.

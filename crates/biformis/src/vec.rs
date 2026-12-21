@@ -8,6 +8,10 @@ macro_rules! vector {
         #[repr(C)]
         pub struct $name { $(pub $f: f32),+ }
 
+        // (only floats, laid out as written: any bytes are a vector)
+        unsafe impl bytemuck::Zeroable for $name {}
+        unsafe impl bytemuck::Pod for $name {}
+
         pub fn $make($($f: f32),+) -> $name { $name { $($f),+ } }
 
         impl $name {

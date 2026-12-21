@@ -89,6 +89,7 @@ use biformis::Device;
 fn devices() -> Vec<Device> {
     let mut d = vec![Device::cpu()];
     d.extend(Device::gpus());
+    eprintln!("devices: {}", d.iter().map(|d| d.name()).collect::<Vec<_>>().join("; "));
     d
 }
 
@@ -133,4 +134,165 @@ fn arrays_come_back_whole_and_in_order() {
 fn the_wgsl_is_there_to_read() {
     assert!(k::ints::KERNEL.wgsl.contains("fn biformis_main"));
     assert_eq!(k::floats::KERNEL.inputs, 1);
+}
+
+/// `match`, plain enums, `&mut` helpers, values worked out by statements, destructuring, structs and vectors in buffers.
+#[biformis::module]
+mod more {
+    use biformis::{v3, V3};
+
+    pub const LIMIT: u32 = 40;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Kind {
+        Matte,
+        Metal = 5,
+        Glass,
+    }
+
+    /// as the buffer holds it: vectors inside, laid out by #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+    #[repr(C)]
+    pub struct Node {
+        pub lo: V3,
+        pub hi: V3,
+        pub at: u32,
+        pub kind: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+    #[repr(C)]
+    pub struct Out {
+        pub sum: f32,
+        pub tag: u32,
+        pub dir: V3,
+    }
+
+    fn kind_of(k: u32) -> Kind {
+        match k % 3 {
+            0 => Kind::Matte,
+            1 => Kind::Metal,
+            _ => Kind::Glass,
+        }
+    }
+
+    fn bump(x: &mut u32, by: u32) {
+        *x += by;
+        if *x > LIMIT {
+            *x = LIMIT;
+        }
+    }
+
+    fn twice(x: &mut u32) {
+        bump(x, 3);
+        bump(x, 3);
+    }
+
+    fn grow(n: &mut Node) {
+        n.at += 1;
+        n.lo = n.lo * 2.0;
+    }
+
+    #[kernel]
+    pub fn flow(i: u32, xs: &[u32]) -> u32 {
+        let x = xs[i as usize];
+        let class = match x % 10 {
+            0 => 100,
+            1 | 2 => 200,
+            3..=5 => 300u32,
+            n if n > 8 => n * 1000,
+            _ => 7,
+        };
+        let k = kind_of(x);
+        let mut code: u32 = match k {
+            Kind::Matte => 1,
+            Kind::Metal => 2,
+            Kind::Glass => {
+                let t = x / 3;
+                t % 5 + 3
+            }
+        };
+        twice(&mut code);
+        let mut big = x % 50;
+        bump(&mut big, 30);
+        let v = if x % 2 == 0 {
+            let h = x / 2;
+            h + 1
+        } else {
+            x * 3
+        };
+        let (a, b) = (x % 7, x % 11);
+        let (a, b) = (b, a);
+        let [p, q, _] = [a + 1, b + 2, 0u32];
+        let w: u32;
+        w = match a {
+            0 => 9,
+            _ => a * 2,
+        };
+        class + code * 10 + big + v + p * 3 + q * 5 + w + Kind::Glass as u32
+    }
+
+    /// the same in plain Rust, for the test to check against
+    pub fn flow_plain(x: u32) -> u32 {
+        let class = match x % 10 {
+            0 => 100,
+            1 | 2 => 200,
+            3..=5 => 300,
+            n if n > 8 => n * 1000,
+            _ => 7,
+        };
+        let code = match x % 3 {
+            0 => 1,
+            1 => 2,
+            _ => (x / 3) % 5 + 3,
+        };
+        let code = (code + 6).min(LIMIT);
+        let big = (x % 50 + 30).min(LIMIT);
+        let v = if x % 2 == 0 { x / 2 + 1 } else { x * 3 };
+        let (a, b) = (x % 11, x % 7);
+        let w = if a == 0 { 9 } else { a * 2 };
+        class + code * 10 + big + v + (a + 1) * 3 + (b + 2) * 5 + w + 6
+    }
+
+    #[kernel]
+    pub fn nodes(i: u32, ns: &[Node], dirs: &[V3]) -> Out {
+        let mut n = ns[i as usize];
+        grow(&mut n);
+        let d = dirs[(i % 4) as usize];
+        let size = n.hi - n.lo;
+        Out { sum: size.x + size.y + size.z, tag: n.at * 10 + n.kind, dir: d.cross(v3(0.0, 0.0, 1.0)) }
+    }
+}
+
+#[test]
+fn match_enums_pointers_and_value_blocks() {
+    let xs: Vec<u32> = (0..3000u32).map(|i| i.wrapping_mul(2654435761) >> 9).collect();
+    let all = devices();
+    let want: Vec<u32> = xs.iter().map(|&x| more::flow_plain(x)).collect();
+    for d in &all {
+        assert_eq!(more::flow::run(d, xs.len() as u32, &xs), want, "{}", d.name());
+    }
+}
+
+#[test]
+fn structs_and_vectors_in_buffers() {
+    use biformis::v3;
+    let ns: Vec<more::Node> = (0..1000u32)
+        .map(|i| more::Node { lo: v3(i as f32, 1.0, -2.0), hi: v3(i as f32 * 3.0 + 1.0, 4.0, 2.5), at: i, kind: i % 7 })
+        .collect();
+    let dirs = [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.5, 0.5, 0.0), v3(0.0, 0.0, 1.0)];
+    let all = devices();
+    let want = more::nodes::run(&all[0], ns.len() as u32, &ns, &dirs);
+    assert_eq!(want[3].tag, 4 * 10 + 3);
+    assert_eq!(want[3].sum, (10.0 - 6.0) + (4.0 - 2.0) + (2.5 + 4.0));
+    assert_eq!(want[1].dir, v3(1.0, 0.0, 0.0));
+    for d in &all[1..] {
+        assert_eq!(more::nodes::run(d, ns.len() as u32, &ns, &dirs), want, "{}", d.name());
+    }
+}
+
+#[test]
+#[ignore]
+fn dump_wgsl() {
+    println!("{}\n{}", more::flow::KERNEL.wgsl, more::nodes::KERNEL.wgsl);
 }

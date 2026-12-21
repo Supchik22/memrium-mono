@@ -177,8 +177,8 @@ impl Gpu {
     }
 
     /// The kernel for every index below `n`, its results in order.
-    pub fn map<R: bytemuck::Pod + Default>(&self, k: &Kernel, n: u32, inputs: &[&[u8]], params: &Params) -> Result<Vec<R>, String> {
-        let mut out = vec![R::default(); n as usize];
+    pub fn map<R: bytemuck::Pod>(&self, k: &Kernel, n: u32, inputs: &[&[u8]], params: &Params) -> Result<Vec<R>, String> {
+        let mut out = vec![R::zeroed(); n as usize];
         if n == 0 {
             return Ok(out);
         }
