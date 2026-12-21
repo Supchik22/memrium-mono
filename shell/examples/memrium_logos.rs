@@ -678,6 +678,11 @@ fn main() {
             }
             icondoc::save(&path, &doc).unwrap();
             println!("saved as memrium");
+            // OUT=<dir>: the README pictures too (256 px, default and dark)
+            if let Ok(dir) = std::env::var("OUT") {
+                r.render(&doc, Appearance::Default, 256).save(format!("{dir}/icon.png")).unwrap();
+                r.render(&doc, Appearance::Dark, 256).save(format!("{dir}/icon-dark.png")).unwrap();
+            }
         }
     }
     sheet.save(&args[1]).unwrap();
