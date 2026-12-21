@@ -442,3 +442,41 @@ fn options_without_a_value_first() {
         assert_eq!(got, vec![18, 13, 15, 18, 19, 11], "{}", d.name());
     }
 }
+
+/// The card and the processor sharing one call give what the processor gives alone, and both take part.
+#[test]
+fn the_card_and_the_processor_share_a_call() {
+    use biformis::v3;
+    let Some(both) = Device::both() else {
+        eprintln!("no dedicated card: nothing to share");
+        return;
+    };
+    eprintln!("{}", both.name());
+    // before the card has compiled the kernel the processor runs it alone
+    let xs: Vec<u32> = (0..300_000u32).map(|i| i.wrapping_mul(2654435761) >> 7).collect();
+    let cpu = Device::cpu();
+    let want = k::ints::run(&cpu, xs.len() as u32, &xs, 3);
+    assert_eq!(k::ints::run(&both, xs.len() as u32, &xs, 3), want);
+    assert!(both.wait_ready(&k::ints::KERNEL, std::time::Duration::from_secs(60)));
+    let Device::Both(_, g) = &both else { unreachable!() };
+    for _ in 0..3 {
+        assert_eq!(k::ints::run(&both, xs.len() as u32, &xs, 3), want);
+        eprintln!("ints: the card did {:.0} %", *g.share.lock().unwrap() * 100.0);
+    }
+    // a heavier kernel, of structs and options
+    let balls: Vec<objects::Ball> = (0..40).map(|j| objects::Ball { at: v3((j % 8) as f32 * 0.3 - 1.0, (j / 8) as f32 * 0.4 - 1.0, 1.0 + (j % 3) as f32), r: 0.2 }).collect();
+    let w = 700;
+    let want = objects::trace::run(&cpu, w * w, &balls, w);
+    // (where a ray grazes a ball the card's square root may decide the other way, as on the card alone: count those)
+    let off = |got: &[[f32; 3]]| want.iter().zip(got).filter(|(a, b)| (0..3).any(|k| (a[k] - b[k]).abs() > 1e-3)).count();
+    let alone = off(&objects::trace::run(&Device::dedicated().unwrap(), w * w, &balls, w));
+    assert!(both.wait_ready(&objects::trace::KERNEL, std::time::Duration::from_secs(60)));
+    for _ in 0..3 {
+        let got = objects::trace::run(&both, w * w, &balls, w);
+        let share = *g.share.lock().unwrap();
+        let wrong = off(&got);
+        eprintln!("trace: the card did {:.0} %, {wrong} pixels off (the card alone: {alone})", share * 100.0);
+        assert!(wrong <= alone, "no more off than the card alone");
+        assert!(share > 0.0 && share < 1.0, "both took part");
+    }
+}

@@ -7,8 +7,8 @@
 //! the same, so a scene sent once is not sent again for the next frame.
 
 use crate::{Kernel, Params};
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const GROUP: u32 = 64;
@@ -18,11 +18,18 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
-    pipelines: Mutex<HashMap<usize, (wgpu::ComputePipeline, wgpu::BindGroupLayout)>>,
+    /// the kernels made ready, by a hash of their WGSL (not its address: a constant's text may lie twice in a program) (shared with a thread that makes one ready in the background)
+    pipelines: Arc<Mutex<HashMap<usize, (wgpu::ComputePipeline, wgpu::BindGroupLayout)>>>,
+    /// the kernels being made ready in the background
+    warming: Arc<Mutex<HashSet<usize>>>,
     /// input buffers by (address, length): the buffer and a hash of the bytes it holds
     kept: Mutex<HashMap<(usize, usize), (wgpu::Buffer, u64)>>,
     /// how long the last call took: sending the inputs, running, reading the result back
     pub last: Mutex<Times>,
+    /// how much of the last call shared with the processor the card did (0 to 1)
+    pub share: Mutex<f32>,
+    /// for each kernel shared with the processor: how much of a call the card should take to finish with it (learnt)
+    pub(crate) split: Mutex<HashMap<u64, f32>>,
     /// the result, read-back and parameter buffers of the last call, kept for the next one of the same sizes
     spare: Mutex<Option<Spare>>,
 }
@@ -42,7 +49,7 @@ pub struct Times {
     pub read: Duration,
 }
 
-fn hash(bytes: &[u8]) -> u64 {
+pub(crate) fn hash(bytes: &[u8]) -> u64 {
     // FNV-1a over 8 bytes at a time (a 10 MB scene is hashed in about a millisecond)
     let mut h = 0xcbf29ce484222325u64;
     let (words, rest) = bytes.split_at(bytes.len() / 8 * 8);
@@ -98,7 +105,7 @@ impl Gpu {
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("biformis"), required_limits: limits, ..Default::default() }))
             .map_err(|e| e.to_string())?;
-        Ok(Gpu { device, queue, info, pipelines: Mutex::default(), kept: Mutex::default(), last: Mutex::default(), spare: Mutex::default() })
+        Ok(Gpu { device, queue, info, pipelines: Arc::default(), warming: Arc::default(), kept: Mutex::default(), last: Mutex::default(), share: Mutex::default(), split: Mutex::default(), spare: Mutex::default() })
     }
 
     pub fn software(&self) -> bool {
@@ -116,43 +123,44 @@ impl Gpu {
     }
 
     fn pipeline(&self, k: &Kernel) -> Result<(wgpu::ComputePipeline, wgpu::BindGroupLayout), String> {
-        let key = k.wgsl.as_ptr() as usize;
+        let key = hash(k.wgsl.as_bytes()) as usize;
         if let Some(p) = self.pipelines.lock().unwrap().get(&key) {
             return Ok(p.clone());
         }
-        self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(k.name), source: wgpu::ShaderSource::Wgsl(k.wgsl.into()) });
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
-            count: None,
-        };
-        let mut entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                count: None,
-            },
-            storage(1, false),
-        ];
-        entries.extend((0..k.inputs as u32).map(|j| storage(2 + j, true)));
-        let layout = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(k.name), entries: &entries });
-        let pl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(k.name), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
-        let pipeline = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(k.name),
-            layout: Some(&pl),
-            module: &module,
-            entry_point: Some("biformis_main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        if let Some(e) = pollster::block_on(self.device.pop_error_scope()) {
-            return Err(e.to_string());
+        // (being compiled on the side already: wait for that rather than compile it twice)
+        while self.warming.lock().unwrap().contains(&key) {
+            std::thread::sleep(Duration::from_millis(2));
         }
-        self.pipelines.lock().unwrap().insert(key, (pipeline.clone(), layout.clone()));
-        Ok((pipeline, layout))
+        if let Some(p) = self.pipelines.lock().unwrap().get(&key) {
+            return Ok(p.clone());
+        }
+        let p = build(&self.device, k)?;
+        self.pipelines.lock().unwrap().insert(key, p.clone());
+        Ok(p)
+    }
+
+    /// Whether the kernel is ready to run on the card (the driver has compiled it).
+    pub fn ready(&self, k: &Kernel) -> bool {
+        self.pipelines.lock().unwrap().contains_key(&(hash(k.wgsl.as_bytes()) as usize))
+    }
+
+    /// Has the driver compile the kernel on a thread of its own (a big kernel takes it seconds the first time, before
+    /// its own disk cache keeps it), if it is not ready or on its way already.
+    pub fn warm(&self, k: &Kernel) {
+        let key = hash(k.wgsl.as_bytes()) as usize;
+        if self.ready(k) || !self.warming.lock().unwrap().insert(key) {
+            return;
+        }
+        let (device, pipelines, warming, k) = (self.device.clone(), self.pipelines.clone(), self.warming.clone(), *k);
+        std::thread::spawn(move || {
+            match build(&device, &k) {
+                Ok(p) => {
+                    pipelines.lock().unwrap().insert(key, p);
+                }
+                Err(e) => eprintln!("biformis: `{}` does not build on the card: {e}", k.name),
+            }
+            warming.lock().unwrap().remove(&key);
+        });
     }
 
     fn input(&self, bytes: &[u8]) -> wgpu::Buffer {
@@ -192,12 +200,31 @@ impl Gpu {
             return Ok(out);
         }
         let started = Instant::now();
+        let ready = self.prepare(k, inputs)?;
+        let send = started.elapsed();
+        self.range(&ready, 0, &mut out, params)?;
+        self.last.lock().unwrap().send = send;
+        Ok(out)
+    }
+
+    /// The kernel made ready and its inputs on the card, for one or more [`Gpu::range`]s.
+    pub fn prepare(&self, k: &Kernel, inputs: &[&[u8]]) -> Result<Ready, String> {
         let (pipeline, layout) = self.pipeline(k)?;
-        let ins: Vec<wgpu::Buffer> = inputs.iter().map(|b| self.input(b)).collect();
+        let inputs = inputs.iter().map(|b| self.input(b)).collect();
+        Ok(Ready { name: k.name, key: hash(k.wgsl.as_bytes()), pipeline, layout, inputs })
+    }
+
+    /// The kernel for the indices from `from` on, as many as `out` holds, into `out`.
+    pub fn range<R: bytemuck::Pod>(&self, r: &Ready, from: u32, out: &mut [R], params: &Params) -> Result<(), String> {
+        let n = out.len() as u32;
+        if n == 0 {
+            return Ok(());
+        }
         let size = std::mem::size_of::<R>() as u64;
         let run = RUN.min(n);
         let (out_size, uniform_size) = (run as u64 * size, (16 + params.0.len() as u64).next_multiple_of(16));
-        let spare = self.spare.lock().unwrap().take().filter(|sp| sp.out == out_size && sp.uniform == uniform_size);
+        // (the buffers of the last call do for this one if they are as large: one call split in parts asks for less each time)
+        let spare = self.spare.lock().unwrap().take().filter(|sp| sp.out >= out_size && sp.out <= out_size * 4 && sp.uniform == uniform_size);
         let sp = match spare {
             Some(sp) => sp,
             None => Spare {
@@ -213,9 +240,9 @@ impl Gpu {
             wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: out_buf.as_entire_binding() },
         ];
-        entries.extend(ins.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(k.name), layout: &layout, entries: &entries });
-        let mut times = Times { send: started.elapsed(), ..Times::default() };
+        entries.extend(r.inputs.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(r.name), layout: &r.layout, entries: &entries });
+        let mut times = Times::default();
         self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut base = 0u32;
         while base < n {
@@ -224,17 +251,17 @@ impl Gpu {
             let gx = groups.min(65535);
             let gy = groups.div_ceil(gx);
             let mut p = Vec::with_capacity(uniform.size() as usize);
-            for v in [count, gx * GROUP, base, 0] {
+            for v in [count, gx * GROUP, from + base, 0] {
                 p.extend_from_slice(&v.to_le_bytes());
             }
             p.extend_from_slice(&params.0);
             p.resize(uniform.size() as usize, 0);
-            self.queue.write_buffer(&uniform, 0, &p);
+            self.queue.write_buffer(uniform, 0, &p);
             let t = Instant::now();
-            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(k.name) });
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(r.name) });
             {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(k.name), timestamp_writes: None });
-                pass.set_pipeline(&pipeline);
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(r.name), timestamp_writes: None });
+                pass.set_pipeline(&r.pipeline);
                 pass.set_bind_group(0, &bind, &[]);
                 pass.dispatch_workgroups(gx, gy, 1);
             }
@@ -260,6 +287,57 @@ impl Gpu {
         }
         *self.last.lock().unwrap() = times;
         *self.spare.lock().unwrap() = Some(sp);
-        Ok(out)
+        Ok(())
     }
 }
+
+/// A kernel ready on a card with its inputs there, from [`Gpu::prepare`].
+pub struct Ready {
+    name: &'static str,
+    pub(crate) key: u64,
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+    inputs: Vec<wgpu::Buffer>,
+}
+
+impl Ready {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+}
+/// The card's form of a kernel: its pipeline and the layout of its buffers.
+fn build(device: &wgpu::Device, k: &Kernel) -> Result<(wgpu::ComputePipeline, wgpu::BindGroupLayout), String> {
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(k.name), source: wgpu::ShaderSource::Wgsl(k.wgsl.into()) });
+    let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+        count: None,
+    };
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        },
+        storage(1, false),
+    ];
+    entries.extend((0..k.inputs as u32).map(|j| storage(2 + j, true)));
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(k.name), entries: &entries });
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(k.name), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(k.name),
+        layout: Some(&pl),
+        module: &module,
+        entry_point: Some("biformis_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    if let Some(e) = pollster::block_on(device.pop_error_scope()) {
+        return Err(e.to_string());
+    }
+    Ok((pipeline, layout))
+}
+

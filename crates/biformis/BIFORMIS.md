@@ -28,15 +28,25 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 - The WGSL is made at build time from the kernel and everything it reaches: the module's structs, its constants and
   the functions it calls. naga checks it at the same time, so a kernel the card can't run is a compile error. The
   error shows naga's message and the numbered WGSL.
-- `Device::Cpu` calls the function for every index on all cores, in runs of 1024 indices handed out in turn.
+- `Device::Cpu` calls the function for every index on all cores, in runs handed out in turn (64 to 1024 indices, at
+  least 16 runs a thread, so the slow indices of a few runs do not keep the other threads waiting).
 - `Device::Gpu` is any card wgpu reaches: Vulkan, or OpenGL if Vulkan reaches none. It asks only for WebGPU's
   default limits plus the card's own buffer size, so a kernel that runs on one card runs on all of them.
   - A call is cut into dispatches of at most 4M indices, so the driver never resets a long kernel.
   - Each dispatch is laid out in two dimensions (65535 groups × 64).
   - An input buffer is kept between calls while its bytes stay the same (FNV hash), so a scene is sent once.
   - If the card fails, the same call finishes on the processor.
+  - The driver compiles a kernel the first time it runs (a big one takes seconds; the driver then keeps it on disk).
+    `Gpu::warm(&k::KERNEL)` has it compiled on a thread of its own, `device.wait_ready(&k::KERNEL, limit)` waits for
+    it; a call that comes while it is being compiled waits for that rather than compile it twice.
 - `Device::gpus()` lists every card, the fastest kind first: dedicated, integrated, then software (llvmpipe).
-  `Device::auto()` takes the first real one.
+  `Device::auto()` takes the first real one, `Device::dedicated()` opens the dedicated card alone.
+- `Device::Both(cpu, gpu)` (`Device::both()`: the dedicated card) shares every call between the card and the
+  processor. The card takes one large part from the front, the processor's threads (all but one, left to feed the
+  card) small runs from the back, until they meet; whoever is done first goes on with what is left. How large the
+  card's part is, is learnt from the speeds of both in the kernel's last calls. Until the card has compiled the
+  kernel, the processor runs it alone and the card compiles it on the side. `gpu.share` says how much of the last
+  call the card did; `BIFORMIS_TRACE=1` prints every shared call. See "Sharing a call" below for when it pays.
 
 ## What a kernel is
 
@@ -133,6 +143,20 @@ Result, read-back and parameter buffers are reused between calls of the same siz
 Run it: `cargo run --release -p biformis --example bvh <out-dir>`. Env: `W`, `H`, `TRIS` (thousands), `RUNS`.
 Run the tests: `cargo test --release -p biformis`; they run every kernel on every device found.
 
+## Sharing a call (2026-12-21)
+
+The 3D icon objects (`solid::trace::tests::rounds`: the seven test scenes six times over at 512 px) a round:
+processor 712 ms, RTX 3050 152 ms, both 212 ms. On this laptop sharing loses to the card alone, and not by a fault
+in sharing out: with the processor busy with anything at all (11 threads of plain arithmetic), the card alone is
+slower too (the rainbow sphere 35 → 53 ms, the plastic cube 11 → 17 ms). A laptop's processor and card draw on one
+power budget, and the processor's part (a fifth of the work at the card's 4-5×) is worth less than what the card
+loses. Choosing the way by the cost of an index was tried and dropped: the calls of one kernel differ too much (a
+plastic cube and a glass jar) to compare one way's calls with another's. So `Both` is for machines where the two are
+near in speed, or the card has its own power; the icons use the card alone.
+
+A card is quick only on many indices at once (a run waits for its slowest index, and each run is a trip): cutting
+the card's part into quarters, the first try, made it 2-4× slower than one run.
+
 ## In use
 
 The 3D objects in icons (`core/src/solid/kernel.rs`, 2026-12-21): `pixel` draws an object (the painted faces, metal, the
@@ -163,5 +187,4 @@ only what that loop reads (the triangles' corners apart from their normals and c
 - An explicit kept input (`device.keep(&slice)`) so a large scene is not hashed every call.
 - Writable buffers and atomics.
 - A persistent `Bound` input for scenes larger than a hash is worth.
-- One call split between the processor and the card at once (the code is the same, so the indices can be shared).
 - Errors from naga pointed at the Rust line, not only at the WGSL.

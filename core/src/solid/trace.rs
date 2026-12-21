@@ -795,18 +795,51 @@ mod tests {
                 let scene = scene(&solid, &g, &studio, 2);
                 let packed = scene.pack();
                 let mut new = vec![[0.0f32; 4]; n * n];
-                let devices = [biformis::Device::cpu()].into_iter().chain(biformis::Device::dedicated()).collect::<Vec<_>>();
+                let devices = [biformis::Device::cpu()].into_iter().chain(biformis::Device::dedicated()).chain(biformis::Device::both()).collect::<Vec<_>>();
                 let mut line = format!("{n} {name}:");
                 for d in &devices {
+                    d.wait_ready(&super::super::kernel::kernel::pixel::KERNEL, std::time::Duration::from_secs(60));
                     scene.pixels(&packed, &mut new, (0, n, 0, n), 1, Some(d), &|| false);
                     let t = std::time::Instant::now();
                     for _ in 0..3 {
                         scene.pixels(&packed, &mut new, (0, n, 0, n), 1, Some(d), &|| false);
                     }
                     line += &format!(" {:.1} ms", t.elapsed().as_secs_f64() * 1e3 / 3.0);
+                    if let biformis::Device::Both(_, g) = d {
+                        line += &format!(" (card {:.0} %)", *g.share.lock().unwrap() * 100.0);
+                    }
                 }
                 eprintln!("{line}");
             }
+        }
+    }
+
+    /// All the scenes six times over, as a sheet of icons calls them, on the processor, the card and both (which learns
+    /// as it goes): `cargo test --release -p memrium-core --lib solid::trace::tests::rounds -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn rounds() {
+        let n = 512;
+        let g = ground(n);
+        let scenes: Vec<_> = solids().into_iter().map(|(_, solid)| (solid.light, solid)).collect();
+        let devices = [biformis::Device::cpu()].into_iter().chain(biformis::Device::dedicated()).chain(biformis::Device::both()).collect::<Vec<_>>();
+        for d in &devices {
+            d.wait_ready(&super::super::kernel::kernel::pixel::KERNEL, std::time::Duration::from_secs(60));
+            let mut out = vec![[0.0f32; 4]; n * n];
+            let built: Vec<_> = scenes.iter().map(|(light, solid)| (studio_for(*light), solid)).collect();
+            let mut total = std::time::Duration::ZERO;
+            for round in 0..6 {
+                for (studio, solid) in &built {
+                    let scene = scene(solid, &g, studio, 2);
+                    let packed = scene.pack();
+                    let t = std::time::Instant::now();
+                    scene.pixels(&packed, &mut out, (0, n, 0, n), 1, Some(d), &|| false);
+                    if round > 0 {
+                        total += t.elapsed();
+                    }
+                }
+            }
+            eprintln!("{}: {:.0} ms a round", d.name(), total.as_secs_f64() * 1e3 / 5.0);
         }
     }
 

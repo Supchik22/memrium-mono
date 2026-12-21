@@ -905,6 +905,14 @@ pub fn device(card: bool, rays: u64) -> &'static Device {
         }
         Device::dedicated()
     });
+    // (the first time, the driver compiles the kernels for a few seconds: on the side, from now)
+    if let Some(Device::Gpu(g)) = got {
+        static WARM: std::sync::Once = std::sync::Once::new();
+        WARM.call_once(|| {
+            g.warm(&kernel::pixel::KERNEL);
+            g.warm(&kernel::light::KERNEL);
+        });
+    }
     static TOLD: std::sync::Once = std::sync::Once::new();
     TOLD.call_once(|| eprintln!("[icons] 3D objects traced on {}", got.as_ref().map_or("the processor".to_string(), |d| d.name())));
     got.as_ref().unwrap_or_else(cpu)
