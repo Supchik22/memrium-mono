@@ -83,7 +83,8 @@ fn gap_of(body: &str, plate: &str, gap: u32) -> String {
             let w: u32 = e[from..to].parse().unwrap();
             e.replace_range(from..to, &(w + 2 * gap).to_string());
         } else if let Some(i) = e.rfind("/>") {
-            e.insert_str(i, &format!(" stroke='{plate}' stroke-width='{}' stroke-linejoin='round'", 2 * gap));
+            let join = if e.contains("class='pixel'") { "miter" } else { "round" };
+            e.insert_str(i, &format!(" stroke='{plate}' stroke-width='{}' stroke-linejoin='{join}'", 2 * gap));
         }
         out += &e;
     }
@@ -156,6 +157,36 @@ fn doc_of(layers: &[L]) -> IconDoc {
 
 fn stroke(d: &str, colour: &str, width: u32) -> String {
     format!("<path d='{d}' fill='none' stroke='{colour}' stroke-width='{width}' stroke-linecap='round' stroke-linejoin='round'/>")
+}
+
+/// Squares of the pixel bee's grid (8 by 7, 52 px each): (column, row, width, height).
+fn cells(list: &[(i32, i32, i32, i32)], colour: &str) -> String {
+    // one path, so the dark look's colour reaches every square; `class='pixel'` keeps the flat gap square-cornered
+    let d: String = list.iter().map(|(c, r, w, h)| format!("M{} {} h{} v{} h-{} Z ", 48 + c * 52, 74 + r * 52, w * 52, h * 52, w * 52)).collect();
+    format!("<path class='pixel' d='{d}' fill='{colour}'/>")
+}
+
+const WINGS: &[(i32, i32, i32, i32)] = &[(0, 0, 2, 4), (3, 2, 4, 2)];
+const BODY: &[(i32, i32, i32, i32)] = &[(1, 4, 6, 3), (7, 5, 1, 1)];
+const STRIPES: &[(i32, i32, i32, i32)] = &[(1, 4, 1, 1), (3, 4, 1, 1), (5, 4, 1, 3)];
+const EYES: &[(i32, i32, i32, i32)] = &[(1, 5, 1, 1), (3, 5, 1, 1)];
+const MOUTH: &[(i32, i32, i32, i32)] = &[(1, 6, 3, 1)];
+
+/// The pixel bee in its own colours (the user's drawing): blue wings, an orange body with yellow stripes.
+fn bee_in_colour() -> Vec<L> {
+    vec![
+        ("wings", cells(WINGS, "#00A8FF"), 1.0, glass(0.8, 0.12), ""),
+        ("body", cells(BODY, "#FF8A00"), 1.0, glass(0.85, 0.15), ""),
+        ("stripes", cells(STRIPES, "#FFC20E"), 1.0, detail(), ""),
+        ("eyes", cells(EYES, "#0A0A0A"), 1.0, detail(), ""),
+        ("mouth", cells(MOUTH, "#FF1A1A"), 1.0, detail(), ""),
+    ]
+}
+
+fn green(mut doc: IconDoc) -> IconDoc {
+    doc.background.default.top = rgb("#B4E22C");
+    doc.background.default.bottom = rgb("#1FD15F");
+    doc
 }
 
 fn variants() -> Vec<(&'static str, Vec<L>)> {
@@ -412,6 +443,12 @@ fn variants() -> Vec<(&'static str, Vec<L>)> {
         ]),
         // 50: an M of dots
         ("dot M", vec![("dots", format!("<path d='{}' fill='#FFFFFF'/>", [(124, 388), (124, 300), (124, 212), (124, 124), (190, 202), (256, 280), (322, 202), (388, 124), (388, 212), (388, 300), (388, 388)].iter().map(|(x, y)| format!("M{} {y} a34 34 0 1 0 68 0 a34 34 0 1 0 -68 0 Z ", x - 34)).collect::<String>()), 0.97, glass(0.9, 0.25), "#FF7DB9")]),
+        // 51: the pixel bee in one colour, the eyes and a stripe cut out
+        ("pixel bee", vec![
+            ("body", cells(BODY, W), 0.97, glass(0.85, 0.25), "#FF7DB9"),
+            ("wings", cells(WINGS, W), 0.6, glass(0.75, 0.4), "#B0306E"),
+            ("eyes and stripe", cells(&[EYES, &[(5, 4, 1, 3)]].concat(), PINK), 0.95, detail(), "#3A0A22"),
+        ]),
     ]
 }
 
@@ -423,6 +460,35 @@ fn main() {
     // (FROM=13: only the variants from the 13th on)
     let from: usize = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let all: Vec<_> = variants().into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == k + 1) && k + 1 >= from).collect();
+    if std::env::var_os("BEE").is_some() {
+        // the drawing as it is, then in glass on green (default, dark), in one colour on pink (default, dark), flat
+        let n = 256u32;
+        let pad = 20i64;
+        let mono = &variants()[50].1;
+        let coloured = bee_in_colour();
+        let mut plain = String::new();
+        for (_, body, _, _, _) in &coloured {
+            plain += body;
+        }
+        let mut green_flat = flat_svg(&[], "#5BD84A", W);
+        green_flat.insert_str(green_flat.len() - 6, &plain);
+        let pics = [
+            raster(&green_flat, n),
+            r.render(&green(doc_of(&coloured)), Appearance::Default, n),
+            r.render(&green(doc_of(&coloured)), Appearance::Dark, n),
+            r.render(&doc_of(mono), Appearance::Default, n),
+            r.render(&doc_of(mono), Appearance::Dark, n),
+            raster(&flat_svg(mono, "#000000", W), n),
+            raster(&flat_svg(mono, "#FFFFFF", "#000000"), n),
+        ];
+        let cell = n as i64 + pad;
+        let mut sheet = image::RgbaImage::from_pixel((cell * pics.len() as i64 + pad) as u32, (n as i64 + 2 * pad) as u32, image::Rgba([132, 134, 140, 255]));
+        for (k, img) in pics.iter().enumerate() {
+            image::imageops::overlay(&mut sheet, img, pad + k as i64 * cell, pad);
+        }
+        sheet.save(&args[1]).unwrap();
+        return;
+    }
     if std::env::var_os("FLAT").is_some() {
         // white on black above, black on white below; six symbols a row (FLAT=<dir> also writes the SVGs there)
         let n = 200u32;
