@@ -233,7 +233,7 @@ pub fn make(id: u64, lonlat: &[(f64, f64)], tags: &serde_json::Map<String, Value
 }
 
 /// The buildings of an Overpass answer (`out geom`), with outlines that have parts drawn by their parts only.
-#[cfg(test)]
+#[doc(hidden)]
 pub fn parse_overpass(json: &str) -> Result<Vec<Building>, String> {
     parse_tile(json).map(|d| d.buildings)
 }

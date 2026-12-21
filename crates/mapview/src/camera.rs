@@ -64,6 +64,8 @@ pub struct View {
     pub h: f64,
     /// where the map's left edge is in the window (the sidebar is to its left)
     pub ox: f64,
+    /// and its top edge (a map embedded in a panel of another program)
+    pub oy: f64,
     /// the world's width in these pixels
     pub ws: f64,
     /// camera distance and focal length
@@ -87,12 +89,19 @@ impl View {
     pub fn new(cam: Camera, w: f64, h: f64, scale: f64) -> View {
         let (sb, cb) = cam.bearing.to_radians().sin_cos();
         let (sp, cp) = cam.pitch.to_radians().sin_cos();
-        View { cam, w, h, ox: 0.0, ws: geo::world_size(cam.zoom) * scale, d: 1.5 * h.max(1.0), sb, cb, sp, cp }
+        View { cam, w, h, ox: 0.0, oy: 0.0, ws: geo::world_size(cam.zoom) * scale, d: 1.5 * h.max(1.0), sb, cb, sp, cp }
     }
 
     /// The same view on a map whose left edge is `ox` pixels from the window's.
     pub fn at(mut self, ox: f64) -> View {
         self.ox = ox;
+        self
+    }
+
+    /// The same view on a map whose top left corner is at (`ox`, `oy`) in the window.
+    pub fn at_xy(mut self, ox: f64, oy: f64) -> View {
+        self.ox = ox;
+        self.oy = oy;
         self
     }
 
@@ -122,7 +131,7 @@ impl View {
             return None;
         }
         let k = self.d / c[2];
-        Some(Projected { x: self.ox + self.w / 2.0 + c[0] * k, y: self.h / 2.0 + c[1] * k, depth: c[2] })
+        Some(Projected { x: self.ox + self.w / 2.0 + c[0] * k, y: self.oy + self.h / 2.0 + c[1] * k, depth: c[2] })
     }
 
     pub fn project(&self, x: f64, y: f64, z: f64) -> Option<Projected> {
@@ -131,7 +140,7 @@ impl View {
 
     /// Where on the ground (world offsets) the screen point is; None above the horizon.
     pub fn ground_at(&self, sx: f64, sy: f64) -> Option<[f64; 2]> {
-        let (a, b) = (sx - self.ox - self.w / 2.0, sy - self.h / 2.0);
+        let (a, b) = (sx - self.ox - self.w / 2.0, sy - self.oy - self.h / 2.0);
         let den = self.d * self.cp + b * self.sp;
         if den <= self.d * 1e-3 {
             return None;
@@ -170,7 +179,7 @@ impl View {
 
     /// How many world pixels one screen pixel covers on the ground along screen row `sy` (1 at the middle).
     /// (`render::ground_row` works the same out inline for every row.)
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn footprint(&self, sy: f64) -> Option<f64> {
         let b = sy - self.h / 2.0;
         let den = self.d * self.cp + b * self.sp;

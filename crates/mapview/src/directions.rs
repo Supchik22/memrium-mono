@@ -25,6 +25,7 @@ pub enum Status {
 }
 
 /// The line of the route made into meshes in its own small coordinates (see `vmesh`), kept while the route stays.
+#[derive(Clone)]
 pub struct Line {
     pub id: u64,
     pub mesh: Arc<vmesh::VMesh>,
@@ -72,7 +73,7 @@ impl State {
             scroll: 0.0,
             fresh: false,
             line: None,
-            source: roads::Source::Overpass,
+            source: roads::Source::Vector,
             job: 0,
             tx,
             rx,
@@ -174,11 +175,18 @@ impl State {
 /// The route between two (lon, lat) points: the roads of the tiles between them, a graph, the way.
 pub fn find(source: roads::Source, profile: Profile, a: [f64; 2], b: [f64; 2]) -> Result<Route, String> {
     let keys = roads::tiles_between(a, b).ok_or_else(|| chebrium::i18n::tr("Too far for now: the route may be about ten kilometres long").into_owned())?;
+    // Walking wants the footpaths, which our vector tiles leave out; where the full OpenStreetMap roads are on the disk
+    // already (kept from an earlier route), those are used. Nothing is fetched from Overpass for that.
+    let source = if source == roads::Source::Vector && profile == Profile::Foot && keys.iter().all(|k| roads::is_cached(*k)) { roads::Source::Overpass } else { source };
     let mut tiles = Vec::new();
     for k in &keys {
         tiles.push(roads::load_tile(source, *k).map_err(|e| e.msg)?);
     }
-    let graph = route::Graph::build(&roads::merge(tiles), profile);
+    let mut ways = roads::merge(tiles);
+    if source == roads::Source::Vector {
+        ways = crate::roads_vec::join(ways);
+    }
+    let graph = route::Graph::build(&ways, profile);
     graph.route(a, b).map_err(|f| match f {
         Fail::NoRoadNear => chebrium::i18n::tr("No road for this way of travelling near one of the points").into_owned(),
         Fail::NotConnected => chebrium::i18n::tr("The two points are not connected by roads").into_owned(),
@@ -187,7 +195,12 @@ pub fn find(source: roads::Source, profile: Profile, a: [f64; 2], b: [f64; 2]) -
 
 /// The meshes of the line: an outline under the colour, as wide on the screen whatever the zoom.
 fn line_of(r: &Route, id: u64) -> Line {
-    let pts: Vec<[f64; 2]> = r.line.iter().map(|p| geo::to_merc(p[0], p[1])).collect();
+    line_through(&r.line, id)
+}
+
+/// A route's line through `points` ((lon, lat)), as the map draws it; `id` tells one line from another on the card.
+pub fn line_through(points: &[[f64; 2]], id: u64) -> Line {
+    let pts: Vec<[f64; 2]> = points.iter().map(|p| geo::to_merc(p[0], p[1])).collect();
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in &pts {
         for k in 0..2 {

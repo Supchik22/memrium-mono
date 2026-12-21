@@ -45,6 +45,11 @@ public class LinkService extends Service {
         return NoticeService.after(after, ms);
     }
 
+    /** The phone's position for link.rs (see Place.line). */
+    static byte[] place() {
+        return app == null ? null : Place.line(app);
+    }
+
     static byte[] pressNotice(String key, int index) {
         return NoticeService.press(key, index) ? new byte[] {1} : null;
     }
@@ -169,7 +174,10 @@ public class LinkService extends Service {
                 .setOngoing(true)
                 .build();
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+            // the location type is allowed only with the permission, and only while the owner shares the position
+            if (Place.active(this)) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+            startForeground(1, n, type);
         } else {
             startForeground(1, n);
         }

@@ -669,4 +669,21 @@ mod tests {
             assert!(r.dist_m > dist_m(a, b) * 0.99 && r.dist_m < dist_m(a, b) * 2.5);
         }
     }
+
+    /// The same on our own vector tiles instead of Overpass (needs the tile server the first time).
+    #[test]
+    #[ignore]
+    fn kyiv_on_our_vector_tiles() {
+        for (a, b) in [([30.5234, 50.4501], [30.5586, 50.4346]), ([30.4700, 50.4500], [30.5400, 50.4400])] {
+            for profile in [Profile::Foot, Profile::Bike, Profile::Car] {
+                let t = std::time::Instant::now();
+                let r = crate::directions::find(crate::roads::Source::Vector, profile, a, b).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+                eprintln!("{profile:?}: {:.2} km (straight {:.2}), {:.1} min, {} steps, off {:.0}/{:.0} m, {:?}", r.dist_m / 1000.0, dist_m(a, b) / 1000.0, r.secs / 60.0, r.steps.len(), r.off_start_m, r.off_end_m, t.elapsed());
+                for s in r.steps.iter().take(5) {
+                    eprintln!("   {:?} {:?} {:.0} m", s.turn, s.name, s.dist_m);
+                }
+                assert!(r.dist_m > dist_m(a, b) * 0.99 && r.dist_m < dist_m(a, b) * 2.2);
+            }
+        }
+    }
 }

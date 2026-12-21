@@ -848,6 +848,7 @@ dependencies = [
  "memrium-web-core",
  "qrcodegen",
  "serde",
+ "serde_json",
  "toml",
  "zbus",
 ]

@@ -21,6 +21,8 @@ pub type TileKey = (u32, u32);
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
     Overpass,
+    /// Our own vector tiles (the ones the map is drawn from): no second server, and they work from the disk.
+    Vector,
     /// A made-up city of square blocks (the same blocks as the fake tiles), for tests and headless shots.
     Fake,
 }
@@ -141,6 +143,14 @@ pub fn tiles_between(a: [f64; 2], b: [f64; 2]) -> Option<Vec<TileKey>> {
 pub fn load_tile(source: Source, k: TileKey) -> Result<Vec<Way>, net::NetError> {
     match source {
         Source::Fake => Ok(fake_tile(k)),
+        Source::Vector => {
+            // the data tile is of zoom 15 and the vector one of zoom 14: the roads of the parent that touch this tile
+            let parent = (crate::vector::MAX_ZOOM, k.0 >> (ZOOM - crate::vector::MAX_ZOOM), k.1 >> (ZOOM - crate::vector::MAX_ZOOM));
+            let t = crate::vector::load(parent, true)?;
+            let (s, w, n, e) = geo::tile_bbox(ZOOM, k.0, k.1);
+            let ways = crate::roads_vec::ways_from(&t, parent, chebrium::i18n::language());
+            Ok(ways.into_iter().filter(|r| r.pts.iter().any(|p| p[0] >= w - 0.0005 && p[0] <= e + 0.0005 && p[1] >= s - 0.0003 && p[1] <= n + 0.0003) || crosses(&r.pts, (s, w, n, e))).collect())
+        }
         Source::Overpass => {
             let path = cache_path(k);
             let cached = net::age(&path).filter(|a| *a < FRESH).and_then(|_| std::fs::read_to_string(&path).ok());
@@ -156,6 +166,13 @@ pub fn load_tile(source: Source, k: TileKey) -> Result<Vec<Way>, net::NetError> 
             parse(&text).map_err(|e| net::NetError { msg: e, busy: false })
         }
     }
+}
+
+/// Does a line pass through the box with no vertex inside it (a long straight road over a small tile)?
+fn crosses(pts: &[[f64; 2]], (s, w, n, e): (f64, f64, f64, f64)) -> bool {
+    let (lo_x, hi_x) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
+    let (lo_y, hi_y) = pts.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
+    lo_x <= e && hi_x >= w && lo_y <= n && hi_y >= s
 }
 
 /// Is this tile on the disk (so that reading it costs nothing)?

@@ -356,7 +356,7 @@ fn download(source: Source, keys: &[Key], mut done: impl FnMut(Key, Result<Tile,
     });
 }
 
-#[cfg(test)]
+#[doc(hidden)]
 pub fn load_for_test(source: Source, k: Key) -> Result<Tile, String> {
     load(source, k, false)
 }

@@ -1,4 +1,4 @@
-//! The program's side of the 3D map on the card: which ground tiles and which meshes a frame shows, the light and the
+//! The map view's side of the 3D map on the card: which ground tiles and which meshes a frame shows, the light and the
 //! camera, made into a `gpu::Frame3d` for the scene. Meshes are made here on the processor and kept until what they
 //! were made from changes (a data tile's buildings, the terrain under them).
 
@@ -6,7 +6,8 @@ use crate::camera::View;
 use crate::ground::{self, Cell};
 use crate::gpu::{self, ChunkItem, Frame3d, Globals, GroundItem, VecItem};
 use crate::terrain::Heights;
-use crate::{buildings, geo, mesh, Maps};
+use crate::widget::MapView;
+use crate::{buildings, geo, mesh};
 use chebrium::scene::SceneLayer;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -27,24 +28,27 @@ fn hash_of(v: impl Hash) -> u64 {
     h.finish()
 }
 
-impl Maps {
+impl MapView {
     /// Work out the frame for the card and hand it to the scene. `busy` is set when more frames are wanted (the ground
     /// height still glides, meshes are still being made); the view itself is not moving for that.
-    pub(crate) fn prepare_card(&mut self, dark: bool, accent: [f32; 3], dt: f64, busy: &mut bool) -> SceneLayer {
+    pub fn prepare_card(&mut self, dark: bool, accent: [f32; 3], dt: f64, busy: &mut bool) -> SceneLayer {
         let moving = busy;
         let [w, h] = [self.size[0] as f64, self.size[1] as f64];
         let v = View::new(self.cam, w, h, 1.0);
         let (_, lat) = self.cam.lonlat();
         let ppm = v.ws / geo::metres_per_unit(lat);
-        let night = dark && self.dark_map;
+        let night = self.night(dark);
         let shaped = self.terrain_on && (self.three_d || self.rise > 0.01);
         let heights = if shaped { self.terrain.heights() } else { Heights::flat() };
 
         // the centre's ground glides to where the view is now
         let want = heights.at(self.cam.center) as f64;
+        // (before the elevation tile under the centre has come the height is 0: it is not taken as known, or the view
+        // would rise slowly from the sea once the tile came; it jumps to the real ground then)
+        let covered = !shaped || heights.zoom_at(self.cam.center, crate::terrain::DEM_ZOOM).is_some();
         if !self.elev_known || (want - self.elev).abs() > 2000.0 {
             self.elev = want;
-            self.elev_known = true;
+            self.elev_known = covered;
         } else if (want - self.elev).abs() > 0.02 {
             self.elev += (want - self.elev) * (1.0 - (-dt * 7.0).exp());
             *moving = true;
@@ -249,7 +253,7 @@ impl Maps {
             let l = crate::style::palette(night).land;
             [l[0] as f32 / 255.0, l[1] as f32 / 255.0, l[2] as f32 / 255.0]
         } else {
-            Maps::paper(dark)
+            MapView::paper(night)
         };
         let vector = vector_tiles.unwrap_or_default();
         // a new version when anything drawn differs
@@ -276,7 +280,7 @@ impl Maps {
             s.frame = Some(Frame3d { vector, globals, ground: items, chunks, plain, shadows });
         }
         let scene: Arc<std::sync::Mutex<dyn chebrium::scene::Scene>> = self.scene.clone();
-        SceneLayer { scene, version: self.scene_version, dest: [self.ox, 0.0, w as f32, h as f32], ground: plain }
+        SceneLayer { scene, version: self.scene_version, dest: [self.ox, self.oy, w as f32, h as f32], ground: plain }
     }
 
     /// Is the view one the vector map draws itself: our own map, seen from above, not on its way to 3D?
@@ -416,7 +420,7 @@ impl Maps {
         // (the frames go on while a tile is fading in)
         self.fading = fading;
         // the route, as a line over the map: its own little square of the world
-        if let Some(line) = &self.dir.line {
+        if let Some(line) = &self.route {
             let s = line.size * v.ws;
             let (ox, oy) = ((line.origin[0] - self.cam.center[0]) * v.ws, (line.origin[1] - self.cam.center[1]) * v.ws);
             let model = gpu::to_gpu(&[[s, 0.0, 0.0, ox], [0.0, s, 0.0, oy], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);

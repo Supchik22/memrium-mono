@@ -300,6 +300,21 @@ fn directions(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
         }
         if text.is_empty() && ui.edit_text(key).is_none() {
             ui.text(f[0] + 9.0, f[1] + f[3] / 2.0 + 4.5, if which == 0 { "Start" } else { "Destination" }, 12.5, false, ink, 0.45, Align::Left);
+            // "my location" as the start, only when the person turned the switch on and there is a position
+            if which == 0 && m.show_me {
+                if let Some(fix) = m.loc.fix() {
+                    let chip = [pill[0] + pill[2] - 104.0, pill[1] + 5.0, 98.0, 24.0];
+                    ui.fill(chip, 8.0, accent, 0.14);
+                    ui.glyph(chip[0] + 13.0, chip[1] + 12.0, 12.0, "locate-fixed", accent, 1.0);
+                    ui.text(chip[0] + 24.0, chip[1] + 16.5, "My location", 11.5, true, accent, 1.0, Align::Left);
+                    if ui.hit(chip) {
+                        ui.want_cursor(Cursor::Pointer);
+                        if ui.click {
+                            m.dir.set(0, directions::Point { lon: fix.lon, lat: fix.lat, name: "My location".into() });
+                        }
+                    }
+                }
+            }
         }
         let on_map = m.dir.picking == Some(which);
         if round_button(ui, body[0] + body[2] - 20.0, y + 17.0, "crosshair", Round::ink(30.0).glyph(15.0).on(on_map)) {
@@ -404,7 +419,7 @@ fn directions(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
             }
             area.end(ui);
             if let Some(at) = fly {
-                m.fly_to(at[0], at[1], m.cam.zoom.max(16.5));
+                m.view.fly_to(at[0], at[1], m.cam.zoom.max(16.5));
             }
         }
     }
@@ -413,11 +428,13 @@ fn directions(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
 struct Settings {
     tiles: bool,
     buildings: bool,
-    dark: bool,
+    mode: usize,
     terrain: bool,
     power: bool,
     bridges: bool,
     glass: bool,
+    me: bool,
+    erase: bool,
 }
 
 fn setting<'a>(icon: &'a str, text: &'a str, at: impl Fn(&mut Settings) -> &mut bool + 'a, accent: [f32; 3]) -> Node<'a, Settings> {
@@ -426,7 +443,8 @@ fn setting<'a>(icon: &'a str, text: &'a str, at: impl Fn(&mut Settings) -> &mut 
 
 fn layers(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
     let accent = ui.accent;
-    let mut st = Settings { tiles: m.tiles_on, buildings: m.buildings_on, dark: m.dark_map, terrain: m.terrain_on, power: m.power_on, bridges: m.bridges_on, glass: m.glass_side };
+    let me_note = if m.show_me { crate::location::describe(&m.loc.status(), m.loc.fix().as_ref(), m.loc.alarm(), m.loc.held()) } else { "Off. Nothing is asked of the system.".to_string() };
+    let mut st = Settings { tiles: m.tiles_on, buildings: m.buildings_on, mode: m.map_mode as usize, terrain: m.terrain_on, power: m.power_on, bridges: m.bridges_on, glass: m.glass_side, me: m.show_me, erase: false };
     let mut page = column(vec![
         layout::section("Map layers").height(30.0),
         setting("image", "Map tiles", |s: &mut Settings| &mut s.tiles, accent),
@@ -434,14 +452,26 @@ fn layers(ui: &mut Ui<'_>, m: &mut Maps, body: [f32; 4]) {
         setting("mountain", "Terrain and hills", |s: &mut Settings| &mut s.terrain, accent),
         setting("zap", "Power lines", |s: &mut Settings| &mut s.power, accent),
         setting("spline", "Bridges", |s: &mut Settings| &mut s.bridges, accent),
-        setting("moon", "Dark map", |s: &mut Settings| &mut s.dark, accent),
+        row(vec![custom(22.0, 22.0, move |ui, r, _: &mut Settings| ui.glyph(r[0] + 11.0, r[1] + 11.0, 16.0, "moon", accent, 0.9)).width(22.0), label("Map look").fill(), custom(170.0, 30.0, |ui, r, s: &mut Settings| {
+            ui.segmented(r, &["Auto", "Light", "Dark"], &mut s.mode);
+        })
+        .width(170.0)])
+        .gap(10.0)
+        .height(40.0),
+        layout::section("Location").height(34.0),
+        setting("locate-fixed", "Show my location", |s: &mut Settings| &mut s.me, accent),
+        layout::note(me_note),
+        layout::button("Erase last position", |s: &mut Settings| s.erase = true),
         layout::section("Look of the app").height(34.0),
         setting("sparkles", "Glass sidebar", |s: &mut Settings| &mut s.glass, accent),
     ])
     .gap(0.0)
     .pad(0.0);
     page.show(ui, body[0] + 10.0, body[1], body[2] - 20.0, &mut st);
-    (m.tiles_on, m.buildings_on, m.dark_map, m.terrain_on, m.power_on, m.bridges_on, m.glass_side) = (st.tiles, st.buildings, st.dark, st.terrain, st.power, st.bridges, st.glass);
+    (m.tiles_on, m.buildings_on, m.map_mode, m.terrain_on, m.power_on, m.bridges_on, m.glass_side, m.show_me) = (st.tiles, st.buildings, st.mode as u8, st.terrain, st.power, st.bridges, st.glass, st.me);
+    if st.erase {
+        m.loc.erase();
+    }
 }
 
 /// `text` cut into lines no wider than `width`, at the spaces.

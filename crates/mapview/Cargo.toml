@@ -1,0 +1,17 @@
+[package]
+name = "memrium-mapview"
+version = "0.1.0"
+edition = "2021"
+description = "Memrium's map engine: vector tiles, terrain, 3D buildings, roads and our own router, drawn on the graphics card. Maps and any other program that wants a map in it use this."
+license = "GPL-3.0-or-later"
+
+[dependencies]
+chebrium = { path = "../../chebrium" }
+wgpu = { version = "25" }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+prost = "0.11"
+flate2 = "1"

@@ -33,6 +33,7 @@ public class LinkActivity extends Activity {
     private Button notices;
     private Switch write;
     private Switch history;
+    private Switch where;
     private Button players;
     private final Runnable tick = new Runnable() {
         @Override
@@ -139,6 +140,31 @@ public class LinkActivity extends Activity {
                     .setNegativeButton("Cancel", null)
                     .show();
         });
+        where = new Switch(this);
+        where.setText("Share my location with the computer  ");
+        where.setOnClickListener(v -> {
+            if (!where.isChecked()) {
+                Place.wanted(this, false);
+                restartLink();
+                return;
+            }
+            where.setChecked(false);
+            new AlertDialog.Builder(this)
+                    .setTitle("Share your location?")
+                    .setMessage("The paired computer's Maps will show where you are, using this phone's GPS. The position "
+                            + "is sent only over the encrypted link, is not stored, and sharing stops when you turn this off.")
+                    .setPositiveButton("Share", (d, w) -> {
+                        Place.wanted(this, true);
+                        if (Place.allowed(this)) {
+                            restartLink();
+                        } else {
+                            requestPermissions(new String[] {"android.permission.ACCESS_FINE_LOCATION"}, 2);
+                        }
+                        refresh();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
         players = new Button(this);
         players.setText("Players in the history");
         players.setOnClickListener(v -> choosePlayers());
@@ -147,6 +173,7 @@ public class LinkActivity extends Activity {
         box.addView(write);
         box.addView(notices);
         box.addView(history);
+        box.addView(where);
         box.addView(players);
         box.addView(forget);
         setContentView(box);
@@ -241,6 +268,23 @@ public class LinkActivity extends Activity {
         handler.removeCallbacks(tick);
     }
 
+    /** The foreground service's type is chosen when it starts, so a change of the location switch restarts it. */
+    private void restartLink() {
+        if (LinkService.isPaired(this)) {
+            stopService(new Intent(this, LinkService.class));
+            handler.postDelayed(() -> LinkService.start(this, null), 1000);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 2) {
+            if (Place.allowed(this)) restartLink(); else Place.wanted(this, false);
+            refresh();
+        }
+    }
+
     private void refresh() {
         boolean files = Environment.isExternalStorageManager();
         boolean paired = LinkService.isPaired(this);
@@ -251,6 +295,8 @@ public class LinkActivity extends Activity {
         forget.setVisibility(paired ? Button.VISIBLE : Button.GONE);
         write.setVisibility(paired ? Button.VISIBLE : Button.GONE);
         write.setChecked(writable().exists());
+        where.setVisibility(paired ? Switch.VISIBLE : Switch.GONE);
+        where.setChecked(Place.active(this));
         history.setVisibility(listening ? Switch.VISIBLE : Switch.GONE);
         history.setChecked(Recorder.on(this).exists());
         players.setVisibility(listening && Recorder.on(this).exists() ? Button.VISIBLE : Button.GONE);

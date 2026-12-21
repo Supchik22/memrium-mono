@@ -10,9 +10,10 @@ use link_core::{
     discover,
     apps::AppsProvider,
     notices::NoticeProvider,
+    location::LocationProvider,
     fs::{serve_all, FsProvider, LocalFs, Services},
     hex,
-    proto::{App, DeviceKind, Entry, FsChange, FsError, Hello, Notice, NoticeEvent},
+    proto::{App, DeviceKind, Entry, Fix, FsChange, FsError, Hello, LocationEvent, Notice, NoticeEvent, Report, Sky},
     Connect, Endpoint, Identity, Invite, Session, TrustStore,
 };
 use std::path::{Path, PathBuf};
@@ -172,6 +173,71 @@ impl NoticeProvider for Notices {
     }
 }
 
+/// Reads one fix: "lat TAB lon TAB accuracy TAB seconds".
+fn fix(line: &str) -> Option<Fix> {
+    let mut f = line.trim().split('\t');
+    let (lat, lon, acc, at) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some(Fix { lat, lon, acc, at })
+}
+
+/// Reads the lines of `Place.line`: "G ..." satellites, "N ..." Wi-Fi and towers, "S seen used cn0 spread", "K skew".
+/// None when there is no position at all.
+fn report(text: &str) -> Option<Report> {
+    let mut r = Report { gnss: None, network: None, sky: None, skew: None };
+    for line in text.lines() {
+        let Some((tag, rest)) = line.split_once('\t') else { continue };
+        match tag {
+            "G" => r.gnss = fix(rest),
+            "N" => r.network = fix(rest),
+            "K" => r.skew = rest.trim().parse().ok().filter(|s: &f32| s.is_finite()),
+            "S" => {
+                let v: Vec<f32> = rest.split('\t').filter_map(|x| x.trim().parse().ok()).collect();
+                if let [seen, used, cn0, spread] = v[..] {
+                    r.sky = Some(Sky { seen: seen as u16, used: used as u16, cn0, spread });
+                }
+            }
+            _ => {}
+        }
+    }
+    (r.gnss.is_some() || r.network.is_some()).then_some(r)
+}
+
+/// This phone's position, while its owner shares it.
+struct Where;
+
+impl LocationProvider for Where {
+    fn watch(&self, send: &mut dyn FnMut(LocationEvent) -> bool) -> bool {
+        let mut last: Option<(Option<Fix>, Option<Fix>)> = None;
+        let mut quiet = 0;
+        loop {
+            let Some(bytes) = java_bytes(|env, class| Ok(env.call_static_method(class, "place", "()[B", &[])?.l()?.into_raw())) else { return false };
+            let now = report(&String::from_utf8_lossy(&bytes));
+            // (a new report when a position changed; the sky alone changes all the time and rides along)
+            let event = match now {
+                Some(r) if last != Some((r.gnss, r.network)) => {
+                    last = Some((r.gnss, r.network));
+                    quiet = 0;
+                    Some(LocationEvent::Report(r))
+                }
+                _ => {
+                    quiet += 1;
+                    // (the computer waits at most 45 s)
+                    (quiet >= 10).then(|| {
+                        quiet = 0;
+                        LocationEvent::Alive
+                    })
+                }
+            };
+            if let Some(e) = event {
+                if !send(e) {
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+}
+
 /// The computer sent a page to the browser: Android is told, in case the browser is not on the screen.
 fn tab_arrived(page: &memrium_web_core::Sent) {
     java_bytes(|env, class| {
@@ -282,7 +348,7 @@ fn files(history: &Path) -> LocalFs {
 fn endpoint(dir: &Path, name: &str) -> link_core::Result<Endpoint> {
     Ok(Endpoint::new(
         Identity::load_or_create(&dir.join("identity"))?,
-        Hello::new(name, DeviceKind::Phone, &["fs", "apps", "notices", "web"]),
+        Hello::new(name, DeviceKind::Phone, &["fs", "apps", "notices", "web", "location"]),
         TrustStore::load(&dir.join("trusted"))?,
     ))
 }
@@ -367,7 +433,7 @@ fn run(dir: PathBuf, name: String, generation: u64) {
             let browser = Browser::new(crate::web::phone(&dir.with_file_name("web")), &who, tab_arrived);
             serve_all(
                     &session,
-                    Services { fs: Some(Arc::new(Phone(files(&dir.with_file_name("music").join("journal")), dir.join("writable"), dir.with_file_name("music")))), apps: Some(Arc::new(Programs)), notices: Some(Arc::new(Notices)), web: Some(Arc::new(browser)) },
+                    Services { fs: Some(Arc::new(Phone(files(&dir.with_file_name("music").join("journal")), dir.join("writable"), dir.with_file_name("music")))), apps: Some(Arc::new(Programs)), notices: Some(Arc::new(Notices)), web: Some(Arc::new(browser)), location: Some(Arc::new(Where)) },
                 );
             wait = Duration::from_secs(2);
         }
@@ -441,4 +507,33 @@ pub extern "system" fn Java_ua_memrium_mobile_LinkService_nativeStop(_: JNIEnv, 
 pub extern "system" fn Java_ua_memrium_mobile_LinkService_nativeStatus<'a>(env: JNIEnv<'a>, _: JClass<'a>) -> jstring {
     let status = shared().0.lock().unwrap().status.clone();
     env.new_string(status).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::{fix, report};
+
+    #[test]
+    fn a_line_from_java_is_read_and_rubbish_is_not() {
+        let f = fix("50.4501\t30.5234\t12.5\t1797840000").unwrap();
+        assert_eq!((f.lat, f.lon, f.acc, f.at), (50.4501, 30.5234, 12.5, 1797840000));
+        assert!(fix("").is_none());
+        assert!(fix("95\t30\t1\t1").is_none());
+        assert!(fix("a\tb\tc\td").is_none());
+    }
+
+    #[test]
+    fn the_lines_become_a_report() {
+        let r = report("G\t50.45\t30.52\t6.0\t100\nK\t-0.4\nN\t50.4502\t30.5201\t35.0\t99\nS\t28\t14\t36.5\t4.2\n").unwrap();
+        assert_eq!(r.gnss.unwrap().acc, 6.0);
+        assert_eq!(r.network.unwrap().acc, 35.0);
+        assert_eq!(r.skew, Some(-0.4));
+        let s = r.sky.unwrap();
+        assert_eq!((s.seen, s.used, s.cn0, s.spread), (28, 14, 36.5, 4.2));
+        // jammed: the satellites went quiet, only the network answers
+        let j = report("N\t50.45\t30.52\t40.0\t99\nS\t9\t0\t0.0\t0.0\n").unwrap();
+        assert!(j.gnss.is_none() && j.network.is_some());
+        assert!(report("").is_none());
+        assert!(report("S\t9\t0\t0\t0\n").is_none());
+    }
 }

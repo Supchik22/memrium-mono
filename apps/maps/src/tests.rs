@@ -2,7 +2,9 @@
 //! buildings so nothing goes to the network. `TMP_SHOT_DIR=<dir>` saves `maps-2d.png` / `maps-3d.png` there.
 
 use super::*;
+use camera::View;
 use chebrium::canvas::Canvas;
+use std::time::{Duration, Instant};
 use chebrium::soft::{Gfx, SoftDraw};
 use chebrium::style::Style;
 use chebrium::theme::Decor;
@@ -544,7 +546,7 @@ fn the_own_vector_map_with_names_in_both_looks() {
         r.app.zoom_goal = zoom;
         // (the frame the rig drew before is kept for a view that has not changed: this one has other tiles)
         r.app.tiles.version = 1000;
-        r.app.dark_map = true;
+        r.app.map_mode = 0;
         r.frames(3);
         let (cx, cy) = geo::tile_of(geo::to_merc(30.5234, 50.4501), 16);
         eprintln!("cam {:?} zoom {} goal {}; direct load of (16,{cx},{cy}): {:?}", r.app.cam.lonlat(), r.app.cam.zoom, r.app.zoom_goal, tiles::load_for_test(tiles::Source::Vector, (16, cx, cy)).map(|t| t.side));
@@ -568,7 +570,7 @@ fn the_card_draws_the_vector_map_sharp_at_any_zoom_and_turn() {
         r.app.cam = camera::Camera::new(30.5234, 50.4501, zoom);
         r.app.cam.bearing = bearing;
         r.app.zoom_goal = zoom;
-        r.app.dark_map = true;
+        r.app.map_mode = 0;
         for _ in 0..80 {
             r.frames(1);
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -599,7 +601,7 @@ fn the_sidebar_shows_a_route_in_both_looks() {
         r.app.tiles = tiles::Tiles::new(tiles::Source::Vector);
         r.app.cam = camera::Camera::new(30.54, 50.4425, 14.9);
         r.app.zoom_goal = 14.9;
-        r.app.dark_map = true;
+        r.app.map_mode = 0;
         r.app.glass_side = glass;
         r.app.sidebar = true;
         r.app.section = section;
@@ -616,5 +618,42 @@ fn the_sidebar_shows_a_route_in_both_looks() {
         r.frames(3);
         let Some(px) = card_frame(&mut r) else { return };
         save_rgba(&format!("maps-sidebar-{}-{}{}.png", if dark { "dark" } else { "light" }, format!("{section:?}").to_lowercase(), if glass { "-glass" } else { "" }), &px);
+    }
+}
+
+/// The phone's satellites are faked (they put it in the sea) while its Wi-Fi says Kyiv: the map shows the Wi-Fi place
+/// and says why beside the locate button. Light and dark; `TMP_SCALE=2.5` for a sharp picture.
+#[test]
+fn faked_satellites_are_refused_and_said() {
+    for dark in [false, true] {
+        let mut r = Rig::new(dark);
+        let dir = std::env::temp_dir().join(format!("memrium-maps-spoof-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("run/memrium-link")).unwrap();
+        std::env::set_var("XDG_RUNTIME_DIR", dir.join("run"));
+        std::env::set_var("XDG_DATA_HOME", dir.join("data"));
+        let (lon, lat) = r.app.cam.lonlat();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let file = format!(
+            r#"{{"lat":46.0,"lon":31.5,"acc":6.0,"at":{now},"received":{now},"gnss":{{"lat":46.0,"lon":31.5,"acc":6.0,"at":{now}}},"network":{{"lat":{lat},"lon":{lon},"acc":60.0,"at":{now}}},"sky":{{"seen":20,"used":10,"cn0":38.0,"spread":4.0}},"skew":0.2}}"#
+        );
+        std::fs::write(dir.join("run/memrium-link/location.json"), file).unwrap();
+        r.app.loc = crate::location::Locator::default();
+        r.app.show_me = true;
+        r.frames(2);
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(100));
+            r.frames(1);
+            if r.app.loc.fix().is_some_and(|f| f.source == crate::location::Source::Network) {
+                break;
+            }
+        }
+        r.frames(3);
+        let f = r.app.loc.fix().expect("a position");
+        assert_eq!(f.source, crate::location::Source::Network);
+        assert!(matches!(r.app.loc.alarm(), crate::guard::Alarm::Spoofed(crate::guard::Sign::Disagrees)));
+        r.shot(&format!("maps-spoofed-{}.png", if dark { "dark" } else { "light" }));
+        r.app.show_me = false;
+        r.frames(1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

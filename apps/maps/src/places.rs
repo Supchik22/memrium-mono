@@ -231,7 +231,7 @@ pub fn draw_list_in(ui: &mut Ui<'_>, m: &mut Maps, r: [f32; 4]) {
     }
     if let Some(id) = st.fly {
         if let Some(s) = m.mine.get(id).cloned() {
-            m.fly_to(s.lon, s.lat, m.cam.zoom.max(15.0));
+            m.view.fly_to(s.lon, s.lat, m.cam.zoom.max(15.0));
             m.picked = id;
         }
     }

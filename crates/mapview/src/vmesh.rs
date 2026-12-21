@@ -499,7 +499,7 @@ fn worker(sh: Arc<Shared>) {
     }
 }
 
-#[cfg(test)]
+#[doc(hidden)]
 pub fn insert_for_test(k: Key, m: VMesh) {
     let mut s = shared().s.lock().unwrap();
     s.meshes.insert(k, Entry { mesh: Arc::new(m), used: 0 });

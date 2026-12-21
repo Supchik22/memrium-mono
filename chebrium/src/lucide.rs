@@ -286,6 +286,7 @@ pub const ICONS: &[(&str, &str)] = &[
     ("window-restore", include_str!("../assets/lucide/window-restore.svg")),
     ("list-ordered", include_str!("../assets/lucide/list-ordered.svg")),
     ("quote", include_str!("../assets/lucide/quote.svg")),
+    ("locate-fixed", include_str!("../assets/lucide/locate-fixed.svg")),
 ];
 
 /// Atlas layout used by the shader: `ATLAS_COLS` x `ATLAS_ROWS` cells of `CELL` px, with `MIPS` mip levels.

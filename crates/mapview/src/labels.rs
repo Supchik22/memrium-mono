@@ -7,7 +7,8 @@
 
 use crate::camera::View;
 use crate::vector::{self, Feature, Geom, VTile};
-use crate::{geo, Maps};
+use crate::geo;
+use crate::widget::MapView;
 use chebrium::picture::Pic;
 use chebrium::text::TextFonts;
 use chebrium::ui::Ui;
@@ -629,12 +630,12 @@ fn to8(v: f32) -> u8 {
 
 impl Labels {
     /// The names of what the screen shows, drawn over the map. `scale`: device pixels per logical pixel.
-    pub fn draw(&mut self, ui: &mut Ui<'_>, m: &Maps, scale: f32, blockers: &[[f32; 4]]) {
+    pub fn draw(&mut self, ui: &mut Ui<'_>, m: &MapView, scale: f32, blockers: &[[f32; 4]]) {
         // (in the tilted view the names lie on the ground: not drawn, there is no good place for upright text)
         if !m.tiles_on || m.cam.pitch > 0.05 || m.size[0] < 50.0 || !matches!(m.tile_source(), crate::tiles::Source::Vector) {
             return;
         }
-        let v = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at(m.ox as f64);
+        let v = View::new(m.cam, m.size[0] as f64, m.size[1] as f64, 1.0).at_xy(m.ox as f64, m.oy as f64);
         let mut cands = collect(&v, m.cam.zoom);
         if cands.is_empty() {
             return;
@@ -642,7 +643,7 @@ impl Labels {
         let fonts = self.fonts.get_or_insert_with(TextFonts::load);
         // the important first; a name keeps its place against all the less important ones
         cands.sort_by(|a, b| b.prio.cmp(&a.prio).then(a.text.cmp(&b.text)));
-        let dark = ui.dark && m.dark_map;
+        let dark = m.night(ui.dark);
         // (what is drawn under a panel would show through its glass: the panels count as taken places)
         let mut taken: Vec<[f32; 4]> = blockers.to_vec();
         let mut shown: Vec<(Arc<Pic>, [f32; 4])> = Vec::new();
@@ -669,7 +670,7 @@ impl Labels {
             // the room it needs: the picture without its outline, a little more round it
             let pad = if c.kind == Kind::Street { 2.0 } else { 4.0 };
             let room = [r[0] + 3.0 - pad, r[1] + 3.0 - pad, r[2] - 6.0 + 2.0 * pad, r[3] - 6.0 + 2.0 * pad];
-            if room[0] < m.ox - 4.0 || room[1] < -4.0 || room[0] + room[2] > m.ox + m.size[0] + 4.0 || room[1] + room[3] > m.size[1] + 4.0 {
+            if room[0] < m.ox - 4.0 || room[1] < m.oy - 4.0 || room[0] + room[2] > m.ox + m.size[0] + 4.0 || room[1] + room[3] > m.oy + m.size[1] + 4.0 {
                 continue;
             }
             if taken.iter().any(|t| room[0] < t[0] + t[2] && t[0] < room[0] + room[2] && room[1] < t[1] + t[3] && t[1] < room[1] + room[3]) {
