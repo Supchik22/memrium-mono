@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="split/memrium/icon-dark.png">
+    <img src="split/memrium/icon.png" width="128" height="128" alt="Memrium">
+  </picture>
+</p>
+
 # Memrium
 
 _(the project's files, binaries and config folder still say `memrium-de` / `memrium_*`)_

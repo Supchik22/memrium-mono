@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="memrium-core">
+  </picture>
+</p>
+
 # memrium-core
 
 What [Memrium](https://github.com/Supchik22/memrium-desktop) programs share with the shell, without the shell: a program

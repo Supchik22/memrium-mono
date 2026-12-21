@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Mobile">
+  </picture>
+</p>
+
 # Memrium Mobile
 
 The Memrium look on an Android phone: a home screen launcher drawn with [chebrium](https://github.com/Supchik22/chebrium)

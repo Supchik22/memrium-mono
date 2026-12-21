@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Memrium Widgets">
+  </picture>
+</p>
+
 # Memrium Widgets
 
 Desktop widgets that are programs of their own: each one is a chebrium app that the shell starts and puts on the desktop under the windows.

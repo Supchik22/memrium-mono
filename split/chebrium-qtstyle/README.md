@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="chebrium-qtstyle">
+  </picture>
+</p>
+
 # chebrium-qtstyle
 
 A light Qt widget style that follows the look of the [Memrium](https://github.com/Supchik22/memrium-desktop) shell

@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
+    <img src="icon.png" width="128" height="128" alt="Chebrium">
+  </picture>
+</p>
+
 # Chebrium
 
 A small UI/UX toolkit for building pretty, animated and **very light** programs. It is the library behind every
