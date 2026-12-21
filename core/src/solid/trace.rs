@@ -613,7 +613,8 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
         let copy = shadow.clone();
         let rows = pass % 2 == 0;
         let (lines, (a0, a1)) = if rows { ((sy0, sy1), (sx0, sx1)) } else { ((sx0, sx1), (sy0, sy1)) };
-        for line in lines.0..lines.1 {
+        let out = Shared(shadow.as_mut_ptr());
+        each_line(lines.0..lines.1, (a1 - a0) * (lines.1 - lines.0), |line| {
             let at = |j: isize| if rows { line * n + j as usize } else { j as usize * n + line };
             let (mut sum, mut count) = ([0.0f32; 3], 0.0f32);
             let first = a0 as isize;
@@ -623,7 +624,8 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
                 count += 1.0;
             }
             for x in a0..a1 {
-                shadow[at(x as isize)] = sum.map(|v| v / count);
+                // SAFETY: each line writes its own pixels only
+                unsafe { out.put(at(x as isize), sum.map(|v| v / count)) };
                 let (gone, come) = (x as isize - r, x as isize + r + 1);
                 if gone >= 0 {
                     let p = copy[at(gone)];
@@ -636,7 +638,7 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
                     count += 1.0;
                 }
             }
-        }
+        });
     }
     if !rough {
         // (the edge is the glass's: matte and metal things get only a hint of it)
@@ -670,7 +672,8 @@ fn fringe(img: &mut Image, amount: f32, (x0, x1, y0, y1): (usize, usize, usize, 
     let mut soft = alpha.clone();
     for pass in 0..2 {
         let copy = soft.clone();
-        for y in y0..y1 {
+        let out = Shared(soft.as_mut_ptr());
+        each_line(y0..y1, (x1 - x0) * (y1 - y0), |y| {
             for x in x0..x1 {
                 let mut sum = 0.0;
                 for k in -r..=r {
@@ -679,9 +682,10 @@ fn fringe(img: &mut Image, amount: f32, (x0, x1, y0, y1): (usize, usize, usize, 
                         sum += copy[yy as usize * n + xx as usize];
                     }
                 }
-                soft[y * n + x] = sum / (2 * r + 1) as f32;
+                // SAFETY: each row writes its own pixels only
+                unsafe { out.put(y * n + x, sum / (2 * r + 1) as f32) };
             }
-        }
+        });
     }
     let band = |x: isize, y: isize| -> f32 {
         if x < 0 || y < 0 || x as usize >= n || y as usize >= n {
@@ -691,7 +695,8 @@ fn fringe(img: &mut Image, amount: f32, (x0, x1, y0, y1): (usize, usize, usize, 
         ((alpha[i] - soft[i]) * 2.6).clamp(0.0, 1.0)
     };
     let off = (n as f32 / 128.0).max(1.0).round() as isize;
-    for y in y0..y1 {
+    let out = Shared(img.pixels.as_mut_ptr());
+    each_line(y0..y1, (x1 - x0) * (y1 - y0), |y| {
         for x in x0..x1 {
             let i = y * n + x;
             let a = alpha[i];
@@ -704,12 +709,54 @@ fn fringe(img: &mut Image, amount: f32, (x0, x1, y0, y1): (usize, usize, usize, 
                 continue;
             }
             let add = [red * 1.0 + blue * 0.16 + mid * 0.3, red * 0.2 + blue * 0.58 + mid * 0.3, red * 0.36 + blue * 1.0 + mid * 0.3];
-            let p = &mut img.pixels[i];
+            // SAFETY: each row changes its own pixels only (and reads only `alpha` and `soft`)
+            let p = unsafe { out.at(i) };
             for c in 0..3 {
                 p[c] = (p[c] * (1.0 - 0.25 * amount * (red + blue).min(1.0)) + add[c] * amount * 1.1 * a).min(a);
             }
         }
+    });
+}
+
+/// A picture that threads write disjoint pixels of.
+#[derive(Clone, Copy)]
+struct Shared<T>(*mut T);
+unsafe impl<T: Send> Send for Shared<T> {}
+unsafe impl<T: Send> Sync for Shared<T> {}
+
+impl<T> Shared<T> {
+    /// SAFETY: `i` is in the picture and no other thread writes or reads it meanwhile.
+    unsafe fn put(&self, i: usize, v: T) {
+        unsafe { *self.0.add(i) = v };
     }
+
+    /// SAFETY: as `put`.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn at(&self, i: usize) -> &mut T {
+        unsafe { &mut *self.0.add(i) }
+    }
+}
+
+/// `f` for every line of `lines`, on the cores the editor lets the passes over a picture take (see
+/// `iconrender::wide_threads`), `pixels` being how many the pass works on.
+fn each_line(lines: std::ops::Range<usize>, pixels: usize, f: impl Fn(usize) + Sync) {
+    let threads = crate::iconrender::wide_threads(pixels);
+    if threads <= 1 {
+        lines.for_each(f);
+        return;
+    }
+    let next = std::sync::atomic::AtomicUsize::new(lines.start);
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| loop {
+                let y = next.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+                if y >= lines.end {
+                    break;
+                }
+                (y..(y + 4).min(lines.end)).for_each(&f);
+            });
+        }
+    });
 }
 
 #[cfg(test)]

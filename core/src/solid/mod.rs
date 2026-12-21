@@ -8,6 +8,7 @@ mod kernel;
 mod trace;
 
 pub use mesh::{import, outlines};
+pub use kernel::on_card;
 pub use trace::{render, stop, stoppable, stops, Ground, Image, Shot, View};
 
 use serde::{Deserialize, Serialize};

@@ -255,48 +255,117 @@ fn box3(a: &mut [f64], b: &mut [f64], len: usize, r: usize) {
 fn blur_part(plane: &mut [f32], n: usize, r: usize, w: Rect, cols: (usize, usize), pad: &mut Vec<f64>) {
     let len = w.x1 - w.x0;
     let size = (len + 2 * r) * LANES;
-    pad.clear();
-    pad.resize(2 * size, 0.0);
-    let (a, b) = pad.split_at_mut(size);
-    let mut y = w.y0;
-    while y < w.y1 {
+    let rows_of = |pad: &mut Vec<f64>, plane: Shared, y: usize| {
+        pad.clear();
+        pad.resize(2 * size, 0.0);
+        let (a, b) = pad.split_at_mut(size);
         let rows = (w.y1 - y).min(LANES);
         for l in 0..rows {
-            for (k, &v) in plane[(y + l) * n + w.x0..(y + l) * n + w.x1].iter().enumerate() {
+            // SAFETY: rows y .. y + LANES are this call's alone
+            let row = unsafe { plane.row(y + l, w.x0, w.x1) };
+            for (k, &v) in row.iter().enumerate() {
                 a[(r + k) * LANES + l] = v as f64;
             }
         }
         box3(a, b, len, r);
         for l in 0..rows {
-            for (k, v) in plane[(y + l) * n + w.x0..(y + l) * n + w.x1].iter_mut().enumerate() {
+            let row = unsafe { plane.row(y + l, w.x0, w.x1) };
+            for (k, v) in row.iter_mut().enumerate() {
                 *v = b[(r + k) * LANES + l] as f32;
             }
         }
-        y += rows;
-    }
-    let len = w.y1 - w.y0;
-    let size = (len + 2 * r) * LANES;
-    pad.clear();
-    pad.resize(2 * size, 0.0);
-    let (a, b) = pad.split_at_mut(size);
-    let mut x = cols.0;
-    while x < cols.1 {
+    };
+    let height = w.y1 - w.y0;
+    let csize = (height + 2 * r) * LANES;
+    let cols_of = |pad: &mut Vec<f64>, plane: Shared, x: usize| {
+        pad.clear();
+        pad.resize(2 * csize, 0.0);
+        let (a, b) = pad.split_at_mut(csize);
         let lanes = (cols.1 - x).min(LANES);
-        for k in 0..len {
-            let (from, to) = (&plane[(w.y0 + k) * n + x..(w.y0 + k) * n + x + lanes], &mut a[(r + k) * LANES..(r + k) * LANES + lanes]);
+        for k in 0..height {
+            // SAFETY: columns x .. x + LANES are this call's alone
+            let from = unsafe { plane.row(w.y0 + k, x, x + lanes) };
             for l in 0..lanes {
-                to[l] = from[l] as f64;
+                a[(r + k) * LANES + l] = from[l] as f64;
             }
         }
-        box3(a, b, len, r);
-        for k in 0..len {
-            let (from, to) = (&b[(r + k) * LANES..(r + k) * LANES + lanes], &mut plane[(w.y0 + k) * n + x..(w.y0 + k) * n + x + lanes]);
+        box3(a, b, height, r);
+        for k in 0..height {
+            let to = unsafe { plane.row(w.y0 + k, x, x + lanes) };
             for l in 0..lanes {
-                to[l] = from[l] as f32;
+                to[l] = b[(r + k) * LANES + l] as f32;
             }
         }
-        x += lanes;
+    };
+    let plane = Shared(plane.as_mut_ptr(), n);
+    let row_runs: Vec<usize> = (w.y0..w.y1).step_by(LANES).collect();
+    let col_runs: Vec<usize> = (cols.0..cols.1).step_by(LANES).collect();
+    let threads = wide_threads(len * height);
+    if threads <= 1 {
+        for &y in &row_runs {
+            rows_of(pad, plane, y);
+        }
+        for &x in &col_runs {
+            cols_of(pad, plane, x);
+        }
+        return;
     }
+    // (on all cores: runs of rows, then runs of columns, handed out in turn, each thread with its own pad)
+    for (runs, by_rows) in [(&row_runs, true), (&col_runs, false)] {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| {
+                    let mut pad = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&at) = runs.get(k) else { break };
+                        if by_rows {
+                            rows_of(&mut pad, plane, at)
+                        } else {
+                            cols_of(&mut pad, plane, at)
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+/// A plane (`n` across) that threads write disjoint parts of.
+#[derive(Clone, Copy)]
+struct Shared(*mut f32, usize);
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Shared {
+    /// Pixels `x0 .. x1` of row `y`.
+    ///
+    /// SAFETY: in the plane, and no other thread is given any of them meanwhile.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn row(&self, y: usize, x0: usize, x1: usize) -> &mut [f32] {
+        unsafe { std::slice::from_raw_parts_mut(self.0.add(y * self.1 + x0), x1 - x0) }
+    }
+}
+
+thread_local! {
+    /// Whether the passes over a picture drawn on this thread may take all the cores: only where one picture is drawn at a
+    /// time and someone waits for it (the editor's preview, an object being turned); a theme, drawn an icon a core on all
+    /// of them already, is not helped.
+    static WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Lets the passes over the pictures drawn on this thread take all the cores (see `WIDE`).
+pub fn use_all_cores(on: bool) {
+    WIDE.with(|w| w.set(on));
+}
+
+/// The threads for a pass over `pixels` pixels: 1 when it is small or the cores are not to be taken.
+pub(crate) fn wide_threads(pixels: usize) -> usize {
+    if !WIDE.with(|w| w.get()) || pixels < 128 * 128 {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(16)
 }
 
 /// The blur of a plane that is empty outside `filled`: only the part the blur reaches is worked on (the rest stays empty, as
@@ -507,6 +576,9 @@ pub struct Renderer {
     in_dark: bool,
     /// draw 3D objects roughly, as the editor does while something is dragged
     pub draft: bool,
+    /// how many rays a side of a pixel the rough pictures have (0: one ray, with half the bounces in glass and no jitter;
+    /// as many as [`Renderer::full_samples`]: as careful as the final picture, and the same)
+    pub draft_samples: u32,
     /// draw 3D objects with one ray a pixel (sharp, a little rough at the edges): the editor's first picture once a drag is
     /// over, before the careful one
     pub quick: bool,
@@ -865,6 +937,16 @@ struct Place {
 }
 
 impl Renderer {
+    /// The rays a side of a pixel of a careful picture of 3D objects `n` pixels across: 3 by 3 for a small icon, where
+    /// every pixel shows; 2 by 2 for a big one, as smooth to the eye and twice as quick.
+    pub fn full_samples(n: usize) -> u32 {
+        if n <= 384 {
+            3
+        } else {
+            2
+        }
+    }
+
     pub fn new() -> Renderer {
         Renderer::default()
     }
@@ -1311,9 +1393,7 @@ impl Renderer {
         let nf = n as f32;
         let k = p.scale * place.scale;
         let centre = [nf / 2.0 + p.offset[0] * nf * place.scale + place.off[0], nf / 2.0 + p.offset[1] * nf * place.scale + place.off[1]];
-        // (3 by 3 rays a pixel for a small icon, where every pixel shows; 2 by 2 for a big one, as smooth to the eye and
-        // twice as quick: clear glass, traced through many surfaces, is slow)
-        let samples = if self.draft { 0 } else if self.quick { 1 } else if n <= 384 { 3 } else { 2 };
+        let samples = if self.draft { self.draft_samples.min(Renderer::full_samples(n)) } else if self.quick { 1 } else { Renderer::full_samples(n) };
         let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)], card: !self.cpu && !cfg!(test) };
         let ground = solid::Image { n, pixels: (0..n * n).map(|i| [accum.c[0][i], accum.c[1][i], accum.c[2][i], accum.c[3][i]]).collect() };
         let ground_key = hash_of(&[&|h| ground.pixels.iter().for_each(|p| p.map(f32::to_bits).hash(h))]);
@@ -2916,6 +2996,32 @@ mod tests {
     /// The graphics card draws what the processor draws: every part of the glass, a group drawn on its own, every look and
     /// a size of each blur (the one-pass blur up to 512 pixels, the box at a time above). Without a dedicated card there is
     /// nothing to compare.
+    /// The passes over a picture on all the cores (the editor's) give the very same picture as on one: 3D object, glass,
+    /// edge glow and all.
+    #[test]
+    fn all_the_cores_draw_the_same_picture_as_one() {
+        let mut doc = import_svg("t", ICON).unwrap();
+        let ids: Vec<u32> = doc.layers().iter().map(|l| l.id).collect();
+        for id in &ids {
+            let p = &mut doc.find_mut(*id).unwrap().props_mut().default;
+            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: ShadowKind::Chromatic, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0 };
+        }
+        // and a glass jar as a 3D layer (with its own shadow and fringe)
+        if let Some(Kind::Layer(l)) = doc.find_mut(ids[0]).map(|n| &mut n.kind) {
+            let jar = crate::solid::Solid { material: crate::solid::Material::Crystal, fringe: 1.0, ..crate::solid::Solid::default() };
+            l.svg = jar.to_svg();
+        }
+        let mut r = Renderer::new();
+        r.tune.edge_glow = 1.0;
+        let one = r.render(&doc, Appearance::Default, 600);
+        use_all_cores(true);
+        let mut r = Renderer::new();
+        r.tune.edge_glow = 1.0;
+        let all = r.render(&doc, Appearance::Default, 600);
+        use_all_cores(false);
+        assert!(one.as_raw() == all.as_raw(), "the same to the bit");
+    }
+
     #[test]
     fn the_card_draws_what_the_processor_draws() {
         let mut doc = import_svg("t", ICON).unwrap();
@@ -3230,8 +3336,28 @@ pub fn edge_glow(img: &mut RgbaImage, shape: &[f32], amount: f32, toward: (f32, 
         return;
     }
     let side = n as f32 * plate_fit();
-    let rim = blur_zero(shape, n, ((side * 0.02).round() as usize).max(1));
-    let bevel = blur_zero(shape, n, ((side * 0.045).round() as usize).max(2));
+    let (r_rim, r_bevel) = (((side * 0.02).round() as usize).max(1), ((side * 0.045).round() as usize).max(2));
+    // (the plate is the same picture after picture: its two blurs are kept)
+    type Blurs = std::sync::Arc<(Vec<f32>, Vec<f32>)>;
+    static KEPT: std::sync::Mutex<Vec<(u64, Blurs)>> = std::sync::Mutex::new(Vec::new());
+    let key = {
+        let mut h = 0xcbf29ce484222325u64 ^ (n as u64) << 32 ^ (r_rim as u64) << 16 ^ r_bevel as u64;
+        for v in shape {
+            h = (h ^ v.to_bits() as u64).wrapping_mul(0x100000001b3);
+        }
+        h
+    };
+    let kept = KEPT.lock().unwrap().iter().find(|k| k.0 == key).map(|k| k.1.clone());
+    let blurs = kept.unwrap_or_else(|| {
+        let b: Blurs = std::sync::Arc::new((blur_zero(shape, n, r_rim), blur_zero(shape, n, r_bevel)));
+        let mut all = KEPT.lock().unwrap();
+        if all.len() >= 4 {
+            all.remove(0);
+        }
+        all.push((key, b.clone()));
+        b
+    });
+    let (rim, bevel) = (&blurs.0, &blurs.1);
     let (lx, ly) = toward;
     let at = |v: &[f32], x: usize, y: usize| v[y.min(n - 1) * n + x.min(n - 1)];
     let normal = |v: &[f32], x: usize, y: usize| {
@@ -3245,31 +3371,46 @@ pub fn edge_glow(img: &mut RgbaImage, shape: &[f32], amount: f32, toward: (f32, 
         }
     };
     let px = img.as_mut();
-    for y in 0..n {
-        for x in 0..n {
-            let a = shape[y * n + x];
-            if a <= 0.0 {
-                continue;
-            }
-            let edge = ((0.97 - rim[y * n + x]) / 0.42).clamp(0.0, 1.0).powf(1.3);
-            let (nx, ny) = normal(&rim, x, y);
-            let facing = nx * lx + ny * ly;
-            let light = 0.2 + 0.8 * facing.max(0.0).powf(1.2) + 0.6 * (-facing).max(0.0).powf(1.5);
-            let t_rim = (edge * light * 0.8 * amount).min(0.85);
-            let band = ((1.0 - bevel[y * n + x]).clamp(0.0, 1.0) * 1.6).min(1.0);
-            let (bx, by) = normal(&bevel, x, y);
-            let shade = (bx * lx + by * ly) * band * amount;
-            let p = &mut px[(y * n + x) * 4..][..4];
-            for c in 0..3 {
-                let mut v = p[c] as f32;
-                if shade > 0.0 {
-                    v += (255.0 - v) * (shade * 0.22).min(1.0);
-                } else {
-                    v *= (1.0 + shade * 0.18).max(0.0);
+    // (in bands of rows, on all the cores the editor lets it take)
+    let band = n.div_ceil(wide_threads(n * n) * 4).max(1);
+    let paint = |y0: usize, rows: &mut [u8]| {
+        for (dy, line) in rows.chunks_mut(n * 4).enumerate() {
+            let y = y0 + dy;
+            for x in 0..n {
+                let a = shape[y * n + x];
+                if a <= 0.0 {
+                    continue;
                 }
-                v += (255.0 - v) * t_rim;
-                p[c] = v.round().clamp(0.0, 255.0) as u8;
+                let edge = ((0.97 - rim[y * n + x]) / 0.42).clamp(0.0, 1.0).powf(1.3);
+                let (nx, ny) = normal(rim, x, y);
+                let facing = nx * lx + ny * ly;
+                let light = 0.2 + 0.8 * facing.max(0.0).powf(1.2) + 0.6 * (-facing).max(0.0).powf(1.5);
+                let t_rim = (edge * light * 0.8 * amount).min(0.85);
+                let band_of = ((1.0 - bevel[y * n + x]).clamp(0.0, 1.0) * 1.6).min(1.0);
+                let (bx, by) = normal(bevel, x, y);
+                let shade = (bx * lx + by * ly) * band_of * amount;
+                let p = &mut line[x * 4..][..4];
+                for c in 0..3 {
+                    let mut v = p[c] as f32;
+                    if shade > 0.0 {
+                        v += (255.0 - v) * (shade * 0.22).min(1.0);
+                    } else {
+                        v *= (1.0 + shade * 0.18).max(0.0);
+                    }
+                    v += (255.0 - v) * t_rim;
+                    p[c] = v.round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
+    };
+    if band >= n {
+        paint(0, px);
+    } else {
+        std::thread::scope(|sc| {
+            for (k, rows) in px.chunks_mut(band * n * 4).enumerate() {
+                let paint = &paint;
+                sc.spawn(move || paint(k * band, rows));
+            }
+        });
     }
 }

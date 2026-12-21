@@ -873,6 +873,13 @@ pub mod kernel {
     }
 }
 
+/// Whether 3D objects are traced on the dedicated card (once one big enough has been: false before).
+pub fn on_card() -> bool {
+    ON_CARD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static ON_CARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Fewer rays than this are quicker on the processor than the trip to the card and back.
 const CARD_FROM: u64 = 150_000;
 
@@ -906,6 +913,7 @@ pub fn device(card: bool, rays: u64) -> &'static Device {
             g.warm(&kernel::light::KERNEL);
         });
     }
+    ON_CARD.store(got.is_some(), std::sync::atomic::Ordering::Relaxed);
     static TOLD: std::sync::Once = std::sync::Once::new();
     TOLD.call_once(|| eprintln!("[icons] 3D objects traced on {}", got.as_ref().map_or("the processor".to_string(), |d| d.name())));
     got.as_ref().unwrap_or_else(cpu)

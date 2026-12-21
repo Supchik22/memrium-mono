@@ -3858,10 +3858,18 @@ impl App for Composer {
         std::thread::spawn(move || {
             // (the preview's careful pictures are given up when the object is taken again)
             solid::stoppable(true);
+            // (one picture at a time, waited for: its passes take all the cores)
+            memrium_core::iconrender::use_all_cores(true);
             let mut renderer = Renderer::new();
-            // the rough pictures drawn while an object turns are made smaller when they come slower than about 30 a second
-            // (shown stretched to the stage: soft while it turns, sharp once it is let go)
+            // the pictures drawn while an object turns are as careful as the time allows: on the processor about 30 a
+            // second, on the dedicated card about 10 (sharp, at full size, rather than smooth: a big glass icon takes it
+            // ~100 ms with a ray a pixel). When there is time to spare first at full size, then with all the bounces and
+            // a jittered ray, then with all the rays (the final picture); when they come too slow, fewer rays first, then
+            // smaller (shown stretched to the stage: soft while it turns, sharp once it is let go)
             let mut rough_scale = 1.0f32;
+            let mut rough_samples = 0u32;
+            // (the last rough picture was as careful as the final one: once let go, there is nothing more to draw)
+            let mut rough_full = false;
             // requests that arrived while the six looks were being drawn
             let mut carry: Vec<Job> = Vec::new();
             loop {
@@ -3891,7 +3899,7 @@ impl App for Composer {
                     let begun = solid::stops();
                     // a careful picture of 3D objects takes a while: a quick one (a ray a pixel) is shown first
                     let traced = job.doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg)));
-                    if !job.draft && traced {
+                    if !job.draft && traced && !rough_full {
                         renderer.quick = true;
                         let img = renderer.render(&job.doc, job.look, job.n);
                         renderer.quick = false;
@@ -3912,13 +3920,32 @@ impl App for Composer {
                         }
                     }
                     let n = if job.draft { ((job.n as f32 * rough_scale) as u32).clamp(job.n.min(160), job.n) } else { job.n };
+                    renderer.draft_samples = rough_samples;
                     let since = std::time::Instant::now();
                     let img = renderer.render(&job.doc, job.look, n);
                     if job.draft {
-                        // (the time goes with the pixels, the square of the side: aimed at 25 ms, changed slowly)
+                        let aim: f32 = if solid::on_card() { 110.0 } else { 30.0 };
                         let ms = since.elapsed().as_secs_f32() * 1000.0;
-                        let want = rough_scale * (25.0 / ms.max(1.0)).sqrt();
-                        rough_scale = (rough_scale * 0.5 + want * 0.5).clamp(0.3, 1.0);
+                        let full = Renderer::full_samples(job.n as usize);
+                        // (a stage made bigger has fewer rays at the most)
+                        rough_samples = rough_samples.min(full);
+                        rough_full = n == job.n && rough_samples >= full;
+                        // (how much longer the next step takes, measured: much of a picture is not the rays)
+                        let grows = |s: u32| [1.4, 1.5, 1.8].get(s as usize).copied().unwrap_or(2.0);
+                        if std::env::var_os("MEMRIUM_ICONS_DRAFT_LOG").is_some() {
+                            eprintln!("[icons] turning: {n} of {} px, {} rays a side, {ms:.0} ms", job.n, rough_samples);
+                        }
+                        if ms > aim * 1.25 && rough_samples > 0 {
+                            rough_samples -= 1;
+                        } else if rough_samples == 0 && (rough_scale < 1.0 || ms > aim) {
+                            // (the time goes with the pixels, the square of the side; changed slowly)
+                            let want = rough_scale * (aim / ms.max(1.0)).sqrt();
+                            rough_scale = (rough_scale * 0.5 + want * 0.5).clamp(0.3, 1.0);
+                        } else if rough_samples < full && ms * grows(rough_samples) < aim * 0.95 {
+                            rough_samples += 1;
+                        }
+                    } else {
+                        rough_full = false;
                     }
                     renderer.draft = false;
                     // the small copies are not on the wallpaper, so they are drawn without it
@@ -4875,6 +4902,35 @@ mod tests {
                 times.push(t.elapsed().as_secs_f32() * 1000.0);
             }
             eprintln!("held {held:?}: frames {:?} ms", times.iter().map(|t| t.round() as i32).collect::<Vec<_>>());
+        }
+    }
+
+    /// How long a picture of a 3D icon takes while it turns, by the rays a pixel and the size:
+    /// `BENCH_DOC=<file.memicon> cargo test --release --bin memrium_icons bench_draft -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_draft() {
+        let mut doc = icondoc::load(std::path::Path::new(&std::env::var("BENCH_DOC").unwrap())).unwrap();
+        let id = doc.layers().iter().find(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg))).expect("a 3D layer").id;
+        let mut r = Renderer::new();
+        r.draft = true;
+        memrium_core::iconrender::use_all_cores(std::env::var_os("NARROW").is_none());
+        for n in [740u32, 1000] {
+            for samples in 0..=Renderer::full_samples(n as usize) {
+                r.draft_samples = samples;
+                let mut times = vec![];
+                for k in 0..6 {
+                    // (turned a little every time: no picture comes from the cache)
+                    let Some(Kind::Layer(l)) = doc.find_mut(id).map(|l| &mut l.kind) else { unreachable!() };
+                    let mut s = Solid::from_svg(&l.svg).unwrap();
+                    s.turn += 1.0 + k as f32;
+                    l.svg = s.to_svg();
+                    let t = std::time::Instant::now();
+                    let _ = r.render(&doc, Appearance::Default, n);
+                    times.push(t.elapsed().as_secs_f32() * 1000.0);
+                }
+                eprintln!("{n} px, {samples} rays a side: {:?} ms", times.iter().skip(1).map(|t| t.round() as i32).collect::<Vec<_>>());
+            }
         }
     }
 
