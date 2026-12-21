@@ -294,5 +294,151 @@ fn structs_and_vectors_in_buffers() {
 #[test]
 #[ignore]
 fn dump_wgsl() {
-    println!("{}\n{}", more::flow::KERNEL.wgsl, more::nodes::KERNEL.wgsl);
+    println!("{}\n{}\n{}", more::flow::KERNEL.wgsl, more::nodes::KERNEL.wgsl, objects::trace::KERNEL.wgsl);
+}
+
+#[biformis::module]
+mod objects {
+    use biformis::{v3, V3};
+
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    #[repr(C)]
+    pub struct Ball {
+        pub at: V3,
+        pub r: f32,
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct Hit {
+        pub t: f32,
+        pub ball: u32,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Side {
+        Left,
+        Right,
+    }
+
+    impl Side {
+        fn sign(self) -> f32 {
+            match self {
+                Side::Left => -1.0,
+                Side::Right => 1.0,
+            }
+        }
+    }
+
+    impl Ball {
+        /// where a ray from `o` along `d` (of length 1) first meets the ball, if it does
+        fn meet(&self, o: V3, d: V3) -> Option<f32> {
+            let oc = o - self.at;
+            let b = oc.dot(d);
+            let c = oc.dot(oc) - self.r * self.r;
+            let h = b * b - c;
+            if h < 0.0 {
+                return None;
+            }
+            let t = -b - h.sqrt();
+            if t > 0.0 { Some(t) } else { None }
+        }
+
+        fn grown(self, by: f32) -> Self {
+            Self { at: self.at, r: self.r + by }
+        }
+    }
+
+    impl Hit {
+        fn none() -> Self {
+            Hit { t: 1.0e9, ball: u32::MAX }
+        }
+
+        fn keep(&mut self, t: f32, ball: u32) {
+            if t < self.t {
+                self.t = t;
+                self.ball = ball;
+            }
+        }
+    }
+
+    fn nearest(balls: &[Ball], o: V3, d: V3) -> Option<Hit> {
+        let mut best = Hit::none();
+        for k in 0..balls.len() as u32 {
+            if let Some(t) = balls[k as usize].meet(o, d) {
+                best.keep(t, k);
+            }
+        }
+        if best.ball == u32::MAX { None } else { Some(best) }
+    }
+
+    fn side(x: f32) -> Option<Side> {
+        if x < -0.01 {
+            Some(Side::Left)
+        } else if x > 0.01 {
+            Some(Side::Right)
+        } else {
+            None
+        }
+    }
+
+    /// methods with `&self`, `self`, `&mut self` and `Self`, an `Option` made, matched, unwrapped, in `if let` and `let else`
+    #[kernel]
+    pub fn trace(i: u32, balls: &[Ball], w: u32) -> [f32; 3] {
+        let x = (i % w) as f32 / w as f32 * 2.0 - 1.0;
+        let y = (i / w) as f32 / w as f32 * 2.0 - 1.0;
+        let o = v3(0.0, 0.0, -3.0);
+        let d = v3(x, y, 1.5).normalize();
+        let Some(h) = nearest(balls, o, d) else {
+            return [0.0, 0.0, 0.0];
+        };
+        let big = balls[h.ball as usize].grown(0.25);
+        let outer = big.meet(o, d).unwrap_or(h.t);
+        let s = match side(x) {
+            Some(s) => s.sign(),
+            None => 0.0,
+        };
+        let edge = if let Some(t) = big.meet(o, d) { h.t - t } else { -1.0 };
+        let found = side(y).is_some();
+        [h.t + outer * 0.5, s + h.ball as f32, if found { edge } else { edge + 100.0 }]
+    }
+}
+
+#[test]
+fn methods_and_options() {
+    use biformis::v3;
+    let balls = [
+        objects::Ball { at: v3(-0.6, 0.0, 1.0), r: 0.5 },
+        objects::Ball { at: v3(0.5, 0.3, 0.5), r: 0.4 },
+        objects::Ball { at: v3(0.0, -0.5, 2.0), r: 1.2 },
+    ];
+    let all = devices();
+    let want = objects::trace::run(&all[0], 64 * 64, &balls, 64);
+    let seen = want.iter().filter(|p| p[0] > 0.0).count();
+    eprintln!("ball pixels: {seen}");
+    assert!(seen > 300, "the balls are in the picture");
+    for d in &all[1..] {
+        let got = objects::trace::run(d, 64 * 64, &balls, 64);
+        let worst = want.iter().zip(&got).flat_map(|(a, b)| (0..3).map(move |k| (a[k] - b[k]).abs())).fold(0.0f32, f32::max);
+        assert!(worst < 1e-3, "{}: {worst}", d.name());
+    }
+}
+
+#[biformis::module]
+mod edge {
+    /// an `Option` worked out by an `if` whose first branch is `None`, a typed `None`, `None::<T>`
+    #[kernel]
+    pub fn first_none(i: u32) -> u32 {
+        let a = if i % 3 == 0 { None } else { Some(i * 2) };
+        let b: Option<u32> = None;
+        let c = if i > 4 { None::<u32> } else { Some(10) };
+        a.unwrap_or(7) + b.unwrap_or(1) + c.unwrap_or(0)
+    }
+}
+
+#[test]
+fn options_without_a_value_first() {
+    for d in devices() {
+        let got = edge::first_none::run(&d, 6);
+        assert_eq!(got, vec![18, 13, 15, 18, 19, 11], "{}", d.name());
+    }
 }

@@ -60,6 +60,11 @@ fn ty(t: &Type, m: &Module) -> R<String> {
         Type::Group(g) => ty(&g.elem, m),
         Type::Reference(r) if !matches!(&*r.elem, Type::Slice(_)) => ty(&r.elem, m),
         Type::Array(a) => Ok(format!("array<{}, {}>", ty(&a.elem, m)?, Fx::new(m).count(&a.len)?)),
+        Type::Path(p) if p.qself.is_none() && p.path.segments.last().is_some_and(|s| s.ident == "Option") => {
+            let PathArguments::AngleBracketed(a) = &p.path.segments.last().unwrap().arguments else { return bad(t, "biformis: `Option<T>` needs its `T`") };
+            let Some(GenericArgument::Type(inner)) = a.args.first() else { return bad(t, "biformis: `Option<T>` needs its `T`") };
+            Ok(m.option(ty(inner, m)?))
+        }
         Type::Path(p) if p.qself.is_none() => {
             let last = p.path.segments.last().unwrap().ident.to_string();
             Ok(match last.as_str() {
@@ -114,12 +119,29 @@ pub struct Module {
     structs: Vec<Struct>,
     enums: Vec<Enum>,
     consts: Vec<ItemConst>,
+    /// the functions, and the methods of the module's types as `Type_method` (with `Self` spelled out)
     fns: HashMap<String, ItemFn>,
+    /// (type, method) -> the key of the method in `fns`
+    methods: HashMap<(String, String), String>,
+    /// the key of a method in `fns` -> its type
+    owners: HashMap<String, String>,
+    /// the `Option<T>`s used: the WGSL struct's name -> T
+    options: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+}
+
+/// `Self` spelled as the type an `impl` is for.
+struct SelfIs(Ident);
+impl syn::visit_mut::VisitMut for SelfIs {
+    fn visit_ident_mut(&mut self, i: &mut Ident) {
+        if i == "Self" {
+            *i = Ident::new(&self.0.to_string(), i.span());
+        }
+    }
 }
 
 impl Module {
     pub fn read(items: &[Item]) -> R<Module> {
-        let mut m = Module { structs: vec![], enums: vec![], consts: vec![], fns: HashMap::new() };
+        let mut m = Module { structs: vec![], enums: vec![], consts: vec![], fns: HashMap::new(), methods: HashMap::new(), owners: HashMap::new(), options: Default::default() };
         for it in items {
             match it {
                 Item::Struct(s) => {
@@ -166,6 +188,35 @@ impl Module {
                 _ => {}
             }
         }
+        // the methods (an `impl` of a trait is for the processor only: Default, PartialEq...)
+        for it in items {
+            let Item::Impl(im) = it else { continue };
+            if im.trait_.is_some() {
+                continue;
+            }
+            if !im.generics.params.is_empty() {
+                return bad(&im.generics, "biformis: a kernel's `impl` can not be generic");
+            }
+            let Type::Path(tp) = &*im.self_ty else { return bad(&im.self_ty, "biformis: an `impl` of one of the module's structs or enums") };
+            let Some(owner) = tp.path.get_ident().cloned() else { return bad(&im.self_ty, "biformis: an `impl` of one of the module's structs or enums") };
+            let on = owner.to_string();
+            if !m.structs.iter().any(|s| s.name == on) && !m.enums.iter().any(|e| e.name == on) {
+                continue;
+            }
+            for ii in &im.items {
+                let ImplItem::Fn(f) = ii else { continue };
+                let mut f = ItemFn { attrs: f.attrs.clone(), vis: f.vis.clone(), sig: f.sig.clone(), block: Box::new(f.block.clone()) };
+                syn::visit_mut::VisitMut::visit_item_fn_mut(&mut SelfIs(owner.clone()), &mut f);
+                let key = format!("{on}_{}", f.sig.ident);
+                if m.fns.contains_key(&key) {
+                    return bad(&f.sig.ident, format!("biformis: `{on}::{}` is the function `{key}` on the graphics card, and the module already has one", f.sig.ident));
+                }
+                m.methods.insert((on.clone(), f.sig.ident.to_string()), key.clone());
+                m.owners.insert(key.clone(), on.clone());
+                f.sig.ident = Ident::new(&key, f.sig.ident.span());
+                m.fns.insert(key, f);
+            }
+        }
         for e in &m.enums {
             for (v, _) in &e.variants {
                 let c = format!("{}_{v}", e.name);
@@ -175,6 +226,19 @@ impl Module {
             }
         }
         Ok(m)
+    }
+
+    /// The WGSL struct that stands for `Option<t>`: whether there is a value, and the value (zero when there is none).
+    fn option(&self, t: String) -> String {
+        let mangled: String = t.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let name = format!("Biformis_Option_{}", mangled.split('_').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("_"));
+        self.options.borrow_mut().insert(name.clone(), t);
+        name
+    }
+
+    /// The `T` of an `Option<T>`'s struct.
+    fn option_of(&self, name: &str) -> Option<String> {
+        self.options.borrow().get(name).cloned()
     }
 
     /// The variant `name` of an enum (`Enum::name`, or `name` alone where only one enum has it): its WGSL constant.
@@ -217,6 +281,7 @@ impl Module {
         Ok(match fn_ty.as_str() {
             "f32" | "u32" | "i32" => (fn_ty, false),
             "bool" => return bad(t, "biformis: a bool has no fixed form in a buffer; use u32"),
+            o if o.starts_with("Biformis_Option_") => return bad(t, "biformis: an Option has no fixed form in a buffer (it holds a bool); use a number that says none"),
             "vec2<f32>" => ("array<f32, 2>".into(), true),
             "vec3<f32>" => ("array<f32, 3>".into(), true),
             "vec4<f32>" => ("array<f32, 4>".into(), true),
@@ -390,9 +455,12 @@ impl Module {
                 continue;
             }
             let item = &self.fns[&f];
-            let (text, calls) = Fx::new(self).function(item, &bindings)?;
+            let (text, calls) = Fx::new(self).function(item, self.owners.get(&f).map(String::as_str), &bindings)?;
             out += &text;
             todo.extend(calls);
+        }
+        for (name, t) in self.options.borrow().iter() {
+            out += &format!("struct {name} {{\n    some: bool,\n    value: {t},\n}}\n");
         }
         let pass: Vec<String> = scalars.iter().map(|(n, _)| format!(", biformis_params.{n}")).collect();
         out += &format!(
@@ -498,7 +566,7 @@ impl<'a> Fx<'a> {
         format!("/*biformis_mark_{}*/", self.marks)
     }
 
-    fn function(mut self, f: &ItemFn, bindings: &HashMap<String, Binding>) -> R<(String, Vec<String>)> {
+    fn function(mut self, f: &ItemFn, owner: Option<&str>, bindings: &HashMap<String, Binding>) -> R<(String, Vec<String>)> {
         let sig = &f.sig;
         if !sig.generics.params.is_empty() {
             return bad(&sig.generics, "biformis: a kernel's function can not be generic");
@@ -510,7 +578,26 @@ impl<'a> Fx<'a> {
         let mut params = vec![];
         let mut copies = vec![];
         for a in &sig.inputs {
-            let FnArg::Typed(t) = a else { return bad(a, "biformis: `self` has no graphics-card form; write a free function") };
+            if let FnArg::Receiver(r) = a {
+                // a method: `self` is its first argument (a pointer for `&mut self`)
+                let Some(owner) = owner else { return bad(a, "biformis: `self` outside an `impl`") };
+                let wt = ty(&syn::parse_str::<Type>(owner)?, self.m)?;
+                let w = self.fresh("self");
+                if r.reference.is_some() && r.mutability.is_some() {
+                    self.bind("self", w.clone(), Some(wt.clone()), true);
+                    params.push(format!("{w}: ptr<function, {wt}>"));
+                } else if r.mutability.is_some() {
+                    let inner = self.fresh("self_in");
+                    params.push(format!("{inner}: {wt}"));
+                    self.bind("self", w.clone(), Some(wt.clone()), false);
+                    copies.push(format!("var {w} = {inner};"));
+                } else {
+                    self.bind("self", w.clone(), Some(wt.clone()), false);
+                    params.push(format!("{w}: {wt}"));
+                }
+                continue;
+            }
+            let FnArg::Typed(t) = a else { unreachable!() };
             let Pat::Ident(p) = &*t.pat else { return bad(&t.pat, "biformis: name the argument") };
             let name = p.ident.to_string();
             if slice_elem(&t.ty).is_some() {
@@ -617,8 +704,15 @@ impl<'a> Fx<'a> {
                     self.line(&format!("return {v};"));
                     Ok(())
                 }
+                Tail::Assign(place) if is_none(e) => {
+                    // (no value: whatever the Option is of, it says none)
+                    self.line(&format!("{place}.some = false;"));
+                    Ok(())
+                }
                 Tail::Assign(place) => {
-                    let (v, t) = self.expr(e)?;
+                    // (a branch before this one may have told the type: `if c { None::<u32> } else { Some(1) }`)
+                    let want = self.given.last().and_then(|g| g.iter().flatten().next().cloned());
+                    let (v, t) = self.expr_for(e, want.as_deref())?;
                     if let Some(g) = self.given.last_mut() {
                         g.push(t);
                     }
@@ -691,7 +785,18 @@ impl<'a> Fx<'a> {
                 }
                 format!("({})", parts.join(" && "))
             }
+            Pat::Path(pp) if pp.path.is_ident("None") => format!("(!{v}.some)"),
+            Pat::TupleStruct(ts) if ts.path.is_ident("Some") && ts.elems.len() == 1 => {
+                let inner = t.and_then(|t| self.m.option_of(t));
+                let sub = self.pattern(&ts.elems[0], &format!("{v}.value"), inner.as_deref())?;
+                if sub == "true" {
+                    format!("{v}.some")
+                } else {
+                    format!("({v}.some && {sub})")
+                }
+            }
             Pat::Path(pp) => format!("({v} == {})", self.path(pp)?.0),
+            Pat::Ident(id) if id.ident == "None" && id.subpat.is_none() => format!("(!{v}.some)"),
             Pat::Ident(id) => {
                 let name = id.ident.to_string();
                 if id.by_ref.is_some() || id.mutability.is_some() {
@@ -710,7 +815,7 @@ impl<'a> Fx<'a> {
                     "true".into()
                 }
             }
-            _ => return bad(p, "biformis: in a `match` the graphics card takes numbers, ranges, constants, enum variants, `|`, `_` and names"),
+            _ => return bad(p, "biformis: in a pattern the graphics card takes numbers, ranges, constants, enum variants, `Some(..)`, `None`, `|`, `_` and names"),
         })
     }
 
@@ -719,9 +824,20 @@ impl<'a> Fx<'a> {
             Pat::Type(pt) => (&*pt.pat, Some(&*pt.ty)),
             p => (p, None),
         };
-        if let Some(e) = &l.init {
-            if e.diverge.is_some() {
-                return bad(l, "biformis: `let ... else` has no graphics-card form");
+        if let Some(init) = &l.init {
+            if let Some((_, other)) = &init.diverge {
+                // `let Some(x) = e else { ... };`: the names stand for the parts of a copy of the value
+                let (v, t) = self.expr(&init.expr)?;
+                let tmp = self.fresh("biformis_l");
+                self.line(&format!("let {tmp} = {v};"));
+                let c = self.pattern(pat, &tmp, t.as_deref())?;
+                let Expr::Block(b) = &**other else { return bad(other, "biformis: `else { ... }`") };
+                self.line(&format!("if (!({c})) {{"));
+                self.depth += 1;
+                self.stmts(&b.block, &Tail::Not)?;
+                self.depth -= 1;
+                self.line("}");
+                return Ok(());
             }
         }
         if let Pat::Wild(_) = pat {
@@ -864,8 +980,8 @@ impl<'a> Fx<'a> {
                 Ok(())
             }
             Expr::Assign(a) => {
-                let (l, _) = self.expr(&a.left)?;
-                let (r, _) = self.expr(&a.right)?;
+                let (l, lt) = self.expr(&a.left)?;
+                let (r, _) = self.expr_for(&a.right, lt.as_deref())?;
                 self.line(&format!("{l} = {r};"));
                 Ok(())
             }
@@ -878,7 +994,8 @@ impl<'a> Fx<'a> {
             Expr::Return(r) => {
                 match &r.expr {
                     Some(v) => {
-                        let (v, _) = self.expr(v)?;
+                        let want = self.ret.clone();
+                        let (v, _) = self.expr_for(v, want.as_deref())?;
                         self.line(&format!("return {v};"));
                     }
                     None => self.line("return;"),
@@ -909,39 +1026,49 @@ impl<'a> Fx<'a> {
     }
 
     fn if_stmt(&mut self, i: &ExprIf, tail: &Tail) -> R<()> {
-        if let Expr::Let(_) = &*i.cond {
-            return bad(&i.cond, "biformis: `if let` has no graphics-card form");
+        self.if_chain(i, tail, true)
+    }
+
+    /// An `if` and its `else if`s. An `if let` copies the value first, so one in an `else` goes inside a plain `else`.
+    fn if_chain(&mut self, i: &ExprIf, tail: &Tail, first: bool) -> R<()> {
+        if !first && matches!(&*i.cond, Expr::Let(_)) {
+            self.line("} else {");
+            self.depth += 1;
+            self.if_chain(i, tail, true)?;
+            self.depth -= 1;
+            return Ok(());
         }
-        let (c, _) = self.expr(&i.cond)?;
-        self.line(&format!("if ({c}) {{"));
+        self.scopes.push(HashMap::new());
+        let c = match &*i.cond {
+            Expr::Let(l) => {
+                let (v, t) = self.expr(&l.expr)?;
+                let tmp = self.fresh("biformis_l");
+                self.line(&format!("let {tmp} = {v};"));
+                self.pattern(&l.pat, &tmp, t.as_deref())?
+            }
+            c => self.expr(c)?.0,
+        };
+        self.line(&if first { format!("if ({c}) {{") } else { format!("}} else if ({c}) {{") });
         self.depth += 1;
         self.stmts(&i.then_branch, tail)?;
         self.depth -= 1;
-        let mut els = &i.else_branch;
-        while let Some((_, e)) = els {
-            match &**e {
-                Expr::If(ei) => {
-                    if let Expr::Let(_) = &*ei.cond {
-                        return bad(&ei.cond, "biformis: `if let` has no graphics-card form");
-                    }
-                    let (c, _) = self.expr(&ei.cond)?;
-                    self.line(&format!("}} else if ({c}) {{"));
-                    self.depth += 1;
-                    self.stmts(&ei.then_branch, tail)?;
-                    self.depth -= 1;
-                    els = &ei.else_branch;
-                }
+        self.scopes.pop();
+        match &i.else_branch {
+            None => {}
+            Some((_, e)) => match &**e {
+                Expr::If(ei) => self.if_chain(ei, tail, false)?,
                 Expr::Block(b) => {
                     self.line("} else {");
                     self.depth += 1;
                     self.stmts(&b.block, tail)?;
                     self.depth -= 1;
-                    els = &None;
                 }
                 other => return bad(other, "biformis: unexpected `else`"),
-            }
+            },
         }
-        self.line("}");
+        if first {
+            self.line("}");
+        }
         Ok(())
     }
 
@@ -987,6 +1114,19 @@ impl<'a> Fx<'a> {
 
     /// An expression whose type the context gives (a typed `let`): zeroed arrays need it.
     fn expr_for(&mut self, e: &Expr, want: Option<&str>) -> R<(String, Option<String>)> {
+        if let (true, Some(w)) = (is_none(e), want) {
+            if w.starts_with("Biformis_Option_") {
+                return Ok((format!("{w}()"), Some(w.to_string())));
+            }
+        }
+        if let (Expr::Call(c), Some(inner)) = (strip_paren(e), want.and_then(|w| self.m.option_of(w))) {
+            if matches!(&*c.func, Expr::Path(p) if p.path.is_ident("Some")) && c.args.len() == 1 {
+                let (v, _) = self.expr_for(&c.args[0], Some(&inner))?;
+                let v = if matches!(inner.as_str(), "u32" | "i32" | "f32") { format!("{inner}({v})") } else { v };
+                let w = want.unwrap();
+                return Ok((format!("{w}(true, {v})"), Some(w.to_string())));
+            }
+        }
         if let (Expr::Repeat(r), Some(w)) = (e, want) {
             if is_zero(&r.expr) {
                 return Ok((format!("{w}()"), Some(w.to_string())));
@@ -1138,6 +1278,16 @@ impl<'a> Fx<'a> {
             if let Some(c) = self.m.variant(None, n) {
                 return Ok((c, Some("u32".into())));
             }
+            if n == "None" {
+                if let PathArguments::AngleBracketed(a) = &p.path.segments[0].arguments {
+                    // `None::<u32>`
+                    if let Some(GenericArgument::Type(t)) = a.args.first() {
+                        let o = self.m.option(ty(t, self.m)?);
+                        return Ok((format!("{o}()"), Some(o)));
+                    }
+                }
+                return bad(p, "biformis: the card needs to know what this `None` is of: give it where the type is written (a typed `let`, a return, an argument, a field, or `None::<T>`)");
+            }
         }
         if segs.len() >= 2 {
             if let Some(c) = self.m.variant(Some(&segs[segs.len() - 2]), &segs[segs.len() - 1]) {
@@ -1177,50 +1327,20 @@ impl<'a> Fx<'a> {
         let Expr::Path(p) = &*c.func else { return bad(&c.func, "biformis: call a function by its name") };
         let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
         let last = segs.last().unwrap().clone();
-        // a function of this module
+        // a function of this module, or a type's (`Hit::none()`, `Tri::normal(t, ..)`)
         if segs.len() == 1 && self.m.fns.contains_key(&last) {
-            let f = &self.m.fns[&last];
-            if c.args.len() != f.sig.inputs.len() {
-                return bad(c, "biformis: wrong number of arguments");
+            return self.call_fn(&last, None, &c.args.iter().collect::<Vec<_>>(), c.span());
+        }
+        if segs.len() == 2 {
+            if let Some(key) = self.m.methods.get(&(segs[0].clone(), last.clone())).cloned() {
+                return self.call_fn(&key, None, &c.args.iter().collect::<Vec<_>>(), c.span());
             }
-            let mut pass = vec![];
-            for (arg, param) in c.args.iter().zip(&f.sig.inputs) {
-                let FnArg::Typed(pt) = param else { return bad(param, "biformis: `self` has no graphics-card form") };
-                if slice_elem(&pt.ty).is_some() {
-                    let Pat::Ident(pn) = &*pt.pat else { return bad(&pt.pat, "biformis: name the argument") };
-                    let given = match strip_ref(arg) {
-                        Expr::Path(ap) => ap.path.get_ident().map(|i| i.to_string()),
-                        _ => None,
-                    };
-                    if given.as_deref() != Some(&pn.ident.to_string()) || !self.bindings.contains_key(&pn.ident.to_string()) {
-                        return bad(arg, format!("biformis: pass the kernel's slice `{}` here under the same name (on the graphics card it is the kernel's buffer)", pn.ident));
-                    }
-                    continue;
-                }
-                if matches!(&*pt.ty, Type::Reference(r) if r.mutability.is_some()) {
-                    // `&mut x` of a local: its address (or the pointer itself, if it is an `&mut` argument passed on)
-                    let local = match strip_paren(arg) {
-                        Expr::Reference(r) if r.mutability.is_some() => match strip_paren(&r.expr) {
-                            Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())),
-                            _ => None,
-                        },
-                        Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())).filter(|v| v.ptr),
-                        _ => None,
-                    };
-                    let Some(v) = local else {
-                        return bad(arg, "biformis: pass `&mut name` of a whole local variable here (the card can point only at a whole variable)");
-                    };
-                    pass.push(if v.ptr { v.name } else { format!("&{}", v.name) });
-                    continue;
-                }
-                pass.push(self.expr(arg)?.0);
-            }
-            self.calls.push(last.clone());
-            let rt = match &f.sig.output {
-                ReturnType::Type(_, t) => ty(t, self.m).ok(),
-                ReturnType::Default => None,
-            };
-            return Ok((format!("{}({})", esc(&last), pass.join(", ")), rt));
+        }
+        if segs.len() == 1 && last == "Some" && c.args.len() == 1 {
+            let (v, t) = self.expr(&c.args[0])?;
+            let Some(t) = t else { return bad(&c.args[0], "biformis: write the type of this value (the card needs to know what the `Some` holds)") };
+            let o = self.m.option(t);
+            return Ok((format!("{o}(true, {v})"), Some(o)));
         }
         let kind = if segs.len() >= 2 { segs[segs.len() - 2].as_str() } else { "" };
         let a = self.args(&c.args)?;
@@ -1243,6 +1363,65 @@ impl<'a> Fx<'a> {
         })
     }
 
+    /// A call of a function of the module: `recv` is the value a method is called on (it fills `self`). Slices are passed
+    /// on as the kernel's buffers, `&mut` as a pointer to a whole local, a `None` as what the parameter is of.
+    fn call_fn(&mut self, key: &str, recv: Option<&Expr>, args: &[&Expr], at: proc_macro2::Span) -> R<(String, Option<String>)> {
+        let f = self.m.fns[key].clone();
+        let given: Vec<&Expr> = recv.into_iter().chain(args.iter().copied()).collect();
+        if given.len() != f.sig.inputs.len() {
+            return Err(Error::new(at, "biformis: wrong number of arguments"));
+        }
+        let mut pass = vec![];
+        for (arg, param) in given.into_iter().zip(&f.sig.inputs) {
+            let (mutable, typed) = match param {
+                FnArg::Receiver(r) => (r.reference.is_some() && r.mutability.is_some(), None),
+                FnArg::Typed(pt) => (matches!(&*pt.ty, Type::Reference(r) if r.mutability.is_some() && !matches!(&*r.elem, Type::Slice(_))), Some(pt)),
+            };
+            if let Some(pt) = typed {
+                if slice_elem(&pt.ty).is_some() {
+                    let Pat::Ident(pn) = &*pt.pat else { return bad(&pt.pat, "biformis: name the argument") };
+                    let given = match strip_ref(arg) {
+                        Expr::Path(ap) => ap.path.get_ident().map(|i| i.to_string()),
+                        _ => None,
+                    };
+                    if given.as_deref() != Some(&pn.ident.to_string()) || !self.bindings.contains_key(&pn.ident.to_string()) {
+                        return bad(arg, format!("biformis: pass the kernel's slice `{}` here under the same name (on the graphics card it is the kernel's buffer)", pn.ident));
+                    }
+                    continue;
+                }
+            }
+            if mutable {
+                // `&mut x` of a local: its address (or the pointer itself, if it is an `&mut` argument passed on); a
+                // method's `self` may be the local itself (Rust borrows it on its own)
+                let local = match strip_paren(arg) {
+                    Expr::Reference(r) if r.mutability.is_some() => match strip_paren(&r.expr) {
+                        Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())),
+                        _ => None,
+                    },
+                    Expr::Path(ap) if recv.is_some_and(|r| std::ptr::eq(r, arg)) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())),
+                    Expr::Path(ap) => ap.path.get_ident().and_then(|i| self.var(&i.to_string())).filter(|v| v.ptr),
+                    _ => None,
+                };
+                let Some(v) = local else {
+                    return bad(arg, "biformis: pass `&mut name` of a whole local variable here (the card can point only at a whole variable)");
+                };
+                pass.push(if v.ptr { v.name } else { format!("&{}", v.name) });
+                continue;
+            }
+            let want = match typed {
+                Some(pt) => ty(&pt.ty, self.m).ok(),
+                None => None,
+            };
+            pass.push(self.expr_for(arg, want.as_deref())?.0);
+        }
+        self.calls.push(key.to_string());
+        let rt = match &f.sig.output {
+            ReturnType::Type(_, t) => ty(t, self.m).ok(),
+            ReturnType::Default => None,
+        };
+        Ok((format!("{}({})", esc(key), pass.join(", ")), rt))
+    }
+
     fn method(&mut self, mc: &ExprMethodCall) -> R<(String, Option<String>)> {
         let m = mc.method.to_string();
         if m == "len" {
@@ -1256,6 +1435,33 @@ impl<'a> Fx<'a> {
             return bad(mc, "biformis: `.len()` works on the kernel's slices");
         }
         let recv = self.expr(&mc.receiver)?;
+        // a method of the module's type the value is of (or, for an enum, which is a number on the card, the one method of
+        // that name)
+        let owner = recv.1.as_deref().and_then(|t| self.m.structs.iter().find(|s| esc(&s.name) == t)).map(|s| s.name.clone());
+        let key = owner.and_then(|o| self.m.methods.get(&(o, m.clone())).cloned()).or_else(|| {
+            let named: Vec<&String> = self.m.methods.iter().filter(|((_, n), _)| *n == m).map(|(_, k)| k).collect();
+            (named.len() == 1 && !BUILTIN.contains(&m.as_str())).then(|| named[0].clone())
+        });
+        if let Some(key) = key {
+            return self.call_fn(&key, Some(&mc.receiver), &mc.args.iter().collect::<Vec<_>>(), mc.method.span());
+        }
+        // an Option's
+        if let Some(inner) = recv.1.as_deref().and_then(|t| self.m.option_of(t)) {
+            let v = &recv.0;
+            return Ok(match (m.as_str(), mc.args.len()) {
+                ("is_some", 0) => (format!("{v}.some"), Some("bool".into())),
+                ("is_none", 0) => (format!("(!{v}.some)"), Some("bool".into())),
+                ("unwrap", 0) | ("expect", 1) => (format!("{v}.value"), Some(inner)),
+                ("unwrap_or", 1) => {
+                    let (d, _) = self.expr_for(&mc.args[0], Some(&inner))?;
+                    // (a bare `7` is an i32 on the card)
+                    let d = if matches!(inner.as_str(), "u32" | "i32" | "f32") { format!("{inner}({d})") } else { d };
+                    (format!("select({d}, {v}.value, {v}.some)"), Some(inner))
+                }
+                ("unwrap_or_default", 0) => (format!("{v}.value"), Some(inner)),
+                _ => return bad(mc, "biformis: an Option on the card has is_some, is_none, unwrap, expect, unwrap_or and unwrap_or_default"),
+            });
+        }
         let args = self.args(&mc.args)?;
         self.builtin(mc.method.span(), &m, recv, args)
     }
@@ -1386,7 +1592,8 @@ impl<'a> Fx<'a> {
         let mut given = HashMap::new();
         for f in &s.fields {
             let Member::Named(n) = &f.member else { return bad(f, "biformis: name the fields") };
-            given.insert(n.to_string(), self.expr(&f.expr)?.0);
+            let want = self.m.field_ty(&esc(&name), &n.to_string());
+            given.insert(n.to_string(), self.expr_for(&f.expr, want.as_deref())?.0);
         }
         let mut vals = vec![];
         for f in &order {
@@ -1458,6 +1665,9 @@ fn only_expr(b: &Block) -> Option<&Expr> {
 
 /// An `if` whose two branches are single expressions (and so can be WGSL's `select`).
 fn simple_if(i: &ExprIf) -> bool {
+    if matches!(&*i.cond, Expr::Let(_)) {
+        return false;
+    }
     let plain = |e: &Expr| !matches!(e, Expr::If(_) | Expr::Match(_) | Expr::Block(_) | Expr::Return(_) | Expr::Loop(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Assign(_) | Expr::Break(_) | Expr::Continue(_));
     // (and calls no function of the module: `select` works out both branches, and a call may be slow or change a
     // variable through `&mut`)
@@ -1473,6 +1683,18 @@ fn simple_if(i: &ExprIf) -> bool {
     };
     then_ok && else_ok
 }
+
+/// `None`
+fn is_none(e: &Expr) -> bool {
+    matches!(strip_paren(e), Expr::Path(p) if p.path.is_ident("None"))
+}
+
+/// The methods `builtin` knows (a method of the module's of the same name does not take their place on a number).
+const BUILTIN: &[&str] = &[
+    "sqrt", "abs", "floor", "ceil", "round", "trunc", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "exp", "exp2", "log2", "normalize", "length",
+    "ln", "to_radians", "to_degrees", "fract", "recip", "signum", "is_nan", "to_bits", "count_ones", "leading_zeros", "trailing_zeros", "reverse_bits", "min", "max",
+    "dot", "cross", "distance", "atan2", "powf", "powi", "cbrt", "wrapping_add", "wrapping_sub", "wrapping_mul", "hypot", "clamp", "mix", "mul_add", "len",
+];
 
 /// Whether an expression calls a function by name (`v2/v3/v4` aside: they only make a vector).
 fn calls(e: &Expr) -> bool {

@@ -56,11 +56,17 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
   - fixed arrays `[T; N]` (`N` a number or a constant);
   - structs of the module with named fields;
   - enums of the module whose variants carry nothing (`enum Kind { Matte, Metal = 5 }`): on the card each variant is
-    a `u32` constant `Kind_Metal`, so `kind as u32` and comparisons work.
+    a `u32` constant `Kind_Metal`, so `kind as u32` and comparisons work;
+  - `Option<T>` of any of these: on the card a struct of whether there is a value and the value (zero when there is
+    none). `Some(x)`, `None`, `match` and `if let` on it (`Some(3)`, `Some(n) if n > 2`, `None`), `let Some(h) = e
+    else { ... };`, `is_some is_none unwrap expect unwrap_or unwrap_or_default`. A `None` needs to know what it is
+    of: from a typed `let`, a return, an argument, a field, an earlier branch, or `None::<T>`. An `Option` can not
+    lie in a buffer (it holds a `bool`).
 - **Statements.**
   - `let` and `let mut`, with shadowing; `let x: T;` assigned later; `x = e`, `x op= e` (on fields and elements too).
   - `let (a, b) = (x, y);` (both values first, as in Rust) and `let [a, b, c] = array;`.
-  - `if / else if / else`, `while`, `loop`, `for i in a..b` and `a..=b` (the end is computed once, as in Rust).
+  - `if / else if / else` (and `if let`), `while`, `loop`, `for i in a..b` and `a..=b` (the end is computed once,
+    as in Rust).
   - `match` on numbers and plain enums: literals, `a..=b` / `a..b`, constants, variants, `|`, `_`, a name
     (`n if n > 8 =>`), guards. It becomes an `if` chain; the last arm without a guard is the final `else`, since Rust
     has already checked that the arms cover every value.
@@ -79,6 +85,10 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
     trailing_zeros reverse_bits wrapping_add/sub/mul`.
   - `fract` and `signum` are spelled out so they mean what they do in Rust; `powi(2..8)` is products (the card's
     `pow` gives no number below 0), `cbrt` keeps the sign.
+- **Methods.** `impl` blocks of the module's structs and enums: `&self`, `self`, `mut self`, `&mut self` (a pointer,
+  like `&mut` below: call it on a whole local variable) and none (`Hit::none()`). `Self` is the type. A method is the
+  function `Type_method` on the card, `t.normal(..)` and `Tri::normal(&t, ..)` both call it. An `impl` of a trait
+  (`Default`, `PartialEq`...) is left for the processor alone.
 - **Helpers.** A helper that takes a slice must be passed the kernel's slice under the same name. On the card the
   slice is the kernel's buffer, a module-scope variable.
   - `fn bump(x: &mut u32)` takes a pointer (`ptr<function, u32>`); call it with `&mut name` of a whole local
@@ -86,11 +96,11 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
     `x[k]` read and write through it, and it can be passed on (`bump(x)`).
   - `&T` arguments are passed by value.
 - **Not supported (yet), each a clear compile error:**
-  - Tuples as values (only `let (a, b) = (x, y)`); closures; generics; `self` methods; recursion (naga); macros.
-  - `match` on structs, tuples or `Option`; enums with fields.
+  - Tuples as values (only `let (a, b) = (x, y)`); closures; generics; traits; recursion (naga); macros.
+  - `match` on structs or tuples; enums with fields; `Option`'s `map` / `and_then` (closures).
   - `&mut` of a field or an element; `&mut` slices (writable buffers).
   - An `if` or a `match` with statements inside a larger expression (give it a `let` first).
-  - Labelled loops; `if let` / `while let`.
+  - Labelled loops; `while let`.
   - An unannotated `let x = 0` (the card can't infer the type from later lines).
 
 ## Differences to expect
@@ -153,4 +163,5 @@ only what that loop reads (the triangles' corners apart from their normals and c
 - An explicit kept input (`device.keep(&slice)`) so a large scene is not hashed every call.
 - Writable buffers and atomics.
 - A persistent `Bound` input for scenes larger than a hash is worth.
-- The 3D icons' pixel pass (`trace.rs`: shading, the studio, glass with its bounces): the heaviest part of glass objects.
+- One call split between the processor and the card at once (the code is the same, so the indices can be shared).
+- Errors from naga pointed at the Rust line, not only at the WGSL.

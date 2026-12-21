@@ -147,7 +147,7 @@ pub mod kernel {
         pub objects: u32,
     }
 
-    /// Where a ray meets an object: how far, which triangle and where in it, which object (`u32::MAX`: none).
+    /// Where a ray meets an object: how far, which triangle and where in it, which object.
     #[derive(Clone, Copy)]
     pub struct Hit {
         pub t: f32,
@@ -248,12 +248,16 @@ pub mod kernel {
         a * (1.0 / a.dot(a).sqrt().max(1e-12))
     }
 
-    fn to_object(s: Setup, v: V3) -> V3 {
-        v3(s.turn_x.dot(v), s.turn_y.dot(v), s.turn_z.dot(v))
-    }
+    impl Setup {
+        /// A point or direction of the world in the object's own space.
+        fn to_object(&self, v: V3) -> V3 {
+            v3(self.turn_x.dot(v), self.turn_y.dot(v), self.turn_z.dot(v))
+        }
 
-    fn to_world(s: Setup, v: V3) -> V3 {
-        s.turn_x * v.x + s.turn_y * v.y + s.turn_z * v.z
+        /// ... and back.
+        fn to_world(&self, v: V3) -> V3 {
+            self.turn_x * v.x + self.turn_y * v.y + self.turn_z * v.z
+        }
     }
 
     /// `1 / v`, with a direction along an axis kept a (huge) number
@@ -358,7 +362,7 @@ pub mod kernel {
 
     /// The nearest object along a ray (in the object's space). Each object is looked into only nearer than the nearest
     /// hit on the others so far.
-    fn nearest(nodes: &[Node], tris: &[Tri], objects: &[Object], count: u32, o: V3, d: V3) -> Hit {
+    fn nearest(nodes: &[Node], tris: &[Tri], objects: &[Object], count: u32, o: V3, d: V3) -> Option<Hit> {
         let inv = v3(inverse(d.x), inverse(d.y), inverse(d.z));
         let mut best = Hit { t: f32::MAX, tri: 0, u: 0.0, v: 0.0, obj: u32::MAX };
         for k in 0..count {
@@ -367,20 +371,22 @@ pub mod kernel {
                 walk(nodes, tris, k, root, o, d, inv, &mut best);
             }
         }
-        best
+        if best.obj == u32::MAX { None } else { Some(best) }
     }
 
-    /// The smoothed normal at a hit, turned to face the ray.
-    fn normal(t: Tri, m: Shade, u: f32, v: f32, d: V3) -> V3 {
-        let n = unit(m.na * (1.0 - u - v) + m.nb * u + m.nc * v);
-        let flat = unit((t.b - t.a).cross(t.c - t.a));
-        let flat = if flat.dot(d) > 0.0 { flat * -1.0 } else { flat };
-        let n = if n.dot(flat) < 0.0 { n * -1.0 } else { n };
-        // (a smoothed normal must not look away from the ray where the surface itself does not)
-        if n.dot(d) < -0.02 {
-            n
-        } else {
-            flat
+    impl Tri {
+        /// The smoothed normal at a hit, turned to face the ray.
+        fn normal(&self, m: Shade, u: f32, v: f32, d: V3) -> V3 {
+            let n = unit(m.na * (1.0 - u - v) + m.nb * u + m.nc * v);
+            let flat = unit((self.b - self.a).cross(self.c - self.a));
+            let flat = if flat.dot(d) > 0.0 { flat * -1.0 } else { flat };
+            let n = if n.dot(flat) < 0.0 { n * -1.0 } else { n };
+            // (a smoothed normal must not look away from the ray where the surface itself does not)
+            if n.dot(d) < -0.02 {
+                n
+            } else {
+                flat
+            }
         }
     }
 
@@ -454,8 +460,8 @@ pub mod kernel {
     /// What lies at `o` along `d` (both in the object's space) once the ray is out of the object: the room, and the
     /// plate where the ray goes down to it. `glass`: the room tinted by the plate, as clear glass sees it.
     fn beyond(ground: &[V4], lamps: &[Lamp], s: Setup, o: V3, d: V3, rough: f32, glass: bool) -> V3 {
-        let o = to_world(s, o);
-        let d = to_world(s, d);
+        let o = s.to_world(o);
+        let d = s.to_world(d);
         let room: V3;
         if glass {
             room = room_for_glass(lamps, s, d, rough);
@@ -510,15 +516,15 @@ pub mod kernel {
         let ob = objects[h.obj as usize];
         let tri = tris[h.tri as usize];
         let m = shades[h.tri as usize];
-        let n = normal(tri, m, h.u, h.v, d);
+        let n = tri.normal(m, h.u, h.v, d);
         let at = o + d * h.t;
         let facing = (-n.dot(d)).clamp(0.0, 1.0);
         // the light, the normal and the eye in the world, where "up" and "towards the light" mean what they look like
-        let nw = to_world(s, n);
+        let nw = s.to_world(n);
         // (the light of the drawing: from the side and above more than from the front, so that the sides differ)
         let la = ob.light.to_radians();
         let key = unit(v3(la.cos(), la.sin() * 0.55 + 0.15, 0.4));
-        let eye = to_world(s, d * -1.0);
+        let eye = s.to_world(d * -1.0);
         let half = unit(key + eye);
         let col = m.colour;
         let white = V3::splat(1.0);
@@ -526,7 +532,7 @@ pub mod kernel {
         // looking up are a little lighter, as the boxes and records of the icons have their tops lit
         let turn = (nw.dot(key) * 0.5 + 0.5 + nw.y.max(0.0) * 0.22).clamp(0.0, 1.0);
         // and every face deepens towards the bottom, as a drawn one does
-        let low = smooth(0.75, -0.75, to_world(s, at).y);
+        let low = smooth(0.75, -0.75, s.to_world(at).y);
         let raw = smooth(0.05, 0.92, turn);
         // (mostly on the shaded side: the lit one stays clean)
         let low = low * (1.0 - raw * 0.75);
@@ -546,7 +552,7 @@ pub mod kernel {
             PLASTIC => {
                 // painted as the icons paint: three faces (the lid, the side in the light, the side away from it), each
                 // with its own run of colour from its top to its bottom, blended by the way the surface faces
-                let w = to_world(s, at);
+                let w = s.to_world(at);
                 let down = ((ob.ext.w - w.y) / (ob.ext.w - ob.ext.z).max(1e-4)).clamp(0.0, 1.0);
                 let across = ((w.x - ob.ext.x) / (ob.ext.y - ob.ext.x).max(1e-4)).clamp(0.0, 1.0);
                 let lab = oklab(col);
@@ -657,7 +663,7 @@ pub mod kernel {
         let mut thr = V3::splat(1.0);
         let mut o = o;
         let mut d = d;
-        let mut cur = first;
+        let mut cur = Some(first);
         // the clear objects the ray is in now (a ray goes in and out of a closed surface by turns)
         let mut within = [0u32; NESTED];
         let mut inside: u32 = 0;
@@ -669,11 +675,10 @@ pub mod kernel {
         let mut mirrored: u32 = 0;
         let bounces = if s.samples == 0 { BOUNCES / 2 } else { BOUNCES };
         for bounce in 0..bounces {
-            if cur.obj == u32::MAX {
+            let Some(h) = cur else {
                 let g = beyond(ground, lamps, s, o, d, rough, true);
                 return acc + thr * g;
-            }
-            let h = cur;
+            };
             // what the glass the ray is in took of the light on the way since the last surface (the innermost one: a
             // liquid in a jar), whatever the ray has come to now: the glass's own other side, or a thing held in it
             if inside > 0 {
@@ -698,7 +703,7 @@ pub mod kernel {
             }
             let at = o + d * h.t;
             rough = rough.max(ob.rough);
-            let mut n0 = normal(tris[h.tri as usize], shades[h.tri as usize], h.u, h.v, d);
+            let mut n0 = tris[h.tri as usize].normal(shades[h.tri as usize], h.u, h.v, d);
             if ob.haze > 0.0 {
                 // a cloudy glass is ice: its faces are not flat but a little melted, in slow waves, so the lamps run
                 // over them in long soft streaks instead of lighting a whole face at once
@@ -734,11 +739,11 @@ pub mod kernel {
                 let c0 = (-n0.dot(d)).clamp(0.0, 1.0);
                 let f0c = f0.max(0.04);
                 let coat = ((f0c + (1.0 - f0c) * (1.0 - c0).powi(5)) * (1.0 + 2.5 * ob.haze.clamp(0.0, 1.0))).min(1.0);
-                let room = room_for_glass(lamps, s, to_world(s, d + n0 * (2.0 * c0)), ob.rough * 0.3);
+                let room = room_for_glass(lamps, s, s.to_world(d + n0 * (2.0 * c0)), ob.rough * 0.3);
                 acc = acc + thr * coat * room;
                 if ob.haze > 0.0 {
                     // a cloudy glass is lit as a drawn face is: lighter where it faces the light and above, deeper away
-                    let nw = to_world(s, n);
+                    let nw = s.to_world(n);
                     let lit = (nw.dot(s.key) * 0.5 + 0.5 + nw.y.max(0.0) * 0.35).clamp(0.0, 1.3);
                     haze_lit = 0.5 + 0.55 * lit;
                     // and a light rim along its rounded edges
@@ -826,10 +831,9 @@ pub mod kernel {
                 let wx = (px - s.centre_x) / s.unit;
                 let wy = (s.centre_y - py) / s.unit;
                 let d = unit(v3(wx, wy, 0.0) - eye);
-                let o = to_object(s, eye);
-                let od = to_object(s, d);
-                let h = nearest(nodes, tris, objects, s.objects, o, od);
-                if h.obj != u32::MAX {
+                let o = s.to_object(eye);
+                let od = s.to_object(d);
+                if let Some(h) = nearest(nodes, tris, objects, s.objects, o, od) {
                     let c = surface(nodes, tris, shades, objects, ground, lamps, s, h, o, od, salt);
                     sum = sum + v4(to_srgb(c.x).clamp(0.0, 1.0), to_srgb(c.y).clamp(0.0, 1.0), to_srgb(c.z).clamp(0.0, 1.0), 1.0);
                 }
@@ -849,7 +853,7 @@ pub mod kernel {
         let y = s.y0 + (i / s.cols) * s.step;
         let g = v3((x as f32 + 0.5 - s.centre_x) / s.unit * s.k, (s.centre_y - y as f32 - 0.5) / s.unit * s.k, GROUND);
         let salt = y * s.n + x;
-        let o = to_object(s, g);
+        let o = s.to_object(g);
         let mut through = V3::splat(0.0);
         let mut weight: f32 = 0.0;
         for j in 0..3u32 {
@@ -863,8 +867,10 @@ pub mod kernel {
                 let r = ((ray as f32 + noise(salt, 3, 5)) / s.rays as f32).sqrt() * spread;
                 let a = ray as f32 * 2.399_963 + noise(salt, 0, 9) * std::f32::consts::TAU;
                 let d = unit(dir + (side * (r * a.cos()) + up * (r * a.sin())));
-                let h = nearest(nodes, tris, objects, s.objects, o, to_object(s, d));
-                let got = if h.obj == u32::MAX { V3::splat(1.0) } else { objects[h.obj as usize].pass };
+                let got = match nearest(nodes, tris, objects, s.objects, o, s.to_object(d)) {
+                    Some(h) => objects[h.obj as usize].pass,
+                    None => V3::splat(1.0),
+                };
                 through += got * w;
                 weight += w;
             }
