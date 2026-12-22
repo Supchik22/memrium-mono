@@ -1,8 +1,7 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="icon-dark.png">
-    <img src="icon.png" width="128" height="128" alt="Memrium Chess">
-  </picture>
+  <img src="icon.png" width="128" height="128" alt="Memrium Chess, light icon">
+  &nbsp;&nbsp;
+  <img src="icon-dark.png" width="128" height="128" alt="Memrium Chess, dark icon">
 </p>
 
 # Memrium Chess
