@@ -1,6 +1,7 @@
 //! What the renderers of a program share: the graphics card, if one is used, and what was worked out for the pictures drawn
 //! last. A program makes one [`Engine`] and gives it to its renderers; two engines know nothing of each other.
 
+use crate::error::Error;
 use crate::iconrender::gpu::Gpu;
 use crate::iconrender::Blurs;
 use crate::solid::{Flat, Ground, Shot, Studio, Tree};
@@ -95,6 +96,22 @@ impl Engine {
     /// An engine that works as `settings` say. Nothing is opened until a picture is drawn.
     pub fn new(settings: Settings) -> Engine {
         Engine(Arc::new(Inner { settings, ..Inner::default() }))
+    }
+
+    /// An engine on the card of a program that has opened it already, whichever that is: what it draws can stay there
+    /// ([`Live`](crate::live::Live)). The device must have been asked for with [`Engine::limits`].
+    pub fn on_device(settings: Settings, device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo) -> Result<Engine, Error> {
+        if device.limits().max_storage_buffers_per_shader_stage < 8 || device.limits().max_compute_workgroup_storage_size < 16384 {
+            return Err(Error::Unsupported("the graphics device was opened with limits too low for the engine (see Engine::limits)".into()));
+        }
+        let engine = Engine::new(settings);
+        let _ = engine.0.card.set(Some(Gpu::on(device, queue, info)));
+        Ok(engine)
+    }
+
+    /// The limits to ask for a device with that an engine is to draw on.
+    pub fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+        crate::iconrender::gpu::limits(adapter)
     }
 
     /// An engine that never touches a graphics card.

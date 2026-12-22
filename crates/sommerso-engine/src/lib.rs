@@ -16,6 +16,7 @@ mod error;
 pub mod icondoc;
 pub mod iconrender;
 pub mod solid;
+pub mod live;
 pub mod sommerso;
 pub mod svgedit;
 

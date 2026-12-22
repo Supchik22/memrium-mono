@@ -626,6 +626,8 @@ pub struct Renderer {
     pub tint_by_icon: bool,
     /// the pictures `render_many` is gathering: `render` leaves them here instead of drawing them
     gather: Option<Gather>,
+    /// where on the card the next picture is to be left (`live`)
+    pub(crate) target: Option<crate::live::Target>,
     /// the coverage of the plate's shape: (shape, size, corner)
     masks: HashMap<(u8, u32, u32), Arc<Vec<f32>>>,
     /// the wallpaper last resized, and what it was made of
@@ -711,6 +713,7 @@ impl Renderer {
             share_card: false,
             tint_override: None,
             tint_by_icon: false,
+            target: None,
             gather: None,
             masks: HashMap::new(),
             behind: None,
@@ -1005,14 +1008,17 @@ impl Renderer {
         // hundreds of flat ones that wait for it)
         let apart = self.share_card && doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg)));
         let engine = self.engine.clone();
-        if let Some(card) = (!self.cpu && !apart && !cfg!(test)).then(|| engine.gpu()).flatten() {
+        if let Some(card) = (!self.cpu && !apart && (!cfg!(test) || self.target.is_some())).then(|| engine.gpu()).flatten() {
             let mut job = self.gather.as_mut().map(|g| std::mem::take(&mut g.job)).unwrap_or_default();
             let written = gpu::write(self, card, &mut job, doc, app, n);
             if let Some(g) = &mut self.gather {
                 g.job = job;
                 on_card = written.then(|| RgbaImage::new(0, 0));
             } else if written {
-                on_card = gpu::run(&engine, card, job, self.share_card).and_then(|mut v| v.pop());
+                on_card = gpu::run(&engine, card, job, self.share_card, self.target.as_ref()).and_then(|mut v| v.pop());
+                if let Some(t) = &mut self.target {
+                    t.done = on_card.is_some();
+                }
             }
         }
         if let (Some(g), Some(img)) = (&mut self.gather, &on_card) {
@@ -1077,7 +1083,7 @@ impl Renderer {
         }
         let Gather { job, pictures } = self.gather.take().unwrap_or_default();
         // (nothing for the card: it is not even opened, for a renderer that is kept on the processor)
-        let mut card = if job.is_empty() { None } else { engine.gpu().and_then(|g| gpu::run(&engine, g, job, self.share_card)).map(|v| v.into_iter()) };
+        let mut card = if job.is_empty() { None } else { engine.gpu().and_then(|g| gpu::run(&engine, g, job, self.share_card, None)).map(|v| v.into_iter()) };
         let cpu = std::mem::replace(&mut self.cpu, true);
         let done = pictures
             .into_iter()
@@ -2266,7 +2272,7 @@ mod tests {
                 if !gpu::write(&mut card, g, &mut job, &doc, look, n) {
                     return;
                 }
-                let b = gpu::run(&engine, g, job, false).unwrap().remove(0);
+                let b = gpu::run(&engine, g, job, false, None).unwrap().remove(0);
                 let mut a = cpu.render_cpu(&doc, look, n);
                 // (the card puts the glass edge on as well)
                 if let Some((shape, amount, light)) = cpu.edge(&doc, look) {

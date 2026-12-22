@@ -154,6 +154,12 @@ pub(crate) struct Gpu {
     solids: Shelf<usize, (Arc<crate::solid::Flat>, Arc<[wgpu::Buffer; 3]>)>,
 }
 
+/// What a device must be asked for with, of what `adapter` has.
+pub(crate) fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let has = adapter.limits();
+    wgpu::Limits { max_storage_buffer_binding_size: has.max_storage_buffer_binding_size, max_buffer_size: has.max_buffer_size, ..wgpu::Limits::default() }
+}
+
 impl Gpu {
     /// The dedicated card, or `any` there is.
     pub fn new(any: bool) -> Result<Gpu, String> {
@@ -165,9 +171,14 @@ impl Gpu {
         if !any && info.device_type != wgpu::DeviceType::DiscreteGpu {
             return Err(format!("no dedicated graphics card ({} is slower at this than the processor)", info.name));
         }
-        let limits = adapter.limits();
-        let required = wgpu::Limits { max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size, max_buffer_size: limits.max_buffer_size, ..wgpu::Limits::default() };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("icons"), required_limits: required.clone(), ..Default::default() })).map_err(|e| e.to_string())?;
+        let required = limits(&adapter);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("icons"), required_limits: required, ..Default::default() })).map_err(|e| e.to_string())?;
+        Ok(Gpu::on(device, queue, info))
+    }
+
+    /// The card of a program that has opened it already.
+    pub fn on(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo) -> Gpu {
+        let has = device.limits();
         // (without the count wgpu adds to every loop to break an endless one)
         // SAFETY: the loops of glass.wgsl all count up to a bound; the indexes stay checked
         let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
@@ -190,7 +201,40 @@ impl Gpu {
         // (the blurs write the rows they keep in the group's memory before they read them: no need to clear it first)
         let pipelines = ENTRIES.iter().map(|e| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(&pl), module: &module, entry_point: Some(e), compilation_options: wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: false, ..Default::default() }, cache: None })).collect();
         let tracer = biformis::Device::Gpu(biformis::Gpu::on(device.clone(), queue.clone(), info.clone()));
-        Ok(Gpu { tracer, name: info.name, max_buffer: (required.max_storage_buffer_binding_size as u64).min(required.max_buffer_size), device, queue, layout, pipelines, compiled: std::sync::Once::new(), turns: Default::default(), waiting: Default::default(), solids: Shelf::new(12) })
+        Gpu { tracer, name: info.name, max_buffer: (has.max_storage_buffer_binding_size as u64).min(has.max_buffer_size), device, queue, layout, pipelines, compiled: std::sync::Once::new(), turns: Default::default(), waiting: Default::default(), solids: Shelf::new(12) }
+    }
+
+    /// An empty square texture for a live picture.
+    pub fn texture(&self, side: u32) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("live picture"),
+            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        })
+    }
+
+    /// Puts a picture the processor has drawn into a texture of its size.
+    pub fn fill(&self, texture: &wgpu::Texture, img: &RgbaImage) {
+        self.queue.write_texture(texture.as_image_copy(), img.as_raw(), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(img.width() * 4), rows_per_image: None }, texture.size());
+    }
+
+    /// A texture's pixels, for the tests.
+    #[cfg(test)]
+    pub fn read(&self, texture: &wgpu::Texture) -> Vec<u8> {
+        let (n, row) = (texture.width(), row_of(texture.width()) * 4);
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * n) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } }, texture.size());
+        self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        self.device.poll(wgpu::PollType::Wait).unwrap();
+        let all = buf.slice(..).get_mapped_range();
+        all.chunks(row as usize).flat_map(|r| r[..n as usize * 4].to_vec()).collect()
     }
 
     /// The card's name.
@@ -326,10 +370,17 @@ pub(super) struct Job {
     /// the pictures: where each starts in the card's result (in pixels) and its side
     outs: Vec<(u32, u32)>,
     out_len: u32,
+    /// where in `data` the picture behind goes, for one that is on the card
+    behind_at: Option<u32>,
     /// how many vec4s the planes of each picture take
     rooms: Vec<u64>,
     /// the 3D objects in them
     solids: Vec<crate::solid::Plan>,
+}
+
+/// The length in pixels of a row of a picture `n` wide as a texture is copied: whole 256 bytes.
+fn row_of(n: u32) -> u32 {
+    n.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT / 4)
 }
 
 impl Job {
@@ -365,6 +416,18 @@ impl Job {
             self.data.extend_from_slice(bytes);
         }
         *at
+    }
+
+    /// What a program has behind its picture, on plane ACC: the card copies it into the room made here (`draw`).
+    fn place_behind(&mut self) {
+        static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let (off, m) = (self.words(), row_of(self.n));
+        self.data.resize(self.data.len() + (m * self.n * 4) as usize, 0);
+        self.behind_at = Some(off);
+        // (never the same pass as the last time: what is there now is not known here)
+        let frame = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = Params { dst: ACC, m, data_off: off, _pad: frame, ..self.base() };
+        self.op(Pass::Place, p);
     }
 
     fn words(&self) -> u32 {
@@ -661,7 +724,9 @@ pub(super) fn write(r: &mut Renderer, g: &Gpu, job: &mut Job, doc: &IconDoc, app
         let mask = r.mask(bg.shape, n);
         job.mask_off = Some(job.put(bytemuck::cast_slice(&mask[..]), mask.clone()));
     }
+    let behind = r.target.as_ref().and_then(|t| t.behind.as_ref()).filter(|_| !r.bare).map(|_| ());
     match r.backdrop.clone() {
+        _ if behind.is_some() => job.place_behind(),
         Some(bd) if !r.bare => {
             let img = if bd.width() == n { bd.clone() } else { r.backdrop_at(bd.clone(), n) };
             job.place(&img, [0, 0], ACC, false);
@@ -703,9 +768,12 @@ pub(super) fn write(r: &mut Renderer, g: &Gpu, job: &mut Job, doc: &IconDoc, app
         (pp.flag, pp.rim, pp.lx, pp.ly) = (1, amount, lx, ly);
         (pp.src2, pp.src3) = (put(&blurs.0), put(&blurs.1));
     }
+    // (a texture takes rows of a length of its own)
+    let row = if r.target.is_some() { row_of(n) } else { n };
+    pp.m = row;
     job.op(Pass::Pack, pp);
     job.outs.push((job.out_len, n));
-    job.out_len += n * n;
+    job.out_len += row * n;
     true
 }
 
@@ -715,7 +783,7 @@ const TURN_COUNT: usize = 2;
 /// The pictures written down in `job`, drawn by the card in one go (a trip to it and back takes as long as a small picture's
 /// passes, so many pictures at once are much quicker than one by one). None when the card can not, or when `share` and it
 /// has enough to do: the processor draws them.
-pub(super) fn run(engine: &Engine, g: &Gpu, job: Job, share: bool) -> Option<Vec<RgbaImage>> {
+pub(super) fn run(engine: &Engine, g: &Gpu, job: Job, share: bool, target: Option<&crate::live::Target>) -> Option<Vec<RgbaImage>> {
     use std::sync::atomic::Ordering::SeqCst;
     let mut data = job.data;
     data.resize(data.len().next_multiple_of(4), 0);
@@ -783,7 +851,7 @@ pub(super) fn run(engine: &Engine, g: &Gpu, job: Job, share: bool) -> Option<Vec
     // (a big picture alone, as the editor draws them: what is the same as in the last one is not drawn again)
     let marks = if job.ops.len() == 1 && job.outs[0].1 >= 256 { signatures(&job.ops[0], &job.sent, &job.solids) } else { Vec::new() };
     let held = if marks.is_empty() { Held::default() } else { Arc::new(job.sent.into_values().map(|s| s.1).chain(job.solids.iter().map(|s| s.flat.clone() as Arc<dyn std::any::Any + Send + Sync>)).collect()) };
-    let drawn = draw(engine, g, &mut kept, &need, &steps, params, &data, &job.outs, &job.solids, marks, held);
+    let drawn = draw(engine, g, &mut kept, &need, &steps, params, &data, &job.outs, &job.solids, marks, held, target.map(|t| (t, job.behind_at)));
     drop(kept);
     g.waiting.fetch_sub(1, SeqCst);
     drawn
@@ -846,7 +914,7 @@ fn trace(g: &Gpu, ctx: &Ctx, pass: &mut wgpu::ComputePass<'_>, s: &crate::solid:
     t.dispatch(pass, &pixel::KERNEL, count, &[nodes, tris, shades, &objects, &ctx.planes, &lamps, &setup], &ctx.shot, &Default::default())
 }
 
-fn draw(engine: &Engine, g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)], solids: &[crate::solid::Plan], marks: Vec<u64>, held: Held) -> Option<Vec<RgbaImage>> {
+fn draw(engine: &Engine, g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)], solids: &[crate::solid::Plan], marks: Vec<u64>, held: Held, target: Option<(&crate::live::Target, Option<u32>)>) -> Option<Vec<RgbaImage>> {
     if !kept.as_ref().is_some_and(|c| c.fits(need)) {
         let since = std::time::Instant::now();
         let old = kept.take().map(|c| c.size);
@@ -860,6 +928,22 @@ fn draw(engine: &Engine, g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[
         g.queue.write_buffer(&ctx.data, 0, data);
     }
     let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("icon") });
+    if let Some((crate::live::Target { behind: Some((scene, at)), .. }, Some(off))) = target {
+        // the part of it that is under the picture; the room is empty where there is none
+        let n = outs[0].1 as i64;
+        let cut = |at: i32, whole: u32| {
+            let (from, to) = ((at as i64).max(0), (at as i64 + n).min(whole as i64));
+            (to > from).then(|| (from as u32, (from - at as i64) as u64, (to - from) as u32))
+        };
+        if let (Some((x, dx, w)), Some((y, dy, h))) = (cut(at[0], scene.width()), cut(at[1], scene.height())) {
+            let row = row_of(outs[0].1);
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: scene, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo { buffer: &ctx.data, layout: wgpu::TexelCopyBufferLayout { offset: (off as u64 + dy * row as u64 + dx) * 4, bytes_per_row: Some(row * 4), rows_per_image: None } },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+    }
     enc.clear_buffer(&ctx.peaks, 0, None);
     // where the picture parts from the last one, and the last layer that begins before that: what is there then is kept, for
     // the next picture (a layer begins by being put on its plane: until then all there is lies on ACC and up, and an
@@ -919,6 +1003,18 @@ fn draw(engine: &Engine, g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[
     if !marks.is_empty() {
         ctx.held = held;
         ctx.last = marks;
+    }
+    if let Some((t, _)) = target {
+        // (it stays on the card, and nobody waits for it)
+        let (at, n) = outs[0];
+        enc.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo { buffer: &ctx.out, layout: wgpu::TexelCopyBufferLayout { offset: at as u64 * 4, bytes_per_row: Some(row_of(n) * 4), rows_per_image: None } },
+            t.texture.as_image_copy(),
+            t.texture.size(),
+        );
+        g.queue.submit([enc.finish()]);
+        prof(2, since);
+        return Some(vec![RgbaImage::new(0, 0)]);
     }
     let bytes = need.out * 4;
     enc.copy_buffer_to_buffer(&ctx.out, 0, &ctx.read, 0, bytes);

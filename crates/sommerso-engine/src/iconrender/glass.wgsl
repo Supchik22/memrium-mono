@@ -793,7 +793,8 @@ fn pack(@builtin(global_invocation_id) g: vec3<u32>) {
         c = vec3<u32>(glass_edge(vec3<f32>(c), g.x, g.y));
     }
     let al = u32(floor(a * 255.0 + 0.5));
-    outp[ps[z].data_off + i] = c.x | (c.y << 8u) | (c.z << 16u) | (al << 24u);
+    // (`m`: the length of a row, when it is not the picture's own)
+    outp[ps[z].data_off + g.y * select(ps[z].n, ps[z].m, ps[z].m != 0u) + g.x] = c.x | (c.y << 8u) | (c.z << 16u) | (al << 24u);
 }
 
 // ------------------------------------------------------------------------------------------ 3D objects (solid/trace.rs)
