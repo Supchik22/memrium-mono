@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Point the Cargo.lock of every split repository at the newest commits of ours it is built from (chebrium, memrium-core,
+# ...), so that it also builds on its own. Run after `tools/sync-github --push`, then run that once more: it moves
+# memrium-desktop to the new commits.
+#
+#   tools/split-locks            refresh the locks in ~/.cache/memrium-sync and show which changed
+#   tools/split-locks --push     and commit and push them
+set -euo pipefail
+export CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
+for dir in "${XDG_CACHE_HOME:-$HOME/.cache}"/memrium-sync/*/; do
+    repo=$(basename "$dir")
+    [ "$repo" != memrium-desktop ] && git -C "$dir" ls-files --error-unmatch Cargo.lock >/dev/null 2>&1 || continue
+    git -C "$dir" fetch -q origin && git -C "$dir" reset -q --hard origin/main
+    # (what the manifest asks for and the lock lacks is added first)
+    (cd "$dir" && cargo metadata --format-version 1 >/dev/null 2>&1) || { echo "== $repo: its manifest does not resolve" >&2; continue; }
+    mapfile -t ours < <(grep -B2 'source = "git+https://github.com/Supchik22/' "$dir/Cargo.lock" | sed -n 's/^name = "\(.*\)"/\1/p' | sort -u)
+    [ ${#ours[@]} -gt 0 ] && (cd "$dir" && cargo update -q "${ours[@]}")
+    git -C "$dir" diff --quiet -- Cargo.lock && { echo "== $repo: up to date"; continue; }
+    echo "== $repo: $(git -C "$dir" diff --shortstat -- Cargo.lock)"
+    [ "${1:-}" = --push ] || continue
+    git -C "$dir" commit -q -m "Cargo.lock: the newest chebrium, memrium-core and the like${SYNC_TRAILER:+
+
+$SYNC_TRAILER}" -- Cargo.lock
+    git -C "$dir" push -q origin main
+done
