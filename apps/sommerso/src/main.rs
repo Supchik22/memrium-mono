@@ -9,6 +9,7 @@
 //!   sommerso --convert <folder> <to>         old documents in the new format, with a report of how alike they look
 
 mod convert;
+mod crop;
 mod documents;
 mod drawing;
 mod editing;
@@ -42,7 +43,7 @@ use chebrium::ui::{inside, Cursor, Ui};
 use chebrium::widgets::{self, fit};
 use memrium_core::apps::{self, IconIndex};
 use memrium_core::colour::{hsv_to_rgb, parse_hex, rgb_to_hsv, to_hex};
-use memrium_core::icondoc::{IconContext, self, Patchable, Appearance, Background, Base, Blend, Drop, FillKind, Blobs, Glass, GlassMode, Gradient, IconDoc, Kind, Props, ShadowKind, Shape};
+use memrium_core::icondoc::{Canvas, IconContext, self, Patchable, Appearance, Background, Base, Blend, Drop, FillKind, Blobs, Glass, GlassMode, Gradient, IconDoc, Kind, Props, ShadowKind, Shape};
 use memrium_core::iconrender::{self, import_svg, load_tune, GlassTune, Renderer, SvgOp, GLASS_PRESETS};
 use memrium_core::solid::{self, Form as Shape3, Material, Solid};
 use memrium_core::wallpapers;
@@ -291,6 +292,10 @@ struct Composer {
     asked: Option<(Asked, Ask)>,
     /// the Export window is open; what is chosen in it
     exporting: bool,
+    /// the room the stage has for a picture that is no icon
+    room: [f32; 2],
+    /// the frame of the picture is being chosen
+    crop: Option<crop::Crop>,
     export: Export,
     /// what the thread that writes the pictures says when it is done
     exported: Option<Receiver<String>>,
@@ -449,6 +454,8 @@ impl Composer {
             homes: HashMap::new(),
             asked: None,
             exporting: false,
+            crop: None,
+            room: [320.0; 2],
             export: Export::default(),
             exported: None,
             undo: Vec::new(),
@@ -756,6 +763,16 @@ impl App for Composer {
             }
             return true;
         }
+        if let Some(c) = self.crop.filter(|c| !c.typing && self.menu_open.is_none()) {
+            match event.keysym {
+                Keysym::Escape if c.drag.is_some() => self.crop = Some(crop::Crop { drag: None, frame: c.drag.map_or(c.frame, |d| d.2), ..c }),
+                Keysym::Escape => self.end_crop(false),
+                Keysym::Return | Keysym::KP_Enter => self.end_crop(true),
+                _ => return false,
+            }
+            host.redraw = true;
+            return true;
+        }
         if self.menu_open.is_none() && self.vec_menu.is_none() && self.spraying().is_some() && event.keysym == Keysym::Escape {
             self.spray.on = false;
             return true;
@@ -1007,8 +1024,14 @@ impl App for Composer {
             ui.text(w - 24.0, 150.0, "all, in one file", 13.0, false, ink, 0.5, Align::Right);
         } else {
             let mut at = files::SIZES.iter().position(|s| *s == e.size).unwrap_or(4);
-            if ui.segmented([84.0, 131.0, w - 108.0, 28.0], &["64", "128", "256", "512", "1024", "2048"], &mut at) {
-                e.size = files::SIZES[at];
+            // (a picture's own size too, when it is none of those)
+            let own = self.doc.as_ref().map(files::own_size).filter(|s| !files::SIZES.contains(s));
+            let names: Vec<String> = files::SIZES.iter().chain(&own).map(u32::to_string).collect();
+            if own == Some(e.size) {
+                at = names.len() - 1;
+            }
+            if ui.segmented([84.0, 131.0, w - 108.0, 28.0], &names.iter().map(String::as_str).collect::<Vec<_>>(), &mut at) {
+                e.size = files::SIZES.iter().chain(&own).copied().nth(at).unwrap_or(1024);
             }
         }
         ui.text(24.0, 192.0, "Every look, a file each", 13.0, false, ink, 0.85, Align::Left);
@@ -1137,16 +1160,21 @@ impl App for Composer {
             }
         };
         block(ui, over_picker || pick_mode);
+        // (the frame is chosen first: the layers wait)
+        block(ui, over_picker || pick_mode || self.crop.is_some());
         self.draw_left(ui, [0.0, top, LEFT_W, body_h]);
+        block(ui, over_picker || pick_mode);
         {
             // the settings of the layer, or of the shapes drawn in it: one panel, two tabs
             let right = [w - RIGHT_W, top, RIGHT_W, body_h];
             self.panel_bg(ui, right);
             ui.fill([right[0], right[1], 1.0, right[3]], 0.0, ui.ink, 0.09);
             let layer_picked = matches!(self.sel, Some(Sel::Node(id)) if self.doc.as_ref().and_then(|d| d.find(id)).is_some_and(|n| matches!(n.kind, Kind::Layer(_))));
-            let tabs = layer_picked || self.drawing();
+            let tabs = (layer_picked || self.drawing()) && self.crop.is_none();
             let below = if tabs { [right[0], right[1] + 44.0, right[2], right[3] - 44.0] } else { right };
-            if self.drawing() {
+            if self.crop.is_some() {
+                self.draw_crop_page(ui, below);
+            } else if self.drawing() {
                 self.draw_vec_inspector(ui, below);
             } else {
                 self.draw_inspector(ui, below);

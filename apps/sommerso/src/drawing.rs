@@ -130,8 +130,11 @@ impl Composer {
         let side = rect[2] * s;
         // a little room round the icon, to start a shape beside it and to grab handles that lie outside
         let pad = 44.0;
-        let (x0, y0) = ((rect[0] - pad).max(stage[0]), (rect[1] - pad).max(stage[1]));
-        let (x1, y1) = ((rect[0] + rect[2] + pad).min(stage[0] + stage[2]), (rect[1] + rect[3] + pad).min(stage[1] + stage[3]));
+        let canvas = self.canvas();
+        let seen = canvas.within(rect);
+        self.vec.page = (canvas != Canvas::WHOLE).then_some((seen, rect[2] / canvas.side()));
+        let (x0, y0) = ((seen[0] - pad).max(stage[0]), (seen[1] - pad).max(stage[1]));
+        let (x1, y1) = ((seen[0] + seen[2] + pad).min(stage[0] + stage[2]), (seen[1] + seen[3] + pad).min(stage[1] + stage[3]));
         let area = [x0, y0, x1 - x0, y1 - y0];
         let (m, c) = (ui.mouse, ui.click);
         if !inside(m, area) {

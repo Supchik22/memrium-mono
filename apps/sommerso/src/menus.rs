@@ -280,6 +280,7 @@ impl Composer {
         vec![
             Menu::new("File", vec![
                 Item::new(4, "New icon…"),
+                Item::parent("New picture", crop::NEW_SIZES.iter().enumerate().map(|(k, s)| Item::new(850 + k as u32, s.0)).collect()),
                 Item::new(5, "Open…").key("Ctrl+O"),
                 {
                     let drafts = files::drafts();
@@ -338,8 +339,9 @@ impl Composer {
                 Item::new(18, "Turn right").enabled(has_pick),
                 Item::new(19, "Centre").enabled(has_pick),
                 Item::sep(),
+                Item::new(22, "Crop…").enabled(has_doc && self.crop.is_none()),
                 Item::new(20, "Back to original").enabled(has_doc),
-                Item::new(21, if self.confirm_reset_all { "Reset all icons: choose again to confirm" } else { "Reset all icons" }),
+                Item::new(21, "Reset all icons…"),
             ] }),
             Menu::new("Glass", glass),
             Menu::new("3D", {
@@ -367,7 +369,13 @@ impl Composer {
 
     pub(super) fn bar_action(&mut self, id: u32, host: &mut Host) {
         match id {
-            1 => self.exporting = self.doc.is_some(),
+            1 => self.start_export(),
+            22 => self.start_crop(),
+            850..=859 => {
+                if let Some((_, size)) = crop::NEW_SIZES.get((id - 850) as usize) {
+                    self.new_picture(*size);
+                }
+            }
             5 => self.ask_open(Ask::Open),
             6 => self.ask_save(),
             7 => self.ask_open(Ask::Place),
@@ -407,14 +415,7 @@ impl Composer {
             18 => self.svg_op(SvgOp::RotateCw),
             19 => self.centre_picked(),
             20 => self.reset_current(),
-            21 => {
-                if self.confirm_reset_all {
-                    self.reset_all();
-                } else {
-                    self.confirm_reset_all = true;
-                    self.note = "Choose \"Reset all icons\" again to remove every change of every icon.".into();
-                }
-            }
+            21 => self.confirm_reset_all = true,
             30 => self.set_zoom(self.zoom + 0.1),
             31 => self.set_zoom(self.zoom - 0.1),
             32 => self.set_zoom(1.0),

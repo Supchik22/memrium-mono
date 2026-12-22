@@ -214,14 +214,42 @@ impl Composer {
             return;
         }
 
-        // the icon
-        let big = self.n() as f32;
-        let (bx, by) = (stage[0] + stage[2] / 2.0 - big / 2.0, stage[1] + if self.backdrop == 3 { 78.0 } else { 58.0 });
-        self.big_rect = [bx, by, big, big];
+        // the icon, under the controls; a picture in the middle of all the room between the toolbox, the hint and the looks
+        let canvas = self.canvas();
+        if self.is_picture() {
+            let (side, top, low) = (76.0, 96.0, if self.crop.is_some() { 64.0 } else { 72.0 + STRIP_H + 10.0 });
+            let room = [(stage[2] - 2.0 * side).max(80.0), (stage[3] - top - low).max(80.0)];
+            if room != self.room {
+                self.room = room;
+                self.version += 1;
+            }
+            let big = self.n() as f32;
+            let middle = [stage[0] + side + room[0] / 2.0, stage[1] + top + room[1] / 2.0];
+            let half = |k: usize| (canvas.frame[k] + canvas.frame[k + 2] / 2.0) * big;
+            self.big_rect = [(middle[0] - half(0)).round(), (middle[1] - half(1)).round(), big, big];
+        } else {
+            let big = self.n() as f32;
+            let top = if self.backdrop == 3 { 78.0 } else { 58.0 };
+            self.big_rect = [stage[0] + stage[2] / 2.0 - big / 2.0, stage[1] + top, big, big];
+        }
         let rect = self.big_rect;
+        let seen = canvas.within(rect);
         self.update_backdrop(rect);
         if let Some(s) = &self.shown {
-            ui.picture(rect, &s.big, [0.0, 0.0, s.img.width() as f32, s.img.height() as f32], 1.0);
+            let side = s.img.width() as f32;
+            ui.push_clip(stage);
+            ui.picture(seen, &s.big, canvas.within([0.0, 0.0, side, side]), 1.0);
+            ui.pop_clip();
+        }
+        if self.crop.is_some() {
+            self.draw_crop(ui, rect);
+            return;
+        }
+        if !canvas.is_whole() {
+            // where the picture ends, though it may be empty there
+            for e in [[seen[0] - 1.0, seen[1] - 1.0, seen[2] + 2.0, 1.0], [seen[0] - 1.0, seen[1] + seen[3], seen[2] + 2.0, 1.0], [seen[0] - 1.0, seen[1], 1.0, seen[3]], [seen[0] + seen[2], seen[1], 1.0, seen[3]]] {
+                ui.fill(e, 0.0, sc, 0.25);
+            }
         }
         self.vec.status.clear();
         self.vec.toolbox(ui, stage[0] + 14.0, stage[1] + 56.0);
@@ -240,10 +268,11 @@ impl Composer {
             let up = if self.vec.rulers && self.drawing() { 57.0 } else { 66.0 };
             ui.text_raw(stage[0] + 72.0, stage[1] + up, &status, 12.0, false, sc, 0.65, Align::Left);
         }
-        if let Some(sh) = &self.shown {
+        if let Some(sh) = self.shown.as_ref().filter(|_| !self.is_picture()) {
             // and smaller, as it is used
             // (the row of controls along the bottom of the stage keeps its place)
-            let room = stage[1] + stage[3] - (by + big) - 30.0 - 50.0 - STRIP_H;
+            let bottom = seen[1] + seen[3];
+            let room = stage[1] + stage[3] - bottom - 30.0 - 50.0 - STRIP_H;
             let sizes: Vec<&(u32, Arc<Pic>)> = sh.small.iter().filter(|(n, _)| *n as f32 <= room.max(40.0)).collect();
             if !sizes.is_empty() {
                 let total: f32 = sizes.iter().map(|(n, _)| *n as f32 + 24.0).sum::<f32>() - 24.0;
@@ -251,12 +280,12 @@ impl Composer {
                 let row_h = sizes[0].0 as f32;
                 for (n, pic) in sizes {
                     let f = *n as f32;
-                    ui.picture([sx, by + big + 20.0 + (row_h - f) / 2.0, f, f], pic, [0.0, 0.0, pic.w as f32, pic.h as f32], 1.0);
+                    ui.picture([sx, bottom + 20.0 + (row_h - f) / 2.0, f, f], pic, [0.0, 0.0, pic.w as f32, pic.h as f32], 1.0);
                     sx += f + 24.0;
                 }
             }
         } else if self.doc.is_none() {
-            ui.text(stage[0] + stage[2] / 2.0, by + big / 2.0, "Pick an icon in the Icons tab", 13.0, false, sc, 0.6, Align::Center);
+            ui.text(stage[0] + stage[2] / 2.0, rect[1] + rect[3] / 2.0, "Pick an icon in the Icons tab", 13.0, false, sc, 0.6, Align::Center);
         }
         if self.doc.is_some() {
             self.draw_strip(ui, stage, sc);
@@ -283,12 +312,20 @@ impl Composer {
         let win = self.win;
         let src = Self::wall_src(pic, *aspect, win);
         let k = src[2] / win[2];
-        let crop = [
-            (src[0] + (rect[0] - win[0]) * k).round().max(0.0) as u32,
-            (src[1] + (rect[1] - win[1]) * k).round().max(0.0) as u32,
-            (rect[2] * k).round().max(1.0) as u32,
-            (rect[3] * k).round().max(1.0) as u32,
-        ];
+        let at = [(src[0] + (rect[0] - win[0]) * k).round(), (src[1] + (rect[1] - win[1]) * k).round()];
+        let size = [(rect[2] * k).round().max(1.0), (rect[3] * k).round().max(1.0)];
+        // (the square around a cropped picture can reach out of the window: there the edge of the photo goes on)
+        if at[0] < 0.0 || at[1] < 0.0 || at[0] + size[0] > img.width() as f32 || at[1] + size[1] > img.height() as f32 {
+            let (mw, mh) = (img.width().checked_sub(1)? as f32, img.height().checked_sub(1)? as f32);
+            let step = [size[0] / n as f32, size[1] / n as f32];
+            return Some(Arc::new(image::RgbaImage::from_fn(n, n, |x, y| {
+                let p = [at[0] + (x as f32 + 0.5) * step[0], at[1] + (y as f32 + 0.5) * step[1]];
+                let mut p = *img.get_pixel(p[0].clamp(0.0, mw) as u32, p[1].clamp(0.0, mh) as u32);
+                p[3] = 255;
+                p
+            })));
+        }
+        let crop = [at[0], at[1], size[0], size[1]].map(|v| v as u32);
         let (w, h) = (crop[2].min(img.width().saturating_sub(crop[0])), crop[3].min(img.height().saturating_sub(crop[1])));
         if w == 0 || h == 0 {
             return None;
@@ -412,11 +449,12 @@ impl Composer {
         let total = 7.0 * l + 6.0 * gap;
         let x0 = stage[0] + stage[2] / 2.0 - total / 2.0;
         let y = stage[1] + stage[3] - 50.0 - 22.0 - l;
-        if x0 < stage[0] + 8.0 || y < self.big_rect[1] + self.big_rect[3] + 8.0 {
+        if x0 < stage[0] + 8.0 || y < self.canvas().within(self.big_rect).iter().skip(1).step_by(2).sum::<f32>() + 8.0 {
             return;
         }
         let cells: Vec<[f32; 4]> = (0..7).map(|k| [x0 + k as f32 * (l + gap), y, l, l]).collect();
-        self.update_grid_behind(&cells);
+        let canvas = self.canvas();
+        self.update_grid_behind(&cells.iter().map(|c| canvas.around(*c)).collect::<Vec<_>>());
         self.grid_rects.clear();
         let pics = self.grid.as_ref().map(|g| g.1.clone()).unwrap_or_default();
         let mut chosen = None;
@@ -431,7 +469,7 @@ impl Composer {
                 ui.fill(hit, 12.0, sc, 0.07);
             }
             if let Some((_, pic)) = pics.iter().find(|(lk, _)| lk == look) {
-                ui.picture(r, pic, [0.0, 0.0, GRID_N as f32, GRID_N as f32], 1.0);
+                ui.picture(canvas.within(canvas.around(r)), pic, canvas.within([0.0, 0.0, GRID_N as f32, GRID_N as f32]), 1.0);
             }
             ui.text(r[0] + r[2] / 2.0, r[1] + r[3] + 14.0, grid_label(*look), 10.5, *look == (self.look, self.by_icon && self.look == Appearance::TintedLight), sc, 0.8, Align::Center);
             if hov {
@@ -456,7 +494,8 @@ impl Composer {
         let gap_x = ((stage[2] - 4.0 * cell) / 5.0).max(8.0);
         let top = stage[1] + 56.0 + (avail_h - 2.0 * (cell + 36.0)).max(0.0) / 2.0;
         let cells: Vec<[f32; 4]> = (0..7).map(|k| [stage[0] + gap_x + (k % 4) as f32 * (cell + gap_x), top + (k / 4) as f32 * (cell + 36.0), cell, cell]).collect();
-        self.update_grid_behind(&cells);
+        let canvas = self.canvas();
+        self.update_grid_behind(&cells.iter().map(|c| canvas.around(*c)).collect::<Vec<_>>());
         let Some((_, pics)) = self.grid.clone() else {
             ui.text(stage[0] + stage[2] / 2.0, stage[1] + stage[3] / 2.0, "Drawing the looks…", 13.0, false, sc, 0.6, Align::Center);
             return;
@@ -473,7 +512,7 @@ impl Composer {
                 ui.fill([r[0] - 8.0, r[1] - 8.0, r[2] + 16.0, r[3] + 40.0], 14.0, sc, 0.07);
             }
             if let Some((_, pic)) = pics.iter().find(|(l, _)| l == look) {
-                ui.picture(r, pic, [0.0, 0.0, GRID_N as f32, GRID_N as f32], 1.0);
+                ui.picture(canvas.within(canvas.around(r)), pic, canvas.within([0.0, 0.0, GRID_N as f32, GRID_N as f32]), 1.0);
             }
             ui.text(r[0] + r[2] / 2.0, r[1] + r[3] + 22.0, grid_label(*look), 13.0, true, sc, 0.9, Align::Center);
             if hov {
@@ -581,9 +620,11 @@ impl Composer {
         let eyedrop = self.picker.as_ref().is_some_and(|p| p.eyedrop);
         let Some(doc) = self.doc.clone() else { return };
         let accent = ui.accent;
+        // (what is out of the frame is not seen, and not picked)
+        let seen = doc.canvas.within(rect);
 
         // moving or scaling what is being dragged
-        let fit = iconrender::plate_fit();
+        let fit = iconrender::fit_of(doc.context);
         if let Some(CanvasDrag { id, from, turn: Some(t0), .. }) = self.cdrag.as_ref().map(|c| CanvasDrag { others: Vec::new(), ..*c }) {
             if ui.held {
                 if let Some(mut s) = self.solid_of(id) {
@@ -674,10 +715,10 @@ impl Composer {
         let over_handle = handles.iter().any(|h| (ui.mouse[0] - h[0]).abs() < 9.0 && (ui.mouse[1] - h[1]).abs() < 9.0);
         if over_handle {
             ui.want_cursor(Cursor::ResizeNwse);
-        } else if inside(ui.mouse, rect) {
+        } else if inside(ui.mouse, seen) {
             ui.want_cursor(Cursor::Pointer);
         }
-        if ui.click && (inside(ui.mouse, rect) || over_handle) {
+        if ui.click && (inside(ui.mouse, seen) || over_handle) {
             if over_handle {
                 if let Some(Sel::Node(id)) = self.sel {
                     if let Some(p) = self.props_of(id) {
@@ -737,7 +778,7 @@ impl Composer {
         let m = ui.mouse;
         let rect = self.big_rect;
         let found = self.shown.as_ref().and_then(|s| {
-            if !inside(m, rect) {
+            if !inside(m, self.canvas().within(rect)) {
                 return None;
             }
             let x = (((m[0] - rect[0]) / rect[2]) * s.img.width() as f32) as u32;

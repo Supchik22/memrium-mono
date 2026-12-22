@@ -44,7 +44,15 @@ impl Composer {
     /// The document changed.
     /// The size in pixels of the icon drawn on the stage.
     pub(super) fn n(&self) -> u32 {
-        ((BIG as f32 * self.zoom).round() as u32).clamp(160, 640)
+        // (of a picture with a frame it is the square the frame is cut of: that is what is drawn, and what the tools reach)
+        let f = self.canvas().frame;
+        if self.is_picture() {
+            // (as big as the stage has room for)
+            let side = (self.room[0] / f[2]).min(self.room[1] / f[3]) * self.zoom;
+            return side.clamp(80.0, 1600.0).round() as u32;
+        }
+        let shown = (BIG as f32 * self.zoom).clamp(160.0, 640.0);
+        (shown / f[2].max(f[3])).min(1600.0).round() as u32
     }
 
     /// The pixels of the picture on the stage: the icon is drawn as big as the screen shows it, never stretched
@@ -64,7 +72,7 @@ impl Composer {
                     if self.drafting {
                         self.stop.now();
                     }
-                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting, draft: self.drafting });
+                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting && !self.is_picture(), draft: self.drafting });
                 }
                 None => {
                     let mut r = Renderer::new();
@@ -75,7 +83,7 @@ impl Composer {
                     r.draft = self.drafting;
                     let img = r.render(&doc, self.look, self.n_px());
                     r.backdrop = None;
-                    let small = if self.drafting { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
+                    let small = if self.drafting || self.is_picture() { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
                     self.accept(Done::One { version: self.version, look: self.look, big: pic_of(&img), img, small });
                 }
             }

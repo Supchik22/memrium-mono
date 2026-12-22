@@ -10,7 +10,8 @@ It was called Memrium Icons until then. Icons stay one of the things it does wel
   (`Home::File`), or is a draft (`Home::Draft`, kept in `icons-drafts/` until Save As). Only library documents reach the icon theme.
 - **In:** `.sommerso`, `.memicon`, Apple `.icon` folders, SVG (as its shapes), PNG, JPEG, WebP, GIF, BMP, TIFF, ICO (as a picture layer, turned
   as the camera says, at most 2048 pixels a side). Open, Place, drop onto the window, a path on the command line.
-- **Out:** PNG, WebP (lossless), JPEG, ICO, ICNS; 64 to 2048 pixels; one look or all; `--export <in> <out> [pixels]` without a window.
+- **Out:** PNG, WebP (lossless), JPEG, ICO, ICNS; 64 to 2048 pixels or the picture's own size;
+  one look or all; `--export <in> <out> [pixels]` without a window (up to 8192).
 - **Dialogs without the desktop:** `chebrium::filedialog` asks Memrium Files, else the XDG portal.
 
 ## The format
@@ -65,7 +66,11 @@ Steps 1 to 3 of the engine come before the canvas and the adjustments, which cha
 
 
 1. Name (Sommerso), format and converter: done. Left: moving the library, a preview in the file, a thumbnailer for other desktops.
-2. A canvas of any size (now it is a 512 square), rulers and guides in pixels, zoom and pan over the whole picture, crop.
+2. A canvas of any size, crop, rulers in pixels: done 2026-12-22. The engine still draws a square; `Canvas` says which part of it is
+   the picture (`frame`) and how many pixels that has (`size`), so a crop loses nothing. A photo opens at its own size and goes out
+   pixel for pixel (it used to get an icon's border and was blurred). Icons of the library stay squares. A file that is no plain
+   square is version 2 of the format. Left: panning over a picture zoomed in, guides kept in the file, photos of more than 2048
+   pixels a side (now made smaller when they are opened), and a drawn square of more than 4096 is stretched.
 3. Adjustments as layers, nothing overwritten: exposure, contrast, highlights and shadows, white balance, saturation, curves,
    sharpness, blur, grain, with a histogram. On the card, through Biformis, with the same code on the processor.
 4. Masks: painted, gradient, from a shape; selections; cutting out an object (`memrium-vision` has it).

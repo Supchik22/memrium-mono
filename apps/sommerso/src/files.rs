@@ -3,7 +3,7 @@
 
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, RgbaImage};
-use memrium_core::icondoc::{self, Appearance, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
+use memrium_core::icondoc::{self, Appearance, Canvas, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
 use memrium_core::iconrender::{self, load_tune, Renderer};
 use std::path::{Path, PathBuf};
 
@@ -69,6 +69,11 @@ pub fn stem(p: &Path) -> String {
 
 /// The nodes of a picture file: the shapes of an SVG, or one layer holding the picture.
 pub fn picture_nodes(path: &Path) -> Result<Vec<Node>, String> {
+    picture(path).map(|p| p.0)
+}
+
+/// Those nodes, and the canvas as big as the picture (a drawing has no pixels, and is in the square).
+fn picture(path: &Path) -> Result<(Vec<Node>, Canvas), String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > MOST {
         return Err("the file is too big".into());
@@ -76,15 +81,15 @@ pub fn picture_nodes(path: &Path) -> Result<Vec<Node>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if has_extension(path, &["svg"]) {
         let text = String::from_utf8(bytes).map_err(|_| "this is not an SVG picture")?;
-        return iconrender::import_svg(&stem(path), &text).map(|d| d.nodes).map_err(String::from);
+        return iconrender::import_svg(&stem(path), &text).map(|d| (d.nodes, Canvas::WHOLE)).map_err(String::from);
     }
-    let svg = picture_svg(&bytes)?;
-    Ok(vec![Node { id: 1, name: stem(path), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }])
+    let (svg, canvas) = picture_svg(&bytes)?;
+    Ok((vec![Node { id: 1, name: stem(path), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }], canvas))
 }
 
 /// A layer that is a picture: the whole picture inside the canvas, the right way up. A file that can be kept as it is is
-/// not packed again, so nothing of it is lost.
-fn picture_svg(bytes: &[u8]) -> Result<String, String> {
+/// not packed again, so nothing of it is lost. With the canvas that is just that picture.
+fn picture_svg(bytes: &[u8]) -> Result<(String, Canvas), String> {
     let err = |e: image::ImageError| format!("the picture cannot be read: {e}");
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format();
@@ -114,14 +119,13 @@ fn picture_svg(bytes: &[u8]) -> Result<String, String> {
             ("image/png", out, img.width(), img.height())
         }
     };
-    let k = 512.0 / w.max(h) as f32;
-    let (dw, dh) = (w as f32 * k, h as f32 * k);
-    Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 512 512\"><image x=\"{}\" y=\"{}\" width=\"{dw}\" height=\"{dh}\" xlink:href=\"data:{mime};base64,{}\"/></svg>",
-        (512.0 - dw) / 2.0,
-        (512.0 - dh) / 2.0,
+    let canvas = Canvas::of(w, h);
+    let [x, y, dw, dh] = canvas.frame.map(|v| v * 512.0);
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 512 512\"><image x=\"{x}\" y=\"{y}\" width=\"{dw}\" height=\"{dh}\" xlink:href=\"data:{mime};base64,{}\"/></svg>",
         memrium_core::sommerso::to_base64(&data)
-    ))
+    );
+    Ok((svg, canvas))
 }
 
 /// The nodes with ids of their own in `doc`, put on top of what is there; the ids of the new outermost ones.
@@ -140,8 +144,9 @@ pub fn place(doc: &mut IconDoc, mut nodes: Vec<Node>) -> Vec<u32> {
 
 /// A new document made of a picture. It has no plate and no border: it looks like the picture until something is changed.
 pub fn picture_document(path: &Path) -> Result<IconDoc, String> {
-    let nodes = picture_nodes(path)?;
+    let (nodes, canvas) = picture(path)?;
     let mut d = IconDoc::new(&free_name(&stem(path)));
+    d.canvas = canvas;
     d.margin = 0.0;
     d.context = IconContext::Picture;
     place(&mut d, nodes);
@@ -193,6 +198,11 @@ impl Format {
 
 pub const SIZES: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 
+/// The size a document is written in when nobody says: a picture's own, for an icon 1024.
+pub fn own_size(doc: &IconDoc) -> u32 {
+    if doc.context == IconContext::Picture && doc.canvas != Canvas::WHOLE { doc.canvas.size[0].max(doc.canvas.size[1]) } else { 1024 }
+}
+
 /// What the Export window asks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Export {
@@ -219,18 +229,30 @@ pub fn with_extension(path: &Path, f: Format) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The picture in the middle of a square of `n` pixels, for the formats that hold icons.
+fn square(r: &mut Renderer, doc: &IconDoc, look: Appearance, n: u32) -> RgbaImage {
+    let img = r.render_canvas(doc, look, n);
+    if img.dimensions() == (n, n) {
+        return img;
+    }
+    let mut out = RgbaImage::new(n, n);
+    let at = |v: u32| ((n - v) / 2) as i64;
+    image::imageops::replace(&mut out, &img, at(img.width()), at(img.height()));
+    out
+}
+
 /// The document in one look, as the bytes of a file.
 pub fn encode(r: &mut Renderer, doc: &IconDoc, look: Appearance, e: &Export) -> Result<Vec<u8>, String> {
     let err = |e: image::ImageError| e.to_string();
     let mut out = Vec::new();
     match e.format {
-        Format::Png => out = png(&r.render(doc, look, e.size))?,
+        Format::Png => out = png(&r.render_canvas(doc, look, e.size))?,
         Format::WebP => {
-            let img = r.render(doc, look, e.size);
+            let img = r.render_canvas(doc, look, e.size);
             image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(&img, img.width(), img.height(), ExtendedColorType::Rgba8).map_err(err)?;
         }
         Format::Jpeg => {
-            let img = r.render(doc, look, e.size);
+            let img = r.render_canvas(doc, look, e.size);
             let rgb = image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
                 let p = img.get_pixel(x, y);
                 image::Rgb([0, 1, 2].map(|i| ((p[i] as u32 * p[3] as u32 + 255 * (255 - p[3] as u32) + 127) / 255) as u8))
@@ -240,7 +262,7 @@ pub fn encode(r: &mut Renderer, doc: &IconDoc, look: Appearance, e: &Export) -> 
         Format::Ico => {
             let mut frames = Vec::new();
             for n in [16, 24, 32, 48, 64, 128, 256] {
-                frames.push(IcoFrame::as_png(&r.render(doc, look, n), n, n, ExtendedColorType::Rgba8).map_err(err)?);
+                frames.push(IcoFrame::as_png(&square(r, doc, look, n), n, n, ExtendedColorType::Rgba8).map_err(err)?);
             }
             IcoEncoder::new(&mut out).encode_images(&frames).map_err(err)?;
         }
@@ -248,7 +270,7 @@ pub fn encode(r: &mut Renderer, doc: &IconDoc, look: Appearance, e: &Export) -> 
             let mut body = Vec::new();
             // (the type of each entry says its size; those with an @2x name are the same picture for a dense screen)
             for (kinds, n) in [(&[b"icp4"][..], 16), (&[b"icp5", b"ic11"], 32), (&[b"ic12"], 64), (&[b"ic07"], 128), (&[b"ic08", b"ic13"], 256), (&[b"ic09", b"ic14"], 512), (&[b"ic10"], 1024)] {
-                let png = png(&r.render(doc, look, n))?;
+                let png = png(&square(r, doc, look, n))?;
                 for kind in kinds {
                     body.extend_from_slice(*kind);
                     body.extend_from_slice(&(png.len() as u32 + 8).to_be_bytes());
@@ -294,11 +316,11 @@ pub fn export_command(args: &[String]) -> Result<(), String> {
     let [from, to, rest @ ..] = args else { return Err("usage: --export <document or picture> <file.png|webp|jpg|ico|icns> [pixels]".into()) };
     let (from, to) = (Path::new(from), Path::new(to));
     let format = Format::of(to).ok_or("the name must end in .png, .webp, .jpg, .ico or .icns")?;
-    let size = match rest.first() {
-        None => 1024,
-        Some(s) => s.parse().ok().filter(|n| (16..=2048).contains(n)).ok_or("the size is 16 to 2048 pixels")?,
-    };
     let doc = read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    let size = match rest.first() {
+        None => own_size(&doc),
+        Some(s) => s.parse().ok().filter(|n| (16..=Canvas::MOST).contains(n)).ok_or("the size is 16 to 8192 pixels")?,
+    };
     let mut r = Renderer::new();
     r.tune = load_tune();
     write(to, &encode(&mut r, &doc, Appearance::Default, &Export { format, size, all_looks: false })?)
@@ -315,7 +337,7 @@ mod tests {
         let mut doc = IconDoc::new("photo");
         doc.margin = 0.0;
         doc.context = IconContext::Picture;
-        let svg = picture_svg(&png(&photo).unwrap()).unwrap();
+        let (svg, _) = picture_svg(&png(&photo).unwrap()).unwrap();
         place(&mut doc, vec![Node { id: 1, name: "photo".into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }]);
         let mut r = Renderer::new();
         r.tune = iconrender::GlassTune::default();
@@ -344,6 +366,35 @@ mod tests {
             assert!(p[0] > 190 && p[2] < 70, "{format:?} {p:?}");
             assert_eq!(back.get_pixel(back.width() / 2, 1)[3] == 0, format != Format::Jpeg, "{format:?}");
         }
+    }
+
+    #[test]
+    fn a_photo_goes_out_as_it_came_in_and_a_crop_is_a_part_of_it() {
+        // (odd sides, and no two pixels alike: half a pixel off would show)
+        let photo = RgbaImage::from_fn(301, 180, |x, y| image::Rgba([(x * 200 / 301) as u8, (y * 255 / 180) as u8, ((x / 7 + y / 5) % 2 * 200) as u8, 255]));
+        let path = std::env::temp_dir().join(format!("sommerso-photo-{}.png", std::process::id()));
+        photo.save(&path).unwrap();
+        let mut doc = picture_document(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((doc.canvas.size, own_size(&doc)), ([301, 180], 301));
+        let mut r = Renderer::new();
+        let far = |a: &RgbaImage, b: &RgbaImage| a.pixels().zip(b.pixels()).flat_map(|(p, q)| (0..4).map(move |i| p[i].abs_diff(q[i]))).max().unwrap();
+        let out = r.render_canvas(&doc, Appearance::Default, 301);
+        assert_eq!(out.dimensions(), (301, 180));
+        assert!(far(&out, &photo) <= 1, "off by {}", far(&out, &photo));
+
+        let side = doc.canvas.side();
+        assert_eq!(side, 301.0);
+        let top = doc.canvas.frame[1] * side;
+        doc.canvas = Canvas::framed([50.0 / side, (top + 20.0) / side, 121.0 / side, 80.0 / side], side);
+        assert_eq!((doc.canvas.size, doc.canvas.side().round()), ([121, 80], 301.0));
+        let out = r.render_canvas(&doc, Appearance::Default, 121);
+        let part = image::imageops::crop_imm(&photo, 50, 20, 121, 80).to_image();
+        assert_eq!(out.dimensions(), (121, 80));
+        assert!(far(&out, &part) <= 1, "off by {}", far(&out, &part));
+        // an icon file is square whatever the picture is
+        let ico = encode(&mut r, &doc, Appearance::Default, &Export { format: Format::Ico, size: 0, all_looks: false }).unwrap();
+        assert_eq!(image::load_from_memory(&ico).unwrap().to_rgba8().dimensions(), (256, 256));
     }
 
     #[test]

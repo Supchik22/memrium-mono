@@ -1237,3 +1237,100 @@ fn pictures_of_the_pages() {
     r.app.spray.on = true;
     shot(&mut r, "solid");
 }
+
+#[test]
+fn a_frame_is_pulled_by_its_sides_and_keeps_its_shape() {
+    use super::crop::{pulled, shaped};
+    let near = |a: [f32; 4], b: [f32; 4]| assert!(a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1e-5), "{a:?} {b:?}");
+    let f = [0.2, 0.2, 0.4, 0.2];
+    near(pulled(f, [0, 0], [9.0, -9.0], None), [0.6, 0.0, 0.4, 0.2]);
+    near(pulled(f, [1, 0], [0.1, 0.5], None), [0.2, 0.2, 0.5, 0.2]);
+    near(pulled(f, [-1, -1], [-0.1, 0.1], None), [0.1, 0.3, 0.5, 0.1]);
+    near(pulled(f, [-1, 1], [-0.1, 0.0], Some(2.0)), [0.1, 0.2, 0.5, 0.25]);
+    near(shaped(f, 1.0), [0.3, 0.2, 0.2, 0.2]);
+    // wherever it is pulled to, it stays inside, is of some size and has its shape
+    for ratio in [None, Some(1.0), Some(16.0 / 9.0), Some(0.5)] {
+        let start = ratio.map_or(f, |k| shaped(f, k));
+        for hold in (0..9).map(|i| [i % 3 - 1, i / 3 - 1]) {
+            for by in (0..49).map(|i| [(i % 7 - 3) as f32 * 0.4, (i / 7 - 3) as f32 * 0.4]) {
+                let [x, y, w, h] = pulled(start, hold, by, ratio);
+                assert!(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w < 1.0 + 1e-5 && y + h < 1.0 + 1e-5, "{hold:?} {by:?} {ratio:?}");
+                assert!(ratio.is_none_or(|k| (w / h - k).abs() < 1e-3), "{hold:?} {by:?} {ratio:?}: {w} by {h}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_photo_is_cropped_with_the_mouse_and_can_be_made_whole_again() {
+    let mut r = Rig::new();
+    r.app.start_crop();
+    assert!(r.app.crop.is_none() && r.app.note.contains("square"), "an icon of the library is a square");
+    let path = std::env::temp_dir().join(format!("sommerso-crop-{}.png", std::process::id()));
+    image::RgbaImage::from_fn(600, 400, |x, y| image::Rgba(if x < 300 { [210, (y / 2) as u8, 40, 255] } else { [30, 90, (y / 2) as u8 + 50, 255] })).save(&path).unwrap();
+    r.app.open_file(&path);
+    std::fs::remove_file(&path).unwrap();
+    r.frame();
+    let whole = r.app.doc.as_ref().unwrap().canvas;
+    assert_eq!(whole.size, [600, 400]);
+    let shot = |r: &mut Rig, name: &str| {
+        if let Ok(dir) = std::env::var("CROP") {
+            (0..25).for_each(|_| r.frame());
+            std::env::set_var("TMP_SHOT", format!("{dir}/{name}.png"));
+            r.frame();
+            std::env::remove_var("TMP_SHOT");
+        }
+    };
+    shot(&mut r, "open");
+    let drag = |r: &mut Rig, from: [f32; 2], to: [f32; 2]| {
+        r.state.pointer_move(from);
+        r.frame();
+        r.state.pointer_down(from);
+        r.frame();
+        r.state.pointer_move(to);
+        r.frame();
+        r.state.pointer_up();
+        r.frame();
+    };
+    // the left edge to the middle: the right half is left
+    r.app.start_crop();
+    r.frame();
+    let b = r.app.big_rect;
+    drag(&mut r, [b[0], b[1] + b[3] / 2.0], [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]);
+    shot(&mut r, "cropping");
+    assert!(r.app.doc.as_ref().unwrap().canvas == whole, "nothing is changed before it is kept");
+    r.key(Keysym::Return, "", false);
+    let half = r.app.doc.as_ref().unwrap().canvas;
+    assert_eq!((half.size, r.app.crop.is_none()), ([300, 400], true));
+    shot(&mut r, "cropped");
+    let mut draw = Renderer::new();
+    let out = draw.render_canvas(r.app.doc.as_ref().unwrap(), Appearance::Default, 400);
+    assert_eq!(out.dimensions(), (300, 400));
+    assert!(out.pixels().all(|p| p[0] < 60), "nothing of the left half");
+    // a click on the stage picks what is under it there
+    let seen = half.within(r.app.big_rect);
+    r.click([seen[0] + seen[2] / 2.0, seen[1] + seen[3] / 2.0]);
+    assert!(matches!(r.app.sel, Some(Sel::Node(_))));
+    // given up, it is as it was; Undo takes the crop back
+    r.app.start_crop();
+    r.frame();
+    drag(&mut r, [seen[0] + 40.0, seen[1] + 60.0], [seen[0] + 60.0, seen[1] + 90.0]);
+    r.key(Keysym::Escape, "", false);
+    assert_eq!(r.app.doc.as_ref().unwrap().canvas, half);
+    r.app.undo_step();
+    assert_eq!(r.app.doc.as_ref().unwrap().canvas, whole);
+    r.app.new_picture([1500, 500]);
+    r.frame();
+    shot(&mut r, "new");
+    assert_eq!(r.app.doc.as_ref().unwrap().canvas.pixels(1500), [1500, 500]);
+    // drawn with the mouse, the shape is where it was drawn, in the picture's own pixels
+    let seen = r.app.canvas().within(r.app.big_rect);
+    let at = |x: f32, y: f32| [seen[0] + seen[2] * x, seen[1] + seen[3] * y];
+    r.app.vec.snap = false;
+    r.app.vec.smart = false;
+    drag(&mut r, at(0.25, 0.25), at(0.5, 0.75));
+    shot(&mut r, "drawn");
+    let out = draw.render_canvas(r.app.doc.as_ref().unwrap(), Appearance::Default, 1500);
+    assert_eq!(out.dimensions(), (1500, 500));
+    assert!(out.get_pixel(560, 250)[3] > 200 && out.get_pixel(350, 250)[3] == 0 && out.get_pixel(780, 250)[3] == 0 && out.get_pixel(560, 80)[3] == 0);
+}

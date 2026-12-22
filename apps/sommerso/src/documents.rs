@@ -152,6 +152,15 @@ impl Composer {
         self.ask(Ask::SaveAs, dialog);
     }
 
+    /// The Export window, with the picture's own size chosen.
+    pub(super) fn start_export(&mut self) {
+        let Some(d) = &self.doc else { return };
+        if d.context == IconContext::Picture {
+            self.export.size = files::own_size(d);
+        }
+        self.exporting = true;
+    }
+
     /// The Export window was answered: ask where to.
     pub(super) fn ask_export(&mut self) {
         let Some(d) = &self.doc else { return };
@@ -328,6 +337,7 @@ impl Composer {
 
     /// Another document is open: nothing of the last one stays.
     pub(super) fn fresh(&mut self) {
+        self.crop = None;
         self.sel = None;
         self.also.clear();
         self.collapsed.clear();

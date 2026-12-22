@@ -103,6 +103,7 @@ pub(super) enum Act {
     Open(String),
     AllLinks,
     Export,
+    Crop,
     Original,
     ResetAll,
 }
@@ -193,7 +194,7 @@ fn text_row<'a>(title: &str, key: &'a str, hint: String, at: impl Fn(&mut Edit) 
 }
 
 /// A button with a sign, and what it does (`on`: it is lit).
-fn act_button<'a>(glyph: &'a str, text: &'a str, on: bool, act: impl Fn(&mut Edit) + 'a) -> Row<'a> {
+pub(super) fn act_button<'a>(glyph: &'a str, text: &'a str, on: bool, act: impl Fn(&mut Edit) + 'a) -> Row<'a> {
     let button = move |ui: &mut Ui<'_>, r: [f32; 4], e: &mut Edit| {
         if ui.icon_button(r, glyph, text, on) {
             act(e);

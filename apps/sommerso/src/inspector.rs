@@ -207,6 +207,9 @@ impl Composer {
                 page.extend(self.document_parts(doc));
             }
             None => {
+                if self.home() != Home::Library {
+                    page.push(crop::canvas_part(&doc.canvas));
+                }
                 page.push(part(vec![layout::note("Click a layer on the icon or in the list."), layout::note("Click the plate to change its shape and colour.")]));
                 page.extend(self.document_parts(doc));
             }
@@ -237,6 +240,11 @@ impl Composer {
     }
 
     fn document_parts<'a>(&self, doc: &IconDoc) -> Vec<Node<'a, Edit>> {
+        if self.is_picture() {
+            // (no icon: the shell and the theme have nothing to do with it)
+            let export = act_button("image", "Export…", false, |e| e.acts.push(Act::Export));
+            return vec![self.look_part(doc), tint_part(doc), layout::row(vec![export])];
+        }
         [Some(self.look_part(doc)), Some(tint_part(doc)), self.links_part(doc), Some(icon_part())].into_iter().flatten().collect()
     }
 
@@ -315,7 +323,8 @@ impl Composer {
                 Act::Unique => self.make_unique(look),
                 Act::Open(name) => self.open(&name),
                 Act::AllLinks => self.links_all = !self.links_all,
-                Act::Export => self.exporting = true,
+                Act::Export => self.start_export(),
+                Act::Crop => self.start_crop(),
                 Act::Original => self.reset_current(),
                 Act::ResetAll => self.confirm_reset_all = true,
                 Act::PutInside(_) | Act::TakeOut => {}

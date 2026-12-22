@@ -784,6 +784,8 @@ pub struct Editor {
     pub smart: bool,
     /// the rulers along the top and the left of the canvas, and the guides pulled out of them (true: a vertical line at x)
     pub rulers: bool,
+    /// a picture that is no icon: where it is in the window, and how big a pixel of it is there. The rulers are its
+    pub page: Option<([f32; 4], f32)>,
     guides: Vec<(bool, f32)>,
     guide_drag: Option<(bool, f32)>,
     clip: Vec<Shape>,
@@ -825,6 +827,7 @@ impl Editor {
             snap: false,
             smart: true,
             rulers: true,
+            page: None,
             guides: Vec::new(),
             guide_drag: None,
             clip: Vec::new(),
@@ -1650,7 +1653,10 @@ impl Editor {
 
     /// The rulers sit just outside the canvas: along its top (with the corner) and along its left side.
     fn ruler_rects(&self) -> ([f32; 4], [f32; 4]) {
-        let (a, b) = (self.to_screen([0.0, 0.0]), self.to_screen([SIZE, SIZE]));
+        let (a, b) = match self.page {
+            Some((r, _)) => ([r[0], r[1]], [r[0] + r[2], r[1] + r[3]]),
+            None => (self.to_screen([0.0, 0.0]), self.to_screen([SIZE, SIZE])),
+        };
         ([a[0] - RULER, a[1] - RULER, b[0] - a[0] + RULER, RULER], [a[0] - RULER, a[1], RULER, b[1] - a[1]])
     }
 
@@ -2168,7 +2174,7 @@ impl Editor {
         }
     }
 
-    /// The rulers: ticks every few canvas units (as many as the zoom allows), numbers at the long ones and the pointer
+    /// The rulers: ticks every few canvas units, or pixels of the picture (as many as the zoom allows), numbers at the long ones and the pointer
     /// marked.
     fn draw_rulers(&self, ui: &mut Ui<'_>) {
         let (ink, acc) = (ui.ink, ui.accent);
@@ -2176,27 +2182,41 @@ impl Editor {
         let t = RULER;
         ui.fill(top, 0.0, ink, 0.1);
         ui.fill(left, 0.0, ink, 0.1);
-        let (label, minor) = [(1.0, 1.0), (2.0, 1.0), (5.0, 1.0), (10.0, 2.0), (20.0, 5.0), (50.0, 10.0), (100.0, 20.0), (200.0, 50.0), (500.0, 100.0), (1000.0, 200.0)]
+        // (where it begins, how much of the window a unit takes, how many there are)
+        let (from, unit, long) = match self.page {
+            Some((r, unit)) => ([r[0], r[1]], unit, [r[2] / unit, r[3] / unit]),
+            None => (self.to_screen([0.0, 0.0]), self.zoom, [SIZE; 2]),
+        };
+        let (label, minor) = [(1.0, 1.0), (2.0, 1.0), (5.0, 1.0), (10.0, 2.0), (20.0, 5.0), (50.0, 10.0), (100.0, 20.0), (200.0, 50.0), (500.0, 100.0), (1000.0, 200.0), (2000.0, 500.0), (5000.0, 1000.0)]
             .into_iter()
-            .find(|(l, _)| l * self.zoom >= 56.0)
-            .unwrap_or((1000.0, 200.0));
-        let steps = (SIZE / minor).floor() as i32;
+            .find(|(l, _)| l * unit >= 56.0)
+            .unwrap_or((5000.0, 1000.0));
+        let steps = (long[0].max(long[1]) / minor + 1e-3).floor() as i32;
         for i in 0..=steps {
             let pos = i as f32 * minor;
-            let (sx, sy) = (self.to_screen([pos, 0.0])[0], self.to_screen([0.0, pos])[1]);
+            let (sx, sy) = (from[0] + pos * unit, from[1] + pos * unit);
+            let (across, down) = (pos <= long[0] + 0.5, pos <= long[1] + 0.5);
             let major = (pos / label - (pos / label).round()).abs() < 1e-4;
             let len = if major { t * 0.65 } else { t * 0.3 };
-            ui.fill([sx, top[1] + t - len, 1.0, len], 0.0, ink, 0.45);
-            chebrium::widgets::hline(ui, [left[0] + t - len, sy, len, 1.0]);
+            if across {
+                ui.fill([sx, top[1] + t - len, 1.0, len], 0.0, ink, 0.45);
+            }
+            if down {
+                chebrium::widgets::hline(ui, [left[0] + t - len, sy, len, 1.0]);
+            }
             if major {
                 let text = format!("{}", pos as i32);
-                ui.text(sx + 3.0, top[1] + 8.5, &text, 8.5, false, ink, 0.6, Align::Left);
-                ui.text(left[0] + 1.5, sy - 2.0, &text, 8.5, false, ink, 0.6, Align::Left);
+                // (a number that would stand past the end is left out)
+                if across && sx + 14.0 < top[0] + top[2] {
+                    ui.text(sx + 3.0, top[1] + 8.5, &text, 8.5, false, ink, 0.6, Align::Left);
+                }
+                if down {
+                    ui.text(left[0] + 1.5, sy - 2.0, &text, 8.5, false, ink, 0.6, Align::Left);
+                }
             }
         }
         let m = ui.mouse;
-        let c = self.to_canvas(m);
-        if (0.0..=SIZE).contains(&c[0]) && (0.0..=SIZE).contains(&c[1]) {
+        if inside(m, [from[0], from[1], long[0] * unit, long[1] * unit]) {
             ui.fill([m[0], top[1], 1.0, t], 0.0, acc, 0.9);
             ui.fill([left[0], m[1], t, 1.0], 0.0, acc, 0.9);
         }
@@ -2504,11 +2524,25 @@ impl Editor {
             section_icon(ui, x, f.y - 4.0, "move", "Geometry");
             f.skip(18.0);
             let mut v = [b[0], b[1], b[2] - b[0], b[3] - b[1]];
+            // (in a picture that is no icon they are its pixels, as on the rulers)
             let old = v;
-            f.slider(ui, "X", &mut v[0], -128.0, SIZE, "");
-            f.slider(ui, "Y", &mut v[1], -128.0, SIZE, "");
-            f.slider(ui, "Width", &mut v[2], 1.0, SIZE, "");
-            f.slider(ui, "Height", &mut v[3], 1.0, SIZE, "");
+            let (unit, at, name) = match self.page {
+                Some((r, pixel)) => {
+                    let o = self.to_screen([0.0, 0.0]);
+                    (self.zoom / pixel, [(o[0] - r[0]) / pixel, (o[1] - r[1]) / pixel], " px")
+                }
+                None => (1.0, [0.0; 2], ""),
+            };
+            for (i, title) in ["X", "Y", "Width", "Height"].into_iter().enumerate() {
+                let (from, least) = if i < 2 { (at[i], -128.0) } else { (0.0, 1.0) };
+                let shown = v[i] * unit + from;
+                let mut x = shown;
+                f.slider(ui, title, &mut x, least * unit + from, SIZE * unit + from, name);
+                // (left alone it stays to the last bit)
+                if x != shown {
+                    v[i] = (x - from) / unit;
+                }
+            }
             if v.iter().zip(old).any(|(a, b)| (a - b).abs() > 1e-3) {
                 self.set_box(v);
             }
