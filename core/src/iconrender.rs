@@ -2434,7 +2434,7 @@ fn write_index(out: &std::path::Path, source: &str) -> Result<(), String> {
     let each = || IconContext::THEMED.iter().flat_map(|c| THEME_SIZES.iter().map(move |s| (*c, *s)));
     let dirs = each().map(|(c, s)| format!("{s}x{s}/{}", c.dir())).collect::<Vec<_>>().join(",");
     let sections: String = each().map(|(c, s)| format!("[{s}x{s}/{}]\nContext={}\nSize={s}\nType=Fixed\n\n", c.dir(), c.theme_context())).collect();
-    let index = format!("[Icon Theme]\nName={name}\nComment=Application icons made with Memrium Icons\nInherits={source},hicolor\n\nDirectories={dirs}\n\n{sections}");
+    let index = format!("[Icon Theme]\nName={name}\nComment=Application icons made with Sommerso\nInherits={source},hicolor\n\nDirectories={dirs}\n\n{sections}");
     let path = out.join("index.theme");
     if std::fs::read(&path).is_ok_and(|have| have == index.as_bytes()) {
         return Ok(());

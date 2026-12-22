@@ -2173,13 +2173,13 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
     let mut f = Form::new(x, y + 92.0, cw, 46.0);
     let accent = ctx.theme.accent;
     let icons = &mut ctx.theme.icons;
-    // two kinds of icons: the simple ones of a pack on the shell's plate, and ours (made in Memrium Icons)
+    // two kinds of icons: the simple ones of a pack on the shell's plate, and ours (made in Sommerso)
     ui.section(x, f.y - 6.0, "ICONS");
     f.skip(14.0);
     let own_ready = crate::iconrender::theme_dir().join("index.theme").is_file();
     let is_own = icons.is_own();
     let half = (cw - 10.0) / 2.0;
-    for (i, (glyph, title, sub)) in [("layers", "Simple, with a plate", "A pack's icons on the shell's plate"), ("sparkles", "Ours", "Made in Memrium Icons, each with its own plate")].iter().enumerate() {
+    for (i, (glyph, title, sub)) in [("layers", "Simple, with a plate", "A pack's icons on the shell's plate"), ("sparkles", "Ours", "Made in Sommerso, each with its own plate")].iter().enumerate() {
         if i == 1 && !SHOW_OWN_ICONS {
             continue;
         }
@@ -2199,7 +2199,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
         let a = if usable { 1.0 } else { 0.4 };
         ui.glyph(r[0] + 26.0, r[1] + 32.0, 22.0, glyph, ui.ink, 0.8 * a);
         ui.text_raw(r[0] + 50.0, r[1] + 28.0, title, 13.5, true, ui.ink, 0.95 * a, Align::Left);
-        let sub = if usable { sub } else { "Build the icons in Memrium Icons first" };
+        let sub = if usable { sub } else { "Build the icons in Sommerso first" };
         ui.text_raw(r[0] + 50.0, r[1] + 47.0, sub, 11.0, false, ui.ink, 0.6 * a, Align::Left);
         if ui.click && hov && !selected {
             icons.use_own(i == 1);

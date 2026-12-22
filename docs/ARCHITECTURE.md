@@ -132,7 +132,7 @@ own tools (`memrium_portal`, `memrium_kdetheme`, `memrium_themecheck`) use `memr
 | `memrium_endorphin` | media player (libmpv) and music library | — |
 | `memrium_myelin` | Markdown notes, phone sync | — |
 | `memrium_web` | browser (WPE WebKit, `memrium_web_engine`) | — |
-| `memrium_icons` | icon composer, builds the icon theme | `iconrender`, `icondoc`, `solid`, `svgedit`, `colour`, `appleicon`, `apps`, `wallpapers` |
+| `sommerso` | icon composer, builds the icon theme | `iconrender`, `icondoc`, `solid`, `svgedit`, `colour`, `appleicon`, `apps`, `wallpapers` |
 | `memrium_packages` | nixpkgs / Flathub / flakes browser | `apps`, `mimeapps` |
 | `memrium_monitor` | processes and load | `sysmon`, `gpu`, `fsops`, `apps` |
 | `memrium_blink` | camera (V4L2 / portal + PipeWire) | — |

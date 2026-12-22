@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sommerso
+GenericName=Picture and Icon Editor
+Comment=Layers of glass, vectors, pictures and 3D objects
+Exec=sommerso %f
+Icon=sommerso
+Terminal=false
+StartupWMClass=sommerso
+Categories=Graphics;VectorGraphics;RasterGraphics;
+MimeType=application/x-sommerso;application/x-memicon;image/svg+xml;image/png;image/jpeg;image/webp;
+Keywords=icon;layers;glass;vector;draw;svg;photo;

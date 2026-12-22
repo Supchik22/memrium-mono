@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Fetch Apple Icon Composer bundles (`Name.icon/` with icon.json and Assets/) from GitHub, ready for memrium_icons.
+"""Fetch Apple Icon Composer bundles (`Name.icon/` with icon.json and Assets/) from GitHub, ready for sommerso.
 
   fetch-apple-icon.py <github url>            a link to an icon.json, to a .icon folder or to anything inside one
   fetch-apple-icon.py --repo owner/name       every .icon bundle in a repository
   fetch-apple-icon.py "Brave"                 search: GitHub code search when a token is at hand (GITHUB_TOKEN or a valid
                                               `gh auth`), else the best matching repositories are scanned
 
-Options: --out DIR (default ~/Desktop, where File > Import Apple .icon looks), --open (start memrium_icons on the result),
+Options: --out DIR (default ~/Desktop, where File > Import Apple .icon looks), --open (start sommerso on the result),
 --list (only show what was found). Without a token GitHub allows 60 requests an hour; scanning a repository is 2-3.
 """
 import argparse, json, os, re, shutil, subprocess, sys, urllib.parse, urllib.request
@@ -155,7 +155,7 @@ def main():
         if d:
             got.append(d)
     if a.open and got:
-        subprocess.Popen(["memrium_icons", got[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(["sommerso", got[0]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 main()

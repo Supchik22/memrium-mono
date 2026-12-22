@@ -36,7 +36,8 @@ memrium-archive     apps/archive/src/      src/
 memrium-calc        apps/calc/src/         src/
 memrium-convert     apps/convert/src/      src/
 memrium-files       apps/files/src/        src/
-memrium-icons       apps/icons/src/        src/
+sommerso            apps/sommerso/src/     src/
+sommerso            apps/sommerso/data/    data/
 memrium-monitor     apps/monitor/src/             src/
 memrium-paint       apps/paint/src/        src/
 memrium-snake       apps/snake/src/        src/
@@ -128,7 +129,7 @@ manifest  memrium-diple       apps/diple/Cargo.toml
 manifest  memrium-mixer       apps/mixer/Cargo.toml
 manifest  memrium-endorphin   apps/endorphin/Cargo.toml
 manifest  memrium-files       apps/files/Cargo.toml
-manifest  memrium-icons       apps/icons/Cargo.toml
+manifest  sommerso            apps/sommerso/Cargo.toml
 manifest  memrium-legramium   apps/legramium/Cargo.toml
 manifest  memrium-lightsout   apps/lightsout/Cargo.toml
 manifest  memrium-maps        apps/maps/Cargo.toml

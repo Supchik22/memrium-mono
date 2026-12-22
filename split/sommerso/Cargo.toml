@@ -1,13 +1,13 @@
 [package]
-name = "memrium-icons"
+name = "sommerso"
 version = "0.1.0"
 edition = "2021"
-description = "An icon composer: layers, groups, Liquid Glass, blend modes, icon theme export."
+description = "Sommerso: a picture and icon editor with layers of glass, vectors, pictures and 3D objects."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/Supchik22/memrium-icons"
+repository = "https://github.com/Supchik22/sommerso"
 
 [[bin]]
-name = "memrium_icons"
+name = "sommerso"
 path = "src/main.rs"
 
 [dependencies]

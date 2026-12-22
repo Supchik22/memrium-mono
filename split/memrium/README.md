@@ -16,7 +16,7 @@
 > [view](https://github.com/Supchik22/memrium-view), [player](https://github.com/Supchik22/memrium-player),
 > [term](https://github.com/Supchik22/memrium-term), [paint](https://github.com/Supchik22/memrium-paint),
 > [snake](https://github.com/Supchik22/memrium-snake), [monitor](https://github.com/Supchik22/memrium-monitor),
-> [archive](https://github.com/Supchik22/memrium-archive), [icons](https://github.com/Supchik22/memrium-icons),
+> [archive](https://github.com/Supchik22/memrium-archive), [icons](https://github.com/Supchik22/sommerso),
 > [convert](https://github.com/Supchik22/memrium-convert).
 > The sections below still describe the desktop as one project; paths such as `src/bin/memrium_calc` now live in those repositories.
 
@@ -44,7 +44,7 @@ Binaries in `target/release/`:
 | `memrium_view` | an image viewer (`memrium_view [file | folder]`): PNG, JPEG, WebP, GIF, BMP, TIFF, ICO and SVG, neighbours decoded in advance, wheel zoom towards the pointer, drag to pan, rotate, info, Trash |
 | `memrium_player` | a media player on libmpv (`memrium_player <file | url> …`): every format mpv plays, subtitles, audio tracks, speed, playlist, fullscreen |
 | `memrium_calc` | a pocket calculator on Chebrium (keyboard and mouse, animated keypad) |
-| `memrium_icons` | the icon composer: layers and groups with Liquid Glass, blend modes, drag-and-drop layers, Default / Clear / Tinted looks in light and dark, saved as `.memicon`, built into an icon theme (`memrium_icons [icon-name]`) |
+| `sommerso` | the icon composer: layers and groups with Liquid Glass, blend modes, drag-and-drop layers, Default / Clear / Tinted looks in light and dark, saved as `.memicon`, built into an icon theme (`sommerso [icon-name]`) |
 | `memrium_paint` | a Paint-style bitmap editor (ribbon, palette, shapes, fill, zoom, undo; `memrium_paint [file.png]`) |
 | `memrium_preview` | shader demo (`--frames` writes PNGs) |
 | `memrium_testclient`, `memrium_appscan`, `memrium_themecheck` | developer tools |
@@ -272,9 +272,9 @@ opaque tile in the theme's icon shape, like macOS. *Tile colour*: Auto (light ti
 mostly-white ones), Light, Dark or Vivid (the icon's own colour). Only application icons get tiles; file icons and
 thumbnails are left alone.
 
-### Memrium Icons
+### Sommerso
 
-`memrium_icons` is an icon composer in the manner of Apple's Icon Composer. An icon of your applications (a Papirus one) opens as a
+`sommerso` is an icon composer in the manner of Apple's Icon Composer. An icon of your applications (a Papirus one) opens as a
 stack of **layers and groups** on a **plate**: one layer for each shape of its SVG, grouped as the drawing groups them. The left
 panel lists them (eye = visible, fold the groups; **drag a layer** to reorder it, onto the middle of another layer to group the two, onto a group to
 move it inside; Forward / Backward / Group / Ungroup / Delete / Duplicate; the *Icons* tab picks another icon); click a layer on the icon to select it (it is outlined, with handles at the corners of its box): **drag it to move it, drag a corner handle to scale it**, nudge it with the arrow keys (Shift for bigger steps).

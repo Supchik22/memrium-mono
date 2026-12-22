@@ -8,6 +8,7 @@ use std::path::PathBuf;
 /// the icon of a repository whose name is not its icon's
 fn document(repo: &str) -> &str {
     match repo {
+        "sommerso" => "memrium-icons",
         "memrium-view" => "memrium-pictures",
         "memrium-music" => "memrium-endorphin",
         r => r,

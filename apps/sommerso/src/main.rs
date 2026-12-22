@@ -1,12 +1,14 @@
-//! Memrium Icons: an icon composer. An icon of your applications (a Papirus one, say) is opened as a stack of layers on a
+//! Sommerso: a picture and icon editor that began as an icon composer. An icon of your applications (a Papirus one, say) is opened as a stack of layers on a
 //! plate. Every layer and group has its colour, opacity and blend mode, its Liquid Glass (shadow, frosting, bending,
 //! translucency, edge light) and its place; the plate has a shape and colours; and there is a look for a dark theme and a
 //! single-colour one. Documents are saved in the `.memicon` format (`memrium_core::icondoc`); "Build icon theme" writes them as
 //! an icon theme that every program can use. Drawing is `memrium_core::iconrender`.
 //!
-//!   memrium_icons [icon-name | file]            a document, a picture or an Apple `.icon` folder opens as a document of its own
-//!   memrium_icons --export <in> <out> [pixels]  writes a picture without a window
+//!   sommerso [icon-name | file]            a document, a picture or an Apple `.icon` folder opens as a document of its own
+//!   sommerso --export <in> <out> [pixels]    writes a picture without a window
+//!   sommerso --convert <folder> <to>         old documents in the new format, with a report of how alike they look
 
+mod convert;
 mod files;
 mod vector;
 
@@ -35,6 +37,7 @@ use std::sync::{
     Arc,
 };
 
+const DOCS: &[&str] = &["*.sommerso", "*.memicon"];
 const EXPORT_DIALOG: u32 = 1;
 const EXPORT_SIZE: (u32, u32) = (440, 270);
 const LEFT_W: f32 = 270.0;
@@ -940,7 +943,7 @@ impl Composer {
 
     /// Give the document a file of its own; from then on it is saved there.
     fn save_as(&mut self, path: &std::path::Path) {
-        let path = if files::is_document(path) { path.to_path_buf() } else { std::path::PathBuf::from(format!("{}.memicon", path.display())) };
+        let path = if files::is_document(path) { path.to_path_buf() } else { std::path::PathBuf::from(format!("{}.sommerso", path.display())) };
         self.flush();
         let Some(d) = &self.doc else { return };
         if let Err(e) = icondoc::save(&path, d) {
@@ -968,9 +971,9 @@ impl Composer {
     }
 
     fn ask_open(&mut self, what: Ask) {
-        let all: Vec<&str> = std::iter::once("*.memicon").chain(files::PICTURES.iter().copied()).collect();
+        let all: Vec<&str> = DOCS.iter().chain(files::PICTURES).copied().collect();
         self.ask(what, match what {
-            Ask::Open => FileDialog::open("Open").filter("Documents and pictures", &all).filter("Documents", &["*.memicon"]).filter("Pictures", files::PICTURES),
+            Ask::Open => FileDialog::open("Open").filter("Documents and pictures", &all).filter("Documents", DOCS).filter("Pictures", files::PICTURES),
             _ => FileDialog::open("Place Pictures").multiple().filter("Pictures", files::PICTURES),
         });
     }
@@ -980,9 +983,9 @@ impl Composer {
         let home = self.home();
         let (name, folder) = match &home {
             Home::File(p) => (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p.parent()),
-            _ => (format!("{}.memicon", d.name), None),
+            _ => (format!("{}.sommerso", d.name), None),
         };
-        let dialog = FileDialog::save("Save As", &name).at(folder).filter("Documents", &["*.memicon"]);
+        let dialog = FileDialog::save("Save As", &name).at(folder).filter("Documents", DOCS);
         self.ask(Ask::SaveAs, dialog);
     }
 
@@ -2367,7 +2370,7 @@ impl Composer {
         let mut n = 0;
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
-                if e.path().extension().is_some_and(|x| x == "memicon") && std::fs::remove_file(e.path()).is_ok() {
+                if icondoc::is_document(&e.path()) && std::fs::remove_file(e.path()).is_ok() {
                     n += 1;
                 }
             }
@@ -4920,9 +4923,14 @@ impl App for Composer {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--export") {
-        if let Err(e) = files::export_command(&args[1..]) {
-            eprintln!("memrium_icons: {e}");
+    let command = match args.first().map(String::as_str) {
+        Some("--export") => Some(files::export_command(&args[1..])),
+        Some("--convert") => Some(convert::command(&args[1..])),
+        _ => None,
+    };
+    if let Some(done) = command {
+        if let Err(e) = done {
+            eprintln!("sommerso: {e}");
             std::process::exit(1);
         }
         return;
@@ -4942,7 +4950,7 @@ fn main() {
         composer.vec.demo();
         composer.vec_flush();
     }
-    app::run(Config::new("Memrium Icons", "memrium-icons").size(1280, 700).min_size(1240, 600), composer);
+    app::run(Config::new("Sommerso", "sommerso").size(1280, 700).min_size(1240, 600), composer);
 }
 
 #[cfg(test)]
@@ -5457,7 +5465,7 @@ mod tests {
     }
 
     /// How long a frame of the editor takes while a 3D object is turned, the drawing of the icon left out (it is done on
-    /// the worker): `BENCH_DOC=<path of a .memicon> cargo test --release -p memrium-icons bench_turning -- --ignored --nocapture`.
+    /// the worker): `BENCH_DOC=<path of a .memicon> cargo test --release -p sommerso bench_turning -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn bench_turning() {
@@ -5492,7 +5500,7 @@ mod tests {
 
     /// A film of the editor with 3D icons turning, 1920 x 1080 at 60 frames a second, the icon as careful as it is drawn while
     /// it is dragged on a dedicated card (560 of 640 px, a ray a pixel):
-    /// `RECORD_DOCS=<a.memicon:b.memicon> RECORD_TO=<film.mp4> cargo test --release --bin memrium_icons record_turning -- --ignored --nocapture`
+    /// `RECORD_DOCS=<a.memicon:b.memicon> RECORD_TO=<film.mp4> cargo test --release --bin sommerso record_turning -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn record_turning() {
@@ -5571,7 +5579,7 @@ mod tests {
     }
 
     /// How long a picture of a 3D icon takes while it turns, by the rays a pixel and the size:
-    /// `BENCH_DOC=<file.memicon> cargo test --release --bin memrium_icons bench_draft -- --ignored --nocapture`
+    /// `BENCH_DOC=<file.memicon> cargo test --release --bin sommerso bench_draft -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn bench_draft() {
@@ -6003,7 +6011,7 @@ mod tests {
 
         let own = dir.join("My lake");
         r.app.save_as(&own);
-        let own = dir.join("My lake.memicon");
+        let own = dir.join("My lake.sommerso");
         assert_eq!(r.app.home(), Home::File(own.clone()));
         assert!(!files::draft_path("lake").exists(), "the draft has become the file");
         r.app.undo_step();

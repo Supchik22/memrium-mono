@@ -1,7 +1,7 @@
 # Developing a Chebrium app: working reference
 
 A cheat sheet for writing and testing programs on `chebrium` (the README says *why*, this says *how*). Everything here
-was read from the sources (`chebrium/src/*.rs`) and from the biggest app, `apps/icons/src/main.rs`. For the
+was read from the sources (`chebrium/src/*.rs`) and from the biggest app, `apps/sommerso/src/main.rs`. For the
 look of a window see the skill `.claude/skills/chebrium-app-design`.
 
 ## 1. Mental model
@@ -89,7 +89,7 @@ Check with `grep '"name"' chebrium/src/lucide.rs`.
 
 `Form::new(x, y, content_width, pitch)` stacks rows: `slider(ui,label,&mut v,lo,hi,unit)`, `toggle`, `pick(ui,label,
 &mut v,&[(value,"name")])`, `stepper`, `text`, `note`, `skip(dy)`; fields `x y cw`. The composer also has local
-helpers (`swatch`, `pick`, `percent`, `section_icon`, `reset_link`) in `apps/icons/src/main.rs`; `fit` is `chebrium::widgets::fit`.
+helpers (`swatch`, `pick`, `percent`, `section_icon`, `reset_link`) in `apps/sommerso/src/main.rs`; `fit` is `chebrium::widgets::fit`.
 
 `ui.slider_bare(r, &mut v, min, max) -> dragging` is the slider without the number after it (true while held, so act
 on the release). For a widget of your own: `ui.grab(key, hot) -> held` claims the pointer for a drag (key with high
@@ -204,7 +204,7 @@ and its "Remove this folder?".
 
 `fn menus(&self) -> Vec<Menu>`: `Menu::new("Edit", vec![Item::new(10, "Undo").key("Ctrl+Z").enabled(b).checked(b)
 .icon("undo-2"), Item::sep(), Item::parent("Sub", vec![..])])`; handle `menu_action(id, host)`. Called every frame,
-sent only on change. Without `host.menu_bar` the menus go in your header bar (below), or draw your own strip (see `draw_menu_strip` in memrium_icons).
+sent only on change. Without `host.menu_bar` the menus go in your header bar (below), or draw your own strip (see `draw_menu_strip` in sommerso).
 
 ### Menus in the header bar (desktops with no menu bar: KDE without Global Menu, GNOME...)
 Implement `App::menus` / `App::menu_action` as for the shell's bar, then call once in the header row, before the widgets that
@@ -219,7 +219,7 @@ Reference: `memrium_files/dolphin.rs` (`dolphin_toolbar`) and `games_ui::header_
 
 ## 8. Tests without a window (`Rig` pattern)
 
-From `memrium_icons` tests: build `State::default()`, `Gfx::new()`, `Host::default()`, then per frame
+From `sommerso` tests: build `State::default()`, `Gfx::new()`, `Host::default()`, then per frame
 ```rust
 let mut buf = vec![0u8; W*H*4];
 let mut canvas = Canvas::new(&mut buf, W, H);
@@ -237,9 +237,9 @@ pointing to a temp dir.
 
 ## 9. Build / run recipes (NixOS)
 
-- Everything needs the nix shell: `nix-shell --run 'cargo build --release --bin memrium_icons'`.
-- Run: `nix-shell --run ./target/release/memrium_icons` (needs `LD_LIBRARY_PATH` from `shell.nix`).
-- One test with screenshot: `TMP_SHOT=/path/out.png nix-shell --run 'cargo test --release --bin memrium_icons <name>'`.
+- Everything needs the nix shell: `nix-shell --run 'cargo build --release --bin sommerso'`.
+- Run: `nix-shell --run ./target/release/sommerso` (needs `LD_LIBRARY_PATH` from `shell.nix`).
+- One test with screenshot: `TMP_SHOT=/path/out.png nix-shell --run 'cargo test --release --bin sommerso <name>'`.
 - Examples: `cargo run --release --example glass_shot -- <icon> out.png`; chebrium gallery:
   `cargo run -p chebrium --example gallery -- . bench`. `CHEBRIUM_PERF=1` prints frame costs.
 
@@ -316,7 +316,7 @@ Your own drawing on the card — `chebrium::scene` (feature `gpu`)
 - Use only `ui.ink` / `ui.accent` / `ui.dark` for colours so every theme works; status colours excepted.
 - Never leave a new motion static: ease hovers, spring pop-ins, glide selections.
 - Keep a module per feature next to `main.rs` (`shell/src/bin/<app>/<module>.rs`, `mod x;`) instead of growing `main.rs`
-  (memrium_icons main.rs is already ~3800 lines).
+  (sommerso main.rs is already ~3800 lines).
 
 ### Searching a list: `chebrium::find`
 

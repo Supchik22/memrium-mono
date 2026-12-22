@@ -1110,7 +1110,7 @@ pub struct SimpleIcons {
     pub tile: TileMode,
 }
 
-/// The icon theme the Memrium Icons editor writes: our own icons.
+/// The icon theme the Sommerso editor writes: our own icons.
 pub const OWN_ICON_THEME: &str = "Memrium-Icons";
 
 /// The looks of our icons the shell can show: (key, name, the theme of that look; empty for the light/dark one that follows

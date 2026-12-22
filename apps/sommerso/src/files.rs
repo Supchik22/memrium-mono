@@ -27,7 +27,7 @@ pub enum Home {
 pub const PICTURES: &[&str] = &["*.svg", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.ico"];
 
 pub fn is_document(p: &Path) -> bool {
-    has_extension(p, &["memicon"])
+    icondoc::is_document(p)
 }
 
 fn has_extension(p: &Path, any: &[&str]) -> bool {
@@ -39,7 +39,7 @@ pub fn drafts_dir() -> PathBuf {
 }
 
 pub fn draft_path(name: &str) -> PathBuf {
-    drafts_dir().join(icondoc::doc_path(name).file_name().unwrap_or_default())
+    drafts_dir().join(icondoc::doc_path(name).file_name().unwrap_or_default()).with_extension("sommerso")
 }
 
 /// The drafts, the newest first.
@@ -120,20 +120,8 @@ fn picture_svg(bytes: &[u8]) -> Result<String, String> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 512 512\"><image x=\"{}\" y=\"{}\" width=\"{dw}\" height=\"{dh}\" xlink:href=\"data:{mime};base64,{}\"/></svg>",
         (512.0 - dw) / 2.0,
         (512.0 - dh) / 2.0,
-        base64(&data)
+        memrium_core::sommerso::to_base64(&data)
     ))
-}
-
-fn base64(data: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
 }
 
 /// The nodes with ids of their own in `doc`, put on top of what is there; the ids of the new outermost ones.
@@ -319,11 +307,6 @@ pub fn export_command(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_is_padded() {
-        assert_eq!(["", "f", "fo", "foo", "foob"].map(|s| base64(s.as_bytes())), ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
-    }
 
     #[test]
     fn a_photo_becomes_a_layer_that_looks_the_same_and_every_format_holds_it() {

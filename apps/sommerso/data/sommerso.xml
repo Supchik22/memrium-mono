@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sommerso">
+    <comment>Sommerso document</comment>
+    <comment xml:lang="uk">Документ Sommerso</comment>
+    <sub-class-of type="application/zip"/>
+    <magic priority="70">
+      <match type="string" value="PK\003\004" offset="0">
+        <match type="string" value="mimetypeapplication/x-sommerso" offset="30"/>
+      </match>
+    </magic>
+    <glob pattern="*.sommerso"/>
+  </mime-type>
+  <mime-type type="application/x-memicon">
+    <comment>Sommerso document (old format)</comment>
+    <magic priority="70">
+      <match type="string" value="MEMICON" offset="0"/>
+    </magic>
+    <glob pattern="*.memicon"/>
+  </mime-type>
+</mime-info>

@@ -18,7 +18,7 @@ description: Quickly start the Memrium compositor as a nested window and launch 
 ## Launch an app inside it
 Take the socket name from the log (`WAYLAND_DISPLAY=memrium-1`), then:
 `WAYLAND_DISPLAY=memrium-1 nohup memrium_term > /dev/null 2>&1 &`
-Apps in PATH: memrium_term, memrium_files [dir], memrium_view [file], memrium_calc, memrium_icons [name], memrium_paint [file], memrium_endorphin <file>, memrium_monitor, memrium_props, memrium_snake, memrium_preview.
+Apps in PATH: memrium_term, memrium_files [dir], memrium_view [file], memrium_calc, sommerso [name], memrium_paint [file], memrium_endorphin <file>, memrium_monitor, memrium_props, memrium_snake, memrium_preview.
 Without `WAYLAND_DISPLAY=memrium-1` the app opens on the user's real desktop (`wayland-0`) — only do that if asked.
 
 ## Stop

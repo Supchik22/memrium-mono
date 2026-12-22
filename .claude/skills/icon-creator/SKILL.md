@@ -43,13 +43,13 @@ Reference implementation: `package_icon.example.rs` here (the Memrium Packages i
    (Never `nix develop` in memrium; use `nix-shell`; temp files go to the scratchpad.)
 5. **Look at the PNG** (Read it), iterate: size, colours, glass amounts. Only `save` a document you made yourself;
    never overwrite the user's documents in `~/.local/share/memrium/icons` without asking.
-6. **Wire it up.** The editor (`memrium_icons`) lists the icons of installed applications, so the name must be used:
+6. **Wire it up.** The editor (`sommerso`) lists the icons of installed applications, so the name must be used:
    change the icon column of the app's row in `src/apps.rs` (`OWN`) to the new name, rebuild the editor and the
-   compositor (`cargo build --release --bin memrium_icons --bin memrium_compositor`).
+   compositor (`cargo build --release --bin sommerso --bin memrium_compositor`).
 7. **Rebuild the theme** so the shell and launcher show it: `nix-shell --run ./target/release/examples/build_icons`
    (writes every look and size, ~10-20 s; identical documents become alias symlinks). Check
    `~/.local/share/icons/Memrium-Icons/256x256/apps/<name>.png`.
-8. **Show it live:** start the editor (`nohup nix-shell --run ./target/release/memrium_icons`) or the nested compositor
+8. **Show it live:** start the editor (`nohup nix-shell --run ./target/release/sommerso`) or the nested compositor
    (`./target/release/memrium_compositor` opens a window; `--session` is the real session, never start it from here).
    The running real session needs a restart to pick up a rebuilt theme and binary.
 
