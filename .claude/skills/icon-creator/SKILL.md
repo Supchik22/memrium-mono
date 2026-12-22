@@ -115,6 +115,9 @@ The user pointed to three posts by Parakeet (Louie Mantia, Luka Grafera): "The S
   and one thin swipe of reflected light along the bottom edge (stroke ~4, opacity ~0.7) seat the object on the plate.
   Hard-edged facet cuts look wrong. "A little bit of texture and shading goes a long way": low contrast.
 - **Refraction edges get jagged**: a small blur (5-10%) smooths them at the cost of crispness.
+- **Evenly see-through (2026-12-22):** `Glass.even` ("Fully translucent" in the editor) makes `translucency` the same all
+  over the layer instead of a gradient down it; at 1.0 only the glass effects are left. Such a document is written as
+  MEMICON9, which older builds of the shell cannot open.
 - **Two edge settings of our own glass (2026-12-21, format MEMICON8):** `Glass.exterior` (0..1, "Exterior light" in the
   editor) draws the edge light again on the OUTER side of the edge, on what lies under the glass, as Icon Composer's
   "Exterior" specular; it needs `specular` > 0. `Glass.fringe` (0..1, "Coloured edge") is the lens's chromatic fringe:

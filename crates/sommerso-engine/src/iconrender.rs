@@ -1772,10 +1772,13 @@ fn composite_any(accum: &mut Buf, mut layer: Buf, p: &Props, mask: Option<&[f32]
 
     // the layer itself
     // (the translucency is a gradient down the layer, as in Apple's icons: opaque at the top, see-through at the bottom)
-    let fade = if glass { TRANSLUCENT_FADE * g.translucency } else { 0.0 };
+    // (or, when asked for, the same all over)
+    let even = glass && g.even;
+    let fade = if even { g.translucency } else if glass { TRANSLUCENT_FADE * g.translucency } else { 0.0 };
     let (top, span) = (bb.y0 as f32, ((bb.y1 - bb.y0) as f32).max(1.0));
     for y in bb.y0..bb.y1 {
-        let see_through = (1.0 - fade * ((y as f32 + 0.5 - top) / span).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let row = if even { 1.0 } else { ((y as f32 + 0.5 - top) / span).clamp(0.0, 1.0) };
+        let see_through = (1.0 - fade * row).clamp(0.0, 1.0);
         for i in y * n + bb.x0..y * n + bb.x1 {
             let la = layer.c[3][i];
             if la <= 0.0 {
@@ -2265,7 +2268,7 @@ mod tests {
         let ids: Vec<u32> = doc.layers().iter().map(|l| l.id).collect();
         for id in &ids {
             let p = &mut doc.find_mut(*id).unwrap().props_mut().default;
-            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: ShadowKind::Chromatic, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0 };
+            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: ShadowKind::Chromatic, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0, even: false };
         }
         // and a glass jar as a 3D layer (with its own shadow and fringe)
         if let Some(Kind::Layer(l)) = doc.find_mut(ids[0]).map(|n| &mut n.kind) {
@@ -2302,12 +2305,31 @@ mod tests {
     }
 
     #[test]
+    fn an_even_translucency_has_no_gradient_and_full_leaves_nothing_of_the_colour() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect x="8" y="8" width="48" height="48" fill="#ff0000"/></svg>"##;
+        let mut doc = import_svg("t", svg).unwrap();
+        let id = doc.layers()[0].id;
+        let mut shot = |even: bool, translucency: f32| {
+            let glass = Glass { enabled: true, specular: 0.0, refraction: 0.0, shadow: ShadowKind::None, translucency, even, ..Glass::default() };
+            doc.find_mut(id).unwrap().props_mut().default.glass = glass;
+            let img = bare().render(&doc, Appearance::Default, 128);
+            [px(&img, 64, 30)[3], px(&img, 64, 98)[3]]
+        };
+        let [top, bottom] = shot(false, 0.5);
+        assert!(top > bottom + 60, "a gradient: {top} {bottom}");
+        let [top, bottom] = shot(true, 0.5);
+        assert!(top == bottom && top.abs_diff(128) < 3, "even: {top} {bottom}");
+        assert_eq!(shot(true, 1.0), [0, 0]);
+    }
+
+    #[test]
     fn the_card_draws_what_the_processor_draws() {
         let mut doc = import_svg("t", ICON).unwrap();
         let ids: Vec<u32> = doc.layers().iter().map(|l| l.id).collect();
         for (k, id) in ids.iter().enumerate() {
             let p = &mut doc.find_mut(*id).unwrap().props_mut().default;
-            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: if k == 0 { ShadowKind::Chromatic } else { ShadowKind::Neutral }, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0 };
+            p.glass = Glass { enabled: true, specular: 0.8, blur: 0.6, refraction: 0.7, translucency: 0.3, shadow: if k == 0 { ShadowKind::Chromatic } else { ShadowKind::Neutral }, shadow_amount: 0.5, bevel: 0.4, bevel_width: 0.5, inner_shadow: 0.3, glow: 0.3, exterior: 0.0, fringe: 0.0, even: false };
+            p.glass.even = k == 1;
             p.blend = if k == 2 { Blend::Overlay } else { Blend::Normal };
         }
         let group = doc.nodes[1].id;

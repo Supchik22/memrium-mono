@@ -312,7 +312,8 @@ impl GlassTune {
             specular: (g.specular * self.specular).clamp(0.0, 2.0),
             blur: (g.blur * self.blur).clamp(0.0, 1.0),
             refraction: (g.refraction * self.refraction).clamp(0.0, 2.0),
-            translucency: (g.translucency * self.translucency).clamp(0.0, 1.0),
+            // (an even translucency is taken as it is set: wholly clear is wholly clear with every tuning)
+            translucency: if g.even { g.translucency.clamp(0.0, 1.0) } else { (g.translucency * self.translucency).clamp(0.0, 1.0) },
             shadow_amount: (g.shadow_amount * self.shadow).clamp(0.0, 1.0),
             bevel: (g.bevel + self.bevel).clamp(0.0, 1.0),
             bevel_width: (g.bevel_width * self.bevel_width).clamp(0.0, 1.0),

@@ -1,5 +1,5 @@
 //! Sommerso: a picture and icon editor that began as an icon composer. An icon of your applications (a Papirus one, say) is opened as a stack of layers on a
-//! plate. Every layer and group has its colour, opacity and blend mode, its Liquid Glass (shadow, frosting, bending,
+//! plate. Every layer and group has its colour, opacity and blend mode, its glass (shadow, frosting, bending,
 //! translucency, edge light) and its place; the plate has a shape and colours; and there is a look for a dark theme and a
 //! single-colour one. Documents are saved in the `.memicon` format (`memrium_core::icondoc`); "Build icon theme" writes them as
 //! an icon theme that every program can use. Drawing is `memrium_core::iconrender`.
