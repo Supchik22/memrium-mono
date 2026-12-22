@@ -108,9 +108,17 @@ enum Pass {
     TakeAlpha,
     CopyAlpha,
     Rows,
+    Ground,
+    HueRows,
+    Hue,
+    /// a 3D object traced and put on a plane; its shadow (`Params::flag`: which of the job's objects)
+    Object,
+    Cast,
+    Darken,
+    SolidEdge,
 }
 
-const ENTRIES: [&str; 25] = ["zero", "copy", "place", "plate", "transform", "mask_mul", "blur", "blur_row", "hill", "bevel_slope", "glow", "shadow", "frost", "bend_behind", "inner_bend", "put_layer", "bevel", "specular", "pack", "fringe", "blur_row_a", "blur_a", "take_alpha", "copy_alpha", "rows"];
+const ENTRIES: [&str; 32] = ["zero", "copy", "place", "plate", "transform", "mask_mul", "blur", "blur_row", "hill", "bevel_slope", "glow", "shadow", "frost", "bend_behind", "inner_bend", "put_layer", "bevel", "specular", "pack", "fringe", "blur_row_a", "blur_a", "take_alpha", "copy_alpha", "rows", "ground", "hue_rows", "hue", "object", "cast_shadow", "darken", "solid_edge"];
 
 // the planes of a render: the layer being put on, two for the blur, the slope of the glass, the slope of the bevel, one for
 // what is blurred or copied, then the pictures being drawn on (the icon, and one for each group drawn on its own inside another)
@@ -134,6 +142,13 @@ struct Gpu {
     layout: wgpu::BindGroupLayout,
     pipelines: Vec<wgpu::ComputePipeline>,
     max_buffer: u64,
+    /// the same card for the 3D tracer's kernels
+    tracer: biformis::Device,
+}
+
+/// The card the icons are drawn on, for the 3D tracer.
+pub(super) fn tracer() -> Option<&'static biformis::Device> {
+    gpu().map(|g| &g.tracer)
 }
 
 fn gpu() -> Option<&'static Gpu> {
@@ -185,16 +200,19 @@ impl Gpu {
                 storage(3, true),
                 storage(4, false),
                 storage(5, false),
+                storage(6, true),
+                storage(7, true),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("icon glass"), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
         // (the blurs write the rows they keep in the group's memory before they read them: no need to clear it first)
         let pipelines = ENTRIES.iter().map(|e| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(&pl), module: &module, entry_point: Some(e), compilation_options: wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: false, ..Default::default() }, cache: None })).collect();
-        Ok(Gpu { name: info.name, max_buffer: (required.max_storage_buffer_binding_size as u64).min(required.max_buffer_size), device, queue, layout, pipelines })
+        let tracer = biformis::Device::Gpu(biformis::Gpu::on(device.clone(), queue.clone(), info.clone()));
+        Ok(Gpu { tracer, name: info.name, max_buffer: (required.max_storage_buffer_binding_size as u64).min(required.max_buffer_size), device, queue, layout, pipelines })
     }
 }
 
-/// How large the buffers of a job are: planes in vec4s, alphas in numbers, data and params in bytes, peaks in numbers, the result in pixels.
+/// How large the buffers of a job are: planes in vec4s, alphas in numbers, data and params in bytes, peaks in numbers, the result in pixels, what the tracer leaves in points.
 #[derive(Clone, Copy)]
 struct Need {
     planes: u64,
@@ -203,16 +221,41 @@ struct Need {
     params: u64,
     peaks: u64,
     out: u64,
+    shot: u64,
+    shade: u64,
+}
+
+/// Rasters, masks and triangles kept alive, so that no other thing gets their address.
+type Held = Arc<Vec<Arc<dyn std::any::Any + Send + Sync>>>;
+
+/// What was drawn before one of the passes of a picture, to go on from when the next picture begins the same: while an object
+/// is turned or a layer moved, all that lies under it stays as it is.
+struct Snap {
+    /// the passes before it (see `signatures`), and the size of a plane
+    before: Vec<u64>,
+    plane: u64,
+    /// what the marks name by its address
+    #[allow(dead_code)]
+    held: Held,
+    /// planes NRM and BEV (the ground an object is traced over), the first of T1 (the ground's hue), and ACC and up
+    planes: wgpu::Buffer,
 }
 
 /// The buffers a job is drawn in.
 struct Ctx {
+    snap: Option<Snap>,
+    /// the passes of the last big picture drawn alone, and what their signatures name by its address
+    last: Vec<u64>,
+    held: Held,
     size: Need,
     peaks: wgpu::Buffer,
     data: wgpu::Buffer,
     params: wgpu::Buffer,
     out: wgpu::Buffer,
     read: wgpu::Buffer,
+    planes: wgpu::Buffer,
+    shot: wgpu::Buffer,
+    shade: wgpu::Buffer,
     bind: wgpu::BindGroup,
 }
 
@@ -227,14 +270,16 @@ impl Ctx {
         // (the planes are what takes the room: just as many as asked for)
         let planes = need.planes.max(old.map_or(0, |o| if o.planes <= need.planes * 16 { o.planes } else { 0 }));
         let alphas = need.alphas.max(old.map_or(0, |o| if o.alphas <= need.alphas * 16 { o.alphas } else { 0 }));
-        let size = Need { planes, alphas, data: size(|n| n.data, 1), params: size(|n| n.params, 1), peaks: size(|n| n.peaks, 4), out: size(|n| n.out, 4) };
+        let size = Need { planes, alphas, data: size(|n| n.data, 1), params: size(|n| n.params, 1), peaks: size(|n| n.peaks, 4), out: size(|n| n.out, 4), shot: size(|n| n.shot, 16), shade: size(|n| n.shade, 12) };
         let buf = |label, size: u64, usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: size.next_multiple_of(4), usage, mapped_at_creation: false });
-        let planes = buf("icon planes", size.planes * 16, wgpu::BufferUsages::STORAGE);
+        let planes = buf("icon planes", size.planes * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
         let alphas = buf("icon alphas", size.alphas * 4, wgpu::BufferUsages::STORAGE);
         let peaks = buf("icon peaks", size.peaks * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let data = buf("icon data", size.data, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let params = buf("icon params", size.params, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let out = buf("icon out", size.out * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let shot = buf("icon object", size.shot * 16, wgpu::BufferUsages::STORAGE);
+        let shade = buf("icon object's shadow", size.shade * 12, wgpu::BufferUsages::STORAGE);
         let read = buf("icon read", size.out * 4, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
         let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("icon glass"),
@@ -246,14 +291,16 @@ impl Ctx {
                 wgpu::BindGroupEntry { binding: 3, resource: data.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: out.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: alphas.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: shot.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: shade.as_entire_binding() },
             ],
         });
-        Ctx { size, peaks, data, params, out, read, bind }
+        Ctx { snap: None, last: Vec::new(), held: Held::default(), size, peaks, data, params, out, read, planes, shot, shade, bind }
     }
 
     fn fits(&self, n: &Need) -> bool {
         let s = &self.size;
-        s.planes >= n.planes && s.alphas >= n.alphas && s.data >= n.data && s.params >= n.params && s.peaks >= n.peaks && s.out >= n.out
+        s.planes >= n.planes && s.alphas >= n.alphas && s.data >= n.data && s.params >= n.params && s.peaks >= n.peaks && s.out >= n.out && s.shot >= n.shot && s.shade >= n.shade
     }
 }
 
@@ -278,6 +325,8 @@ pub(super) struct Job {
     out_len: u32,
     /// how many vec4s the planes of each picture take
     rooms: Vec<u64>,
+    /// the 3D objects in them
+    solids: Vec<crate::solid::Plan>,
 }
 
 impl Job {
@@ -341,7 +390,7 @@ impl Job {
         let bw = ((12.0 * sigma * sigma / 3.0 + 1.0).sqrt().round() as u32).max(1) | 1;
         let r = bw / 2;
         // (each pass turns the picture over: across, then down)
-        if self.n <= 512 {
+        if self.n <= if row == Pass::BlurRowA { 2048 } else { 512 } {
             for (s, d) in [(src, T0), (T0, dst)] {
                 let p = Params { src: s, dst: d, r, ..self.base() };
                 self.op(row, p);
@@ -353,6 +402,41 @@ impl Job {
             let p = Params { src: s, dst: d, r, ..self.base() };
             self.op(one, p);
         }
+    }
+
+    /// A 3D object traced over what is on plane `acc`, onto plane LAYER, and `acc` darkened by its shadow, as strong as
+    /// `strength` (none when the plan has none). What a layer's glass uses later is free before it: the ground lies in NRM
+    /// (blurred in BEV), the shadow in B1.
+    fn solid(&mut self, acc: u32, plan: crate::solid::Plan, strength: f32, masked: bool) {
+        let k = self.solids.len() as u32;
+        let base = Params { flag: k, ..self.base() };
+        let on = |p: crate::solid::Points, to: Params| Params { at_x: p.x as i32, at_y: p.y as i32, m: p.cols, dy: p.rows, r: p.step, ..to };
+        self.op(Pass::Ground, Params { src: acc, dst: NRM, ..base });
+        if plan.clear {
+            let r = crate::solid::soft_radius(self.n as usize) as u32;
+            for (src, dst) in [(NRM, T0), (T0, T1), (T1, T0), (T0, T1), (T1, T0), (T0, BEV)] {
+                self.op(Pass::Blur, Params { src, dst, r, flag: 1, ..base });
+            }
+            self.op(Pass::HueRows, Params { src: NRM, dst: T0, ..base });
+            self.op(Pass::Hue, Params { src: T0, dst: T1, ..base });
+        }
+        self.op(Pass::Object, on(plan.object, Params { dst: LAYER, ..base }));
+        if plan.fringe > 0.0 {
+            let n = self.n as f32;
+            self.op(Pass::TakeAlpha, Params { src: LAYER, dst: AB1, ..base });
+            let r = (n / 70.0).max(1.0) as u32;
+            self.op(Pass::BlurA, Params { src: AB1, dst: T0, r, ..base });
+            self.op(Pass::BlurA, Params { src: T0, dst: AB2, r, ..base });
+            self.op(Pass::SolidEdge, Params { src: AB1, src2: AB2, dst: LAYER, fringe: plan.fringe, r: (n / 128.0).max(1.0).round() as u32, ..base });
+        }
+        if let Some((points, _, r, part)) = plan.shadow {
+            self.op(Pass::Cast, on(points, Params { dst: B1, ..base }));
+            for (src, dst) in [(B1, T0), (T0, T1), (T1, T0), (T0, B1)] {
+                self.op(Pass::Blur, Params { src, dst, r, flag: 2, ..base });
+            }
+            self.op(Pass::Darken, Params { src: B1, dst: acc, r: part, shadow_amount: strength, has_mask: (masked && self.mask_off.is_some()) as u32, ..base });
+        }
+        self.solids.push(plan);
     }
 
     /// `composite` of iconrender.rs: the layer in plane LAYER put on plane `acc`, with its glass. `cut`: the layer is cut
@@ -488,6 +572,16 @@ fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: A
     p.glass = if r.flat { primitive_glass(p.glass) } else { r.tune.apply(p.glass) };
     let nf = job.n as f32;
     match &node.kind {
+        Kind::Layer(layer) if crate::solid::Solid::is(&layer.svg) => {
+            let Some((s, view)) = r.solid_of(layer, &p, app, job.n as usize, place) else { return };
+            let Some(plan) = crate::solid::plan(&s, &view, job.n as usize) else { return };
+            job.solid(ACC + level, plan, r.solid_shadow(&p), masked);
+            job.layer_rows = None;
+            let tune = r.tune;
+            // (without the glass it is just put on)
+            let p = if p.glass.enabled { p } else { Props { blend: Blend::Normal, ..p } };
+            job.composite(ACC + level, &p, masked, false, &tune);
+        }
         Kind::Layer(layer) => {
             let k = p.scale * place.scale;
             let m = (nf * k).round().clamp(8.0, 2.0 * nf.max(512.0)) as u32;
@@ -546,6 +640,11 @@ pub(super) fn there() -> bool {
 /// them all); false when there is no card or the picture is too big for it, and the processor draws it.
 pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appearance, n: u32) -> bool {
     let Some(g) = gpu() else { return false };
+    // (the tracer's kernels take the driver seconds the first time: compiled on the side, the processor draws until then)
+    let solid = doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg)));
+    if solid && !crate::solid::ready_on(&g.tracer) {
+        return false;
+    }
     let room = n as u64 * n as u64 * (ACC + 1 + depth(&doc.nodes)) as u64;
     if room * 16 > g.max_buffer {
         return false;
@@ -561,9 +660,9 @@ pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appeara
         let mask = r.mask(bg.shape, n);
         job.mask_off = Some(job.put(bytemuck::cast_slice(&mask[..]), mask.clone()));
     }
-    match &r.backdrop {
+    match r.backdrop.clone() {
         Some(bd) if !r.bare => {
-            let img = if bd.width() == n { bd.clone() } else { Arc::new(image::imageops::resize(&**bd, n, n, image::imageops::FilterType::Triangle)) };
+            let img = if bd.width() == n { bd.clone() } else { r.backdrop_at(bd.clone(), n) };
             job.place(&img, [0, 0], ACC, false);
         }
         _ => job.zero(ACC),
@@ -596,7 +695,13 @@ pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appeara
     for node in &doc.nodes {
         draw_node(r, job, node, doc, app, 0, Place { scale: fit, off: [0.0, 0.0] }, true);
     }
-    let pp = Params { src: ACC, data_off: job.out_len, ..job.base() };
+    let mut pp = Params { src: ACC, data_off: job.out_len, ..job.base() };
+    if let Some((shape, amount, (lx, ly))) = r.edge(doc, app).filter(|_| n >= 8) {
+        let blurs = r.mask_blurs(shape, n);
+        let mut put = |v: &[f32]| job.put(bytemuck::cast_slice(v), blurs.clone());
+        (pp.flag, pp.rim, pp.lx, pp.ly) = (1, amount, lx, ly);
+        (pp.src2, pp.src3) = (put(&blurs.0), put(&blurs.1));
+    }
     job.op(Pass::Pack, pp);
     job.outs.push((job.out_len, n));
     job.out_len += n * n;
@@ -654,7 +759,8 @@ pub(super) fn run(job: Job, share: bool) -> Option<Vec<RgbaImage>> {
             let (first, mut side, mut pass) = (params.len(), 0, Pass::Zero);
             for (k, at) in next.iter_mut().enumerate() {
                 let Some((p, set)) = job.ops[from + k].get(*at).filter(|o| o.0 as usize == which) else { continue };
-                if params.len() - first == AT_ONCE {
+                // (the tracer leaves one object at a time)
+                if params.len() - first == if matches!(p, Pass::Object | Pass::Cast) { 1 } else { AT_ONCE } {
                     break;
                 }
                 params.push(Params { base: bases[k].0, abase: bases[k].1, ..*set });
@@ -668,7 +774,8 @@ pub(super) fn run(job: Job, share: bool) -> Option<Vec<RgbaImage>> {
     // (every dispatch sees `AT_ONCE` of them)
     params.resize(params.len() + AT_ONCE, Params::default());
     let params: &[u8] = bytemuck::cast_slice(&params);
-    let need = Need { planes, alphas, data: data.len() as u64, params: params.len() as u64, peaks: job.peaks.max(4) as u64, out: job.out_len as u64 };
+    let most = |of: fn(&crate::solid::Plan) -> Option<crate::solid::Points>| job.solids.iter().filter_map(of).map(|p| p.cols as u64 * p.rows as u64).max().unwrap_or(0);
+    let need = Need { planes, alphas, data: data.len() as u64, params: params.len() as u64, peaks: job.peaks.max(4) as u64, out: job.out_len as u64, shot: most(|p| Some(p.object)), shade: most(|p| p.shadow.map(|s| s.0)) };
     if need.planes * 16 > g.max_buffer || need.data > g.max_buffer || need.out * 4 > g.max_buffer {
         return None;
     }
@@ -687,20 +794,93 @@ pub(super) fn run(job: Job, share: bool) -> Option<Vec<RgbaImage>> {
         Err(std::sync::TryLockError::WouldBlock) => None,
     });
     let mut kept = free.unwrap_or_else(|| TURNS[ahead % TURN_COUNT].lock().unwrap_or_else(|e| e.into_inner()));
-    let drawn = draw(g, &mut kept, &need, &steps, params, &data, &job.outs);
+    // (a big picture alone, as the editor draws them: what is the same as in the last one is not drawn again)
+    let marks = if job.ops.len() == 1 && job.outs[0].1 >= 256 { signatures(&job.ops[0], &job.sent, &job.solids) } else { Vec::new() };
+    let held = if marks.is_empty() { Held::default() } else { Arc::new(job.sent.into_values().map(|s| s.1).chain(job.solids.iter().map(|s| s.flat.clone() as Arc<dyn std::any::Any + Send + Sync>)).collect()) };
+    let drawn = draw(g, &mut kept, &need, &steps, params, &data, &job.outs, &job.solids, marks, held);
     drop(kept);
     WAITING.fetch_sub(1, SeqCst);
     drawn
 }
 
-fn draw(g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)]) -> Option<Vec<RgbaImage>> {
+/// A mark for each pass of a picture, the same only when the pass does the same: its parameters, and the addresses of the
+/// rasters, masks and triangles it reads (which must be held as long as the marks are).
+fn signatures(ops: &[(Pass, Params)], sent: &HashMap<usize, (u32, Arc<dyn std::any::Any + Send + Sync>)>, solids: &[crate::solid::Plan]) -> Vec<u64> {
+    let address: HashMap<u32, usize> = sent.iter().map(|(at, (off, _))| (*off, *at)).collect();
+    ops.iter()
+        .map(|(pass, p)| {
+            hash_of(&[&|h| {
+                (*pass as u32).hash(h);
+                bytemuck::bytes_of(p).hash(h);
+                if p.has_mask != 0 {
+                    address.get(&p.mask_off).hash(h);
+                }
+                if *pass == Pass::Place {
+                    address.get(&p.data_off).hash(h);
+                }
+                if matches!(pass, Pass::Object | Pass::Cast) {
+                    let s = &solids[p.flag as usize];
+                    (Arc::as_ptr(&s.flat) as usize, s.shadow.map(|s| s.1)).hash(h);
+                    biformis::bytes(&[s.setup]).hash(h);
+                    biformis::bytes(&s.objects).hash(h);
+                    biformis::bytes(&s.lamps).hash(h);
+                }
+            }])
+        })
+        .collect()
+}
+
+/// Whether the `Place` whose parameters are at `at` puts a layer on its plane (not the wallpaper under the icon).
+fn layer_of(params: &[u8], at: u32) -> bool {
+    bytemuck::pod_read_unaligned::<Params>(&params[at as usize * STEP as usize..][..STEP as usize]).dst == LAYER
+}
+
+/// The trees and triangles of the objects drawn last, on the card.
+fn on_card(g: &biformis::Gpu, flat: &Arc<crate::solid::Flat>) -> Arc<[wgpu::Buffer; 3]> {
+    type Kept = (Arc<crate::solid::Flat>, Arc<[wgpu::Buffer; 3]>);
+    static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((_, b)) = kept.iter().find(|k| Arc::ptr_eq(&k.0, flat)) {
+        return b.clone();
+    }
+    let b = Arc::new([g.upload(biformis::bytes(&flat.nodes)), g.upload(biformis::bytes(&flat.tris)), g.upload(biformis::bytes(&flat.shades))]);
+    if kept.len() >= 12 {
+        kept.remove(0);
+    }
+    kept.push((flat.clone(), b.clone()));
+    b
+}
+
+/// The tracer's kernel for object `s` (or its shadow) as a step of `pass`; `p`: the parameters of the pass that puts what it
+/// leaves on a plane.
+fn trace(g: &Gpu, ctx: &Ctx, pass: &mut wgpu::ComputePass<'_>, s: &crate::solid::Plan, p: &Params, shadow: bool) -> Result<(), String> {
+    use crate::solid::kernels::{light, pixel};
+    let biformis::Device::Gpu(t) = &g.tracer else { return Err("no card".into()) };
+    let flat = on_card(t, &s.flat);
+    let [nodes, tris, shades] = &*flat;
+    let at = |plane: u32| p.base + plane * p.n * p.n;
+    let mut setup = s.setup;
+    (setup.x0, setup.y0, setup.cols, setup.step) = (p.at_x as u32, p.at_y as u32, p.m, p.r);
+    (setup.sharp_at, setup.soft_at, setup.hue_at) = (at(NRM), at(if s.clear { BEV } else { NRM }), if s.clear { at(T1) } else { u32::MAX });
+    setup.rays = s.shadow.map_or(0, |s| s.1);
+    let objects = t.upload(biformis::bytes(&s.objects));
+    let setup = t.upload(biformis::bytes(&[setup]));
+    let count = p.m * p.dy;
+    if shadow {
+        return t.dispatch(pass, &light::KERNEL, count, &[nodes, tris, &objects, &setup], &ctx.shade, &Default::default());
+    }
+    let lamps = t.upload(biformis::bytes(&s.lamps));
+    t.dispatch(pass, &pixel::KERNEL, count, &[nodes, tris, shades, &objects, &ctx.planes, &lamps, &setup], &ctx.shot, &Default::default())
+}
+
+fn draw(g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)], solids: &[crate::solid::Plan], marks: Vec<u64>, held: Held) -> Option<Vec<RgbaImage>> {
     if !kept.as_ref().is_some_and(|c| c.fits(need)) {
         let since = std::time::Instant::now();
         let old = kept.take().map(|c| c.size);
         *kept = Some(Ctx::new(g, need, old));
         prof(1, since);
     }
-    let ctx = kept.as_ref()?;
+    let ctx = kept.as_mut()?;
     let since = std::time::Instant::now();
     g.queue.write_buffer(&ctx.params, 0, params);
     if !data.is_empty() {
@@ -708,17 +888,64 @@ fn draw(g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, 
     }
     let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("icon") });
     enc.clear_buffer(&ctx.peaks, 0, None);
-    {
+    // where the picture parts from the last one, and the last layer that begins before that: what is there then is kept, for
+    // the next picture (a layer begins by being put on its plane: until then all there is lies on ACC and up, and an
+    // object's ground)
+    let side = outs.first().map_or(0, |o| o.1 as u64);
+    let plane = side * side * 16;
+    let same = |old: &[u64]| old.iter().zip(&marks).take_while(|(a, b)| a == b).count();
+    // (from, to, how much) in the planes and in what is kept of them
+    let top = need.planes * 16;
+    let parts = [(NRM as u64 * plane, 0, plane * 2), (T1 as u64 * plane, plane * 2, 16), (ACC as u64 * plane, plane * 2 + 16, top.saturating_sub(ACC as u64 * plane))];
+    let size: u64 = parts.iter().map(|p| p.2).sum();
+    let from = ctx.snap.as_ref().filter(|s| !marks.is_empty() && s.plane == plane && s.planes.size() == size && same(&s.before) == s.before.len()).map_or(0, |s| s.before.len());
+    let parted = same(&ctx.last);
+    let keep_at = (from + 1..parted.min(steps.len().saturating_sub(1)) + 1).rev().find(|&k| matches!(steps[k].0, Pass::Object) || (steps[k].0 == Pass::Place && layer_of(params, steps[k].1)));
+    if let Some(s) = ctx.snap.as_ref().filter(|_| from > 0) {
+        parts.iter().for_each(|&(at, kept, len)| enc.copy_buffer_to_buffer(&s.planes, kept, &ctx.planes, at, len));
+    }
+    let made = keep_at.map(|k| {
+        let old = ctx.snap.take().map(|s| s.planes).filter(|b| b.size() == size);
+        // (it is read above and written below, one after the other)
+        let planes = old.unwrap_or_else(|| g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("icon kept"), size, usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
+        (k, Snap { before: marks[..k].to_vec(), plane, held: held.clone(), planes })
+    });
+    let cut = made.as_ref().map_or(from, |m| m.0);
+    for part in [&steps[from..cut], &steps[cut..]] {
+        if let Some((k, snap)) = &made {
+            if std::ptr::eq(part.as_ptr(), steps[*k..].as_ptr()) {
+                parts.iter().for_each(|&(at, kept, len)| enc.copy_buffer_to_buffer(&ctx.planes, at, &snap.planes, kept, len));
+            }
+        }
+        if part.is_empty() {
+            continue;
+        }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("icon"), timestamp_writes: None });
-        for &(which, first, count, n) in steps {
+        for &(which, first, count, n) in part {
+            if matches!(which, Pass::Object | Pass::Cast) {
+                let p: Params = bytemuck::pod_read_unaligned(&params[first as usize * STEP as usize..][..STEP as usize]);
+                if let Err(e) = trace(g, ctx, &mut pass, &solids[p.flag as usize], &p, which == Pass::Cast) {
+                    eprintln!("[icons] a 3D object could not be traced on the card: {e}");
+                    return None;
+                }
+            }
             pass.set_pipeline(&g.pipelines[which as usize]);
             pass.set_bind_group(0, &ctx.bind, &[first * STEP as u32]);
             match which {
                 Pass::Blur | Pass::BlurA => pass.dispatch_workgroups(n.div_ceil(64), n, count),
                 Pass::BlurRow | Pass::BlurRowA => pass.dispatch_workgroups(n, 1, count),
+                Pass::HueRows => pass.dispatch_workgroups(n.div_ceil(64), 1, count),
+                Pass::Hue => pass.dispatch_workgroups(1, 1, count),
                 _ => pass.dispatch_workgroups(n.div_ceil(8), n.div_ceil(8), count),
             }
         }
+    }
+    if let Some((_, snap)) = made {
+        ctx.snap = Some(snap);
+    }
+    if !marks.is_empty() {
+        ctx.held = held;
+        ctx.last = marks;
     }
     let bytes = need.out * 4;
     enc.copy_buffer_to_buffer(&ctx.out, 0, &ctx.read, 0, bytes);

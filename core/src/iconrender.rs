@@ -566,8 +566,8 @@ struct Gather {
 type Edge = (Arc<Vec<f32>>, f32, (f32, f32));
 
 enum Gathered {
-    /// the next picture of the job, and the edge it gets
-    Card(Option<Edge>),
+    /// the next picture of the job
+    Card,
     Done(RgbaImage),
 }
 
@@ -596,6 +596,10 @@ pub struct Renderer {
     gather: Option<Gather>,
     /// the coverage of the plate's shape: (shape, size, corner)
     masks: HashMap<(u8, u32, u32), Arc<Vec<f32>>>,
+    /// the wallpaper last resized, and what it was made of
+    behind: Option<(Arc<RgbaImage>, Arc<RgbaImage>)>,
+    /// the plate's masks blurred for its glass edge
+    blurs: HashMap<(u8, u32, u32), Blurs>,
     /// pictures of the plate alone (on nothing), as the processor draws them
     plates: Vec<(PlateKey, Arc<Buf>)>,
     /// the dark look is being drawn from the settings of another look
@@ -1258,8 +1262,10 @@ impl Renderer {
         }
         // (the tests check the sums of the processor's version)
         let mut on_card = None;
-        // (3D objects are traced on the processor)
-        if !self.cpu && !cfg!(test) && gpu::there() && !doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg))) {
+        // (in a theme build the few icons with 3D objects are the processor's: they would hold the card for longer than the
+        // hundreds of flat ones that wait for it)
+        let apart = self.share_card && doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg)));
+        if !self.cpu && !apart && !cfg!(test) && gpu::there() {
             let mut job = self.gather.as_mut().map(|g| std::mem::take(&mut g.job)).unwrap_or_default();
             let written = gpu::write(self, &mut job, doc, app, n);
             if let Some(g) = &mut self.gather {
@@ -1269,26 +1275,47 @@ impl Renderer {
                 on_card = gpu::run(job, self.share_card).and_then(|mut v| v.pop());
             }
         }
-        // the glass edge goes round the plate (not round the picture's alpha: the shadow under the plate would get it too)
-        let mut edge = None;
-        if self.tune.edge_glow > 0.0 && !self.bare && !self.flat {
-            let bg = self.plate_for(doc, app);
-            if bg.shape != Shape::None && bg.fill != FillKind::None {
-                edge = Some((self.mask(bg.shape, n), self.tune.edge_glow, self.tune.light_toward()));
-            }
-        }
         if let (Some(g), Some(img)) = (&mut self.gather, &on_card) {
-            g.pictures.push(Gathered::Card(edge));
+            g.pictures.push(Gathered::Card);
             return img.clone();
         }
+        // the glass edge goes round the plate (not round the picture's alpha: the shadow under the plate would get it too);
+        // the card has put it on already
+        let edge = if on_card.is_none() { self.edge(doc, app) } else { None };
         let mut img = on_card.unwrap_or_else(|| self.render_cpu(doc, app, n));
-        if let Some((mask, amount, light)) = edge {
+        if let Some((shape, amount, light)) = edge {
+            let mask = self.mask(shape, n);
             edge_glow(&mut img, &mask, amount, light);
         }
         if let Some(g) = &mut self.gather {
             g.pictures.push(Gathered::Done(std::mem::take(&mut img)));
         }
         img
+    }
+
+    /// The glass edge round the plate in look `app`: the plate's shape, how strong the edge is and where its light comes from.
+    fn edge(&self, doc: &IconDoc, app: Appearance) -> Option<(Shape, f32, (f32, f32))> {
+        if self.tune.edge_glow <= 0.0 || self.bare || self.flat {
+            return None;
+        }
+        let bg = self.plate_for(doc, app);
+        (bg.shape != Shape::None && bg.fill != FillKind::None).then(|| (bg.shape, self.tune.edge_glow, self.tune.light_toward()))
+    }
+
+    /// The wallpaper `bd` made `n` wide (the last one is kept: it is the same picture after picture).
+    fn backdrop_at(&mut self, bd: Arc<RgbaImage>, n: u32) -> Arc<RgbaImage> {
+        if let Some((_, img)) = self.behind.as_ref().filter(|(of, img)| Arc::ptr_eq(of, &bd) && img.width() == n) {
+            return img.clone();
+        }
+        let img = Arc::new(image::imageops::resize(&*bd, n, n, image::imageops::FilterType::Triangle));
+        self.behind = Some((bd, img.clone()));
+        img
+    }
+
+    /// `edge_blurs` of the plate's mask.
+    fn mask_blurs(&mut self, shape: Shape, n: u32) -> Blurs {
+        let mask = self.mask(shape, n);
+        self.blurs.entry((shape.code(), n, self.tune.corner.to_bits())).or_insert_with(|| Arc::new(edge_blurs(&mask, n as usize))).clone()
     }
 
     /// Several pictures of `doc` at once, in the order of `wants`: the card draws them in one go, many times quicker than one
@@ -1315,13 +1342,8 @@ impl Renderer {
             .zip(wants)
             .map(|(p, w)| match p {
                 Gathered::Done(img) => img,
-                Gathered::Card(edge) => match card.as_mut().and_then(|c| c.next()) {
-                    Some(mut img) => {
-                        if let Some((mask, amount, light)) = edge {
-                            edge_glow(&mut img, &mask, amount, light);
-                        }
-                        img
-                    }
+                Gathered::Card => match card.as_mut().and_then(|c| c.next()) {
+                    Some(img) => img,
                     // (the card is busy: the processor)
                     None => {
                         (self.bare, self.tint_override) = (w.bare, w.tint);
@@ -1448,11 +1470,10 @@ impl Renderer {
         }
     }
 
-    /// A layer that is a 3D object (`crate::solid`): traced with what is drawn so far as the ground under it, then put on
-    /// with its soft shadow.
-    fn draw_solid(&mut self, layer: &Layer, p: &Props, app: Appearance, accum: &mut Buf, place: Place, mask: Option<&[f32]>) {
+    /// The 3D object a layer is, in the colours of the look, and where it is in a picture `n` wide.
+    fn solid_of(&self, layer: &Layer, p: &Props, app: Appearance, n: usize, place: Place) -> Option<(crate::solid::Solid, crate::solid::View)> {
         use crate::solid;
-        let Some(mut s) = solid::Solid::from_svg(&layer.svg) else { return };
+        let mut s = solid::Solid::from_svg(&layer.svg)?;
         // (what the object holds is recoloured as the object is)
         let recolour = |s: &mut solid::Solid, t: Option<[f32; 3]>| {
             if let Some(t) = t {
@@ -1479,18 +1500,33 @@ impl Renderer {
                 recolour(inner, t);
             }
         }
-        let n = accum.n;
         let nf = n as f32;
         let k = p.scale * place.scale;
         let centre = [nf / 2.0 + p.offset[0] * nf * place.scale + place.off[0], nf / 2.0 + p.offset[1] * nf * place.scale + place.off[1]];
         let samples = if self.draft { self.draft_samples.min(Renderer::full_samples(n)) } else if self.quick { 1 } else { Renderer::full_samples(n) };
-        let view = solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)], card: !self.cpu && !cfg!(test) };
+        // (with the layer's glass on, the shadow is the glass's)
+        let shadow = !p.glass.enabled && self.solid_shadow(p) > 0.0;
+        Some((s, solid::View { centre, unit: nf * k * 0.43, samples, plate: [nf * PLATE_MARGIN, nf * (1.0 - PLATE_MARGIN)], card: !self.cpu && !cfg!(test), shadow }))
+    }
+
+    /// How dark the shadow a 3D object casts itself is (the glass tuning's shadow is for flat layers: an object's own only
+    /// follows it a little).
+    fn solid_shadow(&self, p: &Props) -> f32 {
+        if self.flat { 0.0 } else { (0.25 + 0.25 * self.tune.shadow.clamp(0.0, 1.0)) * p.opacity }
+    }
+
+    /// A layer that is a 3D object (`crate::solid`): traced with what is drawn so far as the ground under it, then put on
+    /// with its soft shadow.
+    fn draw_solid(&mut self, layer: &Layer, p: &Props, app: Appearance, accum: &mut Buf, place: Place, mask: Option<&[f32]>) {
+        use crate::solid;
+        let n = accum.n;
+        let Some((s, view)) = self.solid_of(layer, p, app, n, place) else { return };
         let ground = solid::Image { n, pixels: (0..n * n).map(|i| [accum.c[0][i], accum.c[1][i], accum.c[2][i], accum.c[3][i]]).collect() };
         let ground_key = hash_of(&[&|h| ground.pixels.iter().for_each(|p| p.map(f32::to_bits).hash(h))]);
         // (the same object on the same ground is the same picture: the editor draws the icon again for every change)
         let key = hash_of(&[
             &|h| layer.svg.hash(h),
-            &|h| (s.colour.map(f32::to_bits), centre.map(f32::to_bits), view.unit.to_bits(), samples).hash(h),
+            &|h| (s.colour.map(f32::to_bits), view.centre.map(f32::to_bits), view.unit.to_bits(), view.samples, view.shadow).hash(h),
             &|h| ground_key.hash(h),
         ]);
         static KEPT: std::sync::Mutex<Vec<(u64, Arc<solid::Shot>)>> = std::sync::Mutex::new(Vec::new());
@@ -1534,8 +1570,7 @@ impl Renderer {
             return;
         }
         // the shadow it casts on what is under it (traced: soft away from the object, dark where it touches)
-        // (the glass tuning's shadow is for flat layers: an object's own shadow only follows it a little)
-        let strength = if self.flat { 0.0 } else { 0.25 + 0.25 * self.tune.shadow.clamp(0.0, 1.0) } * p.opacity;
+        let strength = if view.shadow { self.solid_shadow(p) } else { 0.0 };
         for (i, sh) in shot.shadow.iter().enumerate() {
             if sh[0] >= 0.999 && sh[1] >= 0.999 && sh[2] >= 0.999 {
                 continue;
@@ -1798,6 +1833,25 @@ pub fn set_tint(c: [f32; 3]) {
 /// The empty border round the plate, a fraction of the icon: the same for every icon, so that all the plates are one size
 /// (what a document holds as its margin is not used).
 pub const PLATE_MARGIN: f32 = 0.04;
+
+/// Wait (at most `limit`) until the card can draw icons with 3D objects in them, whose kernels its driver compiles for some
+/// seconds the first time; false: there is no such card, or not in time. For measuring and comparing.
+pub fn wait_for_card(limit: std::time::Duration) -> bool {
+    let since = std::time::Instant::now();
+    let Some(d) = gpu::tracer() else { return false };
+    while !crate::solid::ready_on(d) {
+        if since.elapsed() > limit {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    true
+}
+
+/// The card the icons are drawn on, for the 3D tracer (None: the processor draws them).
+pub(crate) fn tracer() -> Option<&'static biformis::Device> {
+    gpu::tracer()
+}
 
 pub fn plate_fit() -> f32 {
     1.0 - 2.0 * PLATE_MARGIN
@@ -3368,7 +3422,11 @@ mod tests {
                     return;
                 }
                 let b = gpu::run(job, false).unwrap().remove(0);
-                let a = cpu.render_cpu(&doc, look, n);
+                let mut a = cpu.render_cpu(&doc, look, n);
+                // (the card puts the glass edge on as well)
+                if let Some((shape, amount, light)) = cpu.edge(&doc, look) {
+                    edge_glow(&mut a, &cpu.mask(shape, n), amount, light);
+                }
                 let diffs: Vec<u8> = a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).collect();
                 let mean = diffs.iter().map(|&d| d as f64).sum::<f64>() / diffs.len() as f64;
                 let worst = diffs.iter().max().copied().unwrap_or(0);
@@ -3655,6 +3713,15 @@ fn blur_zero(src: &[f32], n: usize, r: usize) -> Vec<f32> {
     a
 }
 
+/// The plate's coverage blurred for the rim of its glass edge, and wider for the bevel.
+type Blurs = Arc<(Vec<f32>, Vec<f32>)>;
+
+fn edge_blurs(shape: &[f32], n: usize) -> (Vec<f32>, Vec<f32>) {
+    let side = n as f32 * plate_fit();
+    let (r_rim, r_bevel) = (((side * 0.02).round() as usize).max(1), ((side * 0.045).round() as usize).max(2));
+    (blur_zero(shape, n, r_rim), blur_zero(shape, n, r_bevel))
+}
+
 /// The glass edge of the phone's launcher (`android/src/apps.rs`, `glass_edges`) on a finished icon: along the outline
 /// of `shape` (the plate's coverage, n × n) a thin bright rim, strongest on the side turned to the light (`toward`, a
 /// unit vector from the glass to the light) and weaker on the opposite one, and a faint bevel inside it, lighter towards
@@ -3664,13 +3731,10 @@ pub fn edge_glow(img: &mut RgbaImage, shape: &[f32], amount: f32, toward: (f32, 
     if n < 8 || shape.len() != n * n || img.height() as usize != n {
         return;
     }
-    let side = n as f32 * plate_fit();
-    let (r_rim, r_bevel) = (((side * 0.02).round() as usize).max(1), ((side * 0.045).round() as usize).max(2));
     // (the plate is the same picture after picture: its two blurs are kept)
-    type Blurs = std::sync::Arc<(Vec<f32>, Vec<f32>)>;
     static KEPT: std::sync::Mutex<Vec<(u64, Blurs)>> = std::sync::Mutex::new(Vec::new());
     let key = {
-        let mut h = 0xcbf29ce484222325u64 ^ (n as u64) << 32 ^ (r_rim as u64) << 16 ^ r_bevel as u64;
+        let mut h = 0xcbf29ce484222325u64 ^ (n as u64) << 32 ^ plate_fit().to_bits() as u64;
         for v in shape {
             h = (h ^ v.to_bits() as u64).wrapping_mul(0x100000001b3);
         }
@@ -3678,7 +3742,7 @@ pub fn edge_glow(img: &mut RgbaImage, shape: &[f32], amount: f32, toward: (f32, 
     };
     let kept = KEPT.lock().unwrap().iter().find(|k| k.0 == key).map(|k| k.1.clone());
     let blurs = kept.unwrap_or_else(|| {
-        let b: Blurs = std::sync::Arc::new((blur_zero(shape, n, r_rim), blur_zero(shape, n, r_bevel)));
+        let b: Blurs = Arc::new(edge_blurs(shape, n));
         let mut all = KEPT.lock().unwrap();
         if all.len() >= 4 {
             all.remove(0);
@@ -3708,6 +3772,10 @@ pub fn edge_glow(img: &mut RgbaImage, shape: &[f32], amount: f32, toward: (f32, 
             for x in 0..n {
                 let a = shape[y * n + x];
                 if a <= 0.0 {
+                    continue;
+                }
+                // (deep inside the shape there is neither rim nor bevel)
+                if rim[y * n + x] >= 0.97 && bevel[y * n + x] > 0.9999 {
                     continue;
                 }
                 let edge = ((0.97 - rim[y * n + x]) / 0.42).clamp(0.0, 1.0).powf(1.3);

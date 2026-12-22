@@ -132,12 +132,45 @@ struct Job {
 }
 
 enum Done {
-    One { version: u64, look: Appearance, img: image::RgbaImage, small: Vec<(u32, image::RgbaImage)> },
+    One { version: u64, look: Appearance, img: image::RgbaImage, big: Arc<Pic>, small: Vec<(u32, image::RgbaImage)> },
     Grid { version: u64, imgs: Vec<(GridLook, image::RgbaImage)> },
+}
+
+/// A drawn icon as the canvas takes it (made where the icon is drawn: it takes a millisecond or two).
+fn pic_of(img: &image::RgbaImage) -> Arc<Pic> {
+    Arc::new(Pic::from_rgba(img.width(), img.height(), img.as_raw()))
 }
 
 /// the sizes of the small copies under the icon on the stage, in logical pixels
 const SMALL: [u32; 7] = [128, 96, 64, 48, 32, 24, 16];
+
+/// How the next pictures of an object being turned are drawn on the card (rays a side of a pixel, part of the full size),
+/// when the last ones took `ms` and are to take `aim`; `full`: the most rays, `grows`: how much longer a step more takes.
+/// A ray a pixel first, and the size gives way: a picture a little smaller, stretched, is sharper than one whose rays stand
+/// for blocks of pixels. The size stays while the time is near the aim (what lies under the object is kept from picture to
+/// picture, but only at the same size).
+fn next_rough(ms: f32, aim: f32, samples: u32, scale: f32, full: u32, grows: f32) -> (u32, f32) {
+    const LEAST: f32 = 0.6;
+    // (the time goes with the pixels, the square of the side; in steps of a sixteenth)
+    let fit = |to: f32| ((scale * (to / ms.max(1.0)).sqrt() * 16.0).floor() / 16.0).clamp(LEAST, 1.0);
+    if ms > aim * 1.15 {
+        if samples > 1 {
+            (samples - 1, scale)
+        } else if scale > LEAST {
+            (samples, fit(aim).min(scale - 1.0 / 16.0).max(LEAST))
+        } else {
+            (0, scale)
+        }
+    } else if samples == 0 {
+        (if ms * grows < aim { 1 } else { 0 }, scale)
+    } else if scale < 1.0 {
+        (samples, if ms < aim * 0.8 { fit(aim * 0.95).max(scale) } else { scale })
+    } else if samples < full && ms * grows < aim * 0.95 {
+        (samples + 1, scale)
+    } else {
+        (samples, scale)
+    }
+}
 
 /// The small copies, each drawn at its own size on the screen's pixels (not shrunk from a bigger picture, which blurs them).
 fn small_copies(r: &mut Renderer, doc: &IconDoc, look: Appearance, px: f32) -> Vec<(u32, image::RgbaImage)> {
@@ -336,6 +369,9 @@ struct Composer {
     /// the box round the selection on the icon, relative to the icon's top left
     sel_box: Option<[f32; 4]>,
     save_due: bool,
+    /// `MEMRIUM_ICONS_SPIN` (see `spin`): since when, the frames and the pictures of the icon in them
+    spinning: Option<(std::time::Instant, u32, u32)>,
+    spun: u64,
     /// the vector editor: its tool is on the stage's toolbox, and it edits the SVG of one layer
     vec: vector::Editor,
     vec_layer: Option<u32>,
@@ -741,6 +777,8 @@ impl Composer {
             cdrag: None,
             sel_box: None,
             save_due: false,
+            spinning: std::env::var_os("MEMRIUM_ICONS_SPIN").map(|_| (std::time::Instant::now(), 0, 0)),
+            spun: 0,
             vec: vector::Editor::new(),
             vec_layer: None,
             vec_flushed: None,
@@ -1340,7 +1378,7 @@ impl Composer {
                     let img = r.render(&doc, self.look, self.n_px());
                     r.backdrop = None;
                     let small = if self.drafting { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
-                    self.accept(Done::One { version: self.version, look: self.look, img, small });
+                    self.accept(Done::One { version: self.version, look: self.look, big: pic_of(&img), img, small });
                 }
             }
         }
@@ -1369,9 +1407,8 @@ impl Composer {
     }
 
     fn accept(&mut self, d: Done) {
-        let pic = |img: &image::RgbaImage| Arc::new(Pic::from_rgba(img.width(), img.height(), img.as_raw()));
         match d {
-            Done::One { version, look, img, small } => {
+            Done::One { version, look, img, big, small } => {
                 // a picture of an older document is shown until the newer one arrives, but not after a newer one has been shown
                 if self.shown.as_ref().is_some_and(|s| s.version > version) {
                     return;
@@ -1380,17 +1417,48 @@ impl Composer {
                 let small = if small.is_empty() && self.shown.as_ref().is_some_and(|s| s.look == look) {
                     self.shown.take().map(|s| s.small).unwrap_or_default()
                 } else {
-                    small.iter().map(|(n, img)| (*n, pic(img))).collect()
+                    small.iter().map(|(n, img)| (*n, pic_of(img))).collect()
                 };
-                self.shown = Some(Shown { version, look, big: pic(&img), img, small });
+                self.shown = Some(Shown { version, look, big, img, small });
             }
             Done::Grid { version, imgs } => {
                 if self.grid.as_ref().is_some_and(|g| g.0 > version) {
                     return;
                 }
-                self.grid = Some((version, imgs.iter().map(|(l, img)| (*l, pic(img))).collect()));
+                self.grid = Some((version, imgs.iter().map(|(l, img)| (*l, pic_of(img))).collect()));
             }
         }
+    }
+
+    /// `MEMRIUM_ICONS_SPIN=<zoom of the stage, 0.5 to 2>`: the first 3D object turns by itself, as if dragged, and every second the frames of the window
+    /// and the new pictures of the icon in them are told. Nothing is saved. For measuring the whole of it.
+    fn spin(&mut self, host: &mut Host) {
+        if self.spinning.is_none() {
+            return;
+        }
+        if let Some(z) = std::env::var("MEMRIUM_ICONS_SPIN").ok().and_then(|z| z.parse().ok()) {
+            self.set_zoom(z);
+        }
+        let full = self.n_px();
+        let Some((since, frames, pictures)) = &mut self.spinning else { return };
+        *frames += 1;
+        let version = self.shown.as_ref().map_or(0, |s| s.version);
+        if version != self.spun {
+            (*pictures, self.spun) = (*pictures + 1, version);
+        }
+        let took = since.elapsed().as_secs_f32();
+        if took >= 1.0 {
+            let side = self.shown.as_ref().map_or(0, |s| s.img.width());
+            eprintln!("[icons] turning: {:.0} frames a second, {:.0} pictures of the icon, {side} px of {full}", *frames as f32 / took, *pictures as f32 / took);
+            (*since, *frames, *pictures) = (std::time::Instant::now(), 0, 0);
+        }
+        let id = self.doc.as_ref().and_then(|d| d.layers().iter().find(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg))).map(|l| l.id));
+        if let Some((id, mut s)) = id.and_then(|id| Some((id, self.solid_of(id)?))) {
+            s.turn += 1.0;
+            self.set_solid(id, s);
+            self.save_due = false;
+        }
+        host.redraw = true;
     }
 
     fn poll(&mut self) {
@@ -1424,6 +1492,12 @@ impl Composer {
         let doc = self.doc.as_ref()?;
         let node = doc.find(id)?;
         let Kind::Layer(layer) = &node.kind else { return None };
+        // (while an object is turned the list keeps the picture it had: it is drawn again once let go)
+        if self.drafting {
+            if let Some((_, pic)) = self.thumbs.get(&id) {
+                return Some(pic.clone());
+            }
+        }
         let p = iconrender::effective_props(node, self.look);
         let look = self.look;
         let key = hash_of(&[&|h| layer.svg.hash(h), &|h| p.fill.map(|c| c.map(|v| v.to_bits())).hash(h), &|h| look.slot().hash(h)]);
@@ -3862,12 +3936,12 @@ impl App for Composer {
             memrium_core::iconrender::use_all_cores(true);
             let mut renderer = Renderer::new();
             // the pictures drawn while an object turns are as careful as the time allows: on the processor about 30 a
-            // second, on the dedicated card about 10 (sharp, at full size, rather than smooth: a big glass icon takes it
-            // ~100 ms with a ray a pixel). When there is time to spare first at full size, then with all the bounces and
+            // second, on the dedicated card 60 (see `Rough`). On the processor, when there is time to spare first at full size, then with all the bounces and
             // a jittered ray, then with all the rays (the final picture); when they come too slow, fewer rays first, then
             // smaller (shown stretched to the stage: soft while it turns, sharp once it is let go)
             let mut rough_scale = 1.0f32;
             let mut rough_samples = 0u32;
+            let mut rough_card = false;
             // (the time of the rough pictures, an average of the last few: one slow picture, the processor busy with
             // something else for a moment, does not make the next ones rough)
             let mut rough_ms = 0.0f32;
@@ -3910,7 +3984,7 @@ impl App for Composer {
                         if solid::stops() != begun {
                             continue;
                         }
-                        if done_tx.send(Done::One { version: job.version, look: job.look, img, small: Vec::new() }).is_err() {
+                        if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small: Vec::new() }).is_err() {
                             break;
                         }
                         wake.wake();
@@ -3924,13 +3998,21 @@ impl App for Composer {
                         }
                     }
                     let n = if job.draft { ((job.n as f32 * rough_scale) as u32).clamp(job.n.min(160), job.n) } else { job.n };
+                    // (the card begins with a ray a pixel, see `next_rough`)
+                    if solid::on_card() && !rough_card {
+                        (rough_card, rough_samples) = (true, rough_samples.max(1));
+                    }
                     renderer.draft_samples = rough_samples;
                     let since = std::time::Instant::now();
                     let img = renderer.render(&job.doc, job.look, n);
                     if job.draft {
-                        let aim: f32 = if solid::on_card() { 110.0 } else { 30.0 };
+                        let card = solid::on_card();
+                        // (the rest of the 16 ms of a frame goes to showing it)
+                        let aim: f32 = if card { 11.5 } else { 30.0 };
                         let this = since.elapsed().as_secs_f32() * 1000.0;
-                        rough_ms = if rough_seen == 0 { this } else { rough_ms * 0.6 + this * 0.4 };
+                        // (on the card the first two of a new size are slower: what lies under the object is drawn again)
+                        let fresh = if card { 3 } else { 1 };
+                        rough_ms = if rough_seen < fresh { this } else { rough_ms * 0.6 + this * 0.4 };
                         rough_seen += 1;
                         let ms = rough_ms;
                         let full = Renderer::full_samples(job.n as usize);
@@ -3943,7 +4025,9 @@ impl App for Composer {
                         if std::env::var_os("MEMRIUM_ICONS_DRAFT_LOG").is_some() {
                             eprintln!("[icons] turning: {n} of {} px, {} rays a side, {this:.0} ms (on average {ms:.0})", job.n, rough_samples);
                         }
-                        if ms > aim * 1.25 && rough_samples > 0 {
+                        if card {
+                            (rough_samples, rough_scale) = next_rough(ms, aim, rough_samples, rough_scale, full, grows(rough_samples));
+                        } else if ms > aim * 1.25 && rough_samples > 0 {
                             rough_samples -= 1;
                         } else if rough_samples == 0 && (rough_scale < 1.0 || ms > aim) {
                             // (the time goes with the pixels, the square of the side; changed slowly)
@@ -3953,7 +4037,9 @@ impl App for Composer {
                             rough_samples += 1;
                         }
                         // (each way of drawing is judged by two pictures of its own at least)
-                        if rough_seen < 2 {
+                        // (and on the card many more before it is drawn better: going back and forth shows)
+                        let better = rough_samples > before.0 || rough_scale > before.1;
+                        if rough_seen < if !card { 2 } else if better { 20 } else { 5 } {
                             (rough_samples, rough_scale) = before;
                         } else if (rough_samples, rough_scale) != before {
                             rough_seen = 0;
@@ -3969,7 +4055,7 @@ impl App for Composer {
                     if !job.draft && solid::stops() != begun {
                         continue;
                     }
-                    if done_tx.send(Done::One { version: job.version, look: job.look, img, small }).is_err() {
+                    if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small }).is_err() {
                         break;
                     }
                     wake.wake();
@@ -4287,6 +4373,7 @@ impl App for Composer {
         // the shell shows the menus when it can; else they are along the top of this window
         let top = if host.menu_bar { 0.0 } else { MENU_H };
         let body_h = h - BAR_H - top;
+        self.spin(host);
         self.poll();
         // the document as it was when this press began, for Undo
         if ui.click {
@@ -4362,7 +4449,7 @@ impl App for Composer {
             self.draw_picker(ui, panel, host);
         }
         // a press that changed the document is one step of history
-        if !ui.held {
+        if !ui.held && self.spinning.is_none() {
             // the drag is over: the 3D objects are drawn properly
             if self.drafting {
                 self.drafting = false;
@@ -4843,6 +4930,23 @@ mod tests {
     }
 
     #[test]
+    fn the_rough_pictures_settle_at_sixty_a_second_on_the_card() {
+        // (the time of a picture: something that never changes, and the rays, by the pixels)
+        for (still, ray, sharp) in [(2.0, 1.0, true), (4.0, 11.0, true), (8.0, 23.0, false), (15.0, 60.0, false)] {
+            let time = |s: u32, k: f32| (still + ray * (s * s).max(1) as f32 * if s == 0 { 0.3 } else { 1.0 }) * k * k;
+            let (mut s, mut k) = (1, 1.0);
+            let mut last = Vec::new();
+            for _ in 0..24 {
+                (s, k) = next_rough(time(s, k), 15.0, s, k, 2, 1.5);
+                last.push((s, k));
+            }
+            let (a, b) = (last[last.len() - 1], last[last.len() - 2]);
+            assert!(time(a.0, a.1) <= 15.0 * 1.15 || a == (0, 0.6), "{still} {ray}: {last:?}");
+            assert!(!sharp || (a == b && a.1 == 1.0 && a.0 >= 1), "{still} {ray}: {last:?}");
+        }
+    }
+
+    #[test]
     fn a_layer_can_be_flipped_and_the_icon_goes_back_to_the_original() {
         let mut r = Rig::new();
         let first = r.app.doc.as_ref().unwrap().layers()[0].id;
@@ -4910,10 +5014,15 @@ mod tests {
         let id = r.app.doc.as_ref().unwrap().layers()[0].id;
         r.app.sel = Some(Sel::Node(id));
         r.frame();
+        // (the button is down on the object, as in a drag: nothing is saved until it is let go)
+        r.state.pointer_move([r.app.big_rect[0] + r.app.big_rect[2] / 2.0, r.app.big_rect[1] + r.app.big_rect[3] / 2.0]);
+        r.frame();
+        r.state.pointer_down([r.app.big_rect[0] + r.app.big_rect[2] / 2.0, r.app.big_rect[1] + r.app.big_rect[3] / 2.0]);
+        r.frame();
         for held in [None, Some(0)] {
             r.app.inner = held.map(|i| (id, i));
             let mut times = Vec::new();
-            for _ in 0..8 {
+            for _ in 0..40 {
                 let mut s = r.app.solid_of(id).unwrap();
                 s.turn += 1.0;
                 r.app.set_solid(id, s);
@@ -4925,6 +5034,84 @@ mod tests {
         }
     }
 
+    /// A film of the editor with 3D icons turning, 1920 x 1080 at 60 frames a second, the icon as careful as it is drawn while
+    /// it is dragged on a dedicated card (560 of 640 px, a ray a pixel):
+    /// `RECORD_DOCS=<a.memicon:b.memicon> RECORD_TO=<film.mp4> cargo test --release --bin memrium_icons record_turning -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn record_turning() {
+        use std::io::Write;
+        const FW: usize = 1920;
+        const FH: usize = 1080;
+        let frames: usize = std::env::var("RECORD_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(360);
+        let mut r = Rig::new();
+        r.app.backdrop = 3;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        r.app.jobs = Some(tx);
+        memrium_core::iconrender::wait_for_card(std::time::Duration::from_secs(60));
+        memrium_core::iconrender::use_all_cores(true);
+        let mut film = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1920x1080", "-r", "60", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+            .arg(std::env::var("RECORD_TO").unwrap())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = film.stdin.take().unwrap();
+        let (mut times, mut buf) = (Vec::new(), vec![0u8; FW * FH * 4]);
+        for path in std::env::var("RECORD_DOCS").unwrap().split(':') {
+            let doc = icondoc::load(std::path::Path::new(path)).unwrap();
+            let ids: Vec<u32> = doc.layers().iter().filter(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg))).map(|l| l.id).collect();
+            let first: Vec<Solid> = ids.iter().map(|id| match &doc.find(*id).unwrap().kind { Kind::Layer(l) => Solid::from_svg(&l.svg).unwrap(), _ => unreachable!() }).collect();
+            r.app.doc = Some(doc);
+            r.app.shown = None;
+            r.app.thumbs.clear();
+            r.app.sel = None;
+            r.app.set_zoom(2.0);
+            let mut draw = Renderer::new();
+            draw.tune = r.app.tune;
+            // (the looks along the bottom)
+            let looks = GRID_ORDER.iter().map(|l| (*l, { draw.tint_by_icon = l.1; draw.render(r.app.doc.as_ref().unwrap(), l.0, GRID_N) })).collect();
+            draw.tint_by_icon = false;
+            r.app.version += 1;
+            r.app.accept(Done::Grid { version: r.app.version, imgs: looks });
+            (draw.draft, draw.draft_samples) = (true, 1);
+            // (let go at the end: drawn with all the care, as the editor does)
+            for k in 0..frames + 60 {
+                let still = k >= frames;
+                draw.draft = !still;
+                // (a whole turn, tipped to and fro on the way; it ends as it began)
+                let a = k.min(frames) as f32 / frames as f32 * std::f32::consts::TAU;
+                for (id, s) in ids.iter().zip(&first) {
+                    r.app.set_solid(*id, Solid { turn: s.turn + a.to_degrees(), tilt: s.tilt + 14.0 * a.sin(), ..s.clone() });
+                }
+                r.app.sent = Some((r.app.version, r.app.look, false));
+                let t = std::time::Instant::now();
+                draw.backdrop = r.app.behind.clone();
+                let img = draw.render(r.app.doc.as_ref().unwrap(), r.app.look, if still { 640 } else { 560 });
+                if !still {
+                    times.push(t.elapsed().as_secs_f32() * 1e3);
+                }
+                let big = pic_of(&img);
+                r.app.accept(Done::One { version: r.app.version, look: r.app.look, img, big, small: Vec::new() });
+                buf.fill(0);
+                let mut canvas = Canvas::new(&mut buf, FW, FH);
+                let mut painter = SoftDraw::new(&mut canvas, &mut r.gfx);
+                let dt = r.state.begin_frame();
+                let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(true, [0.23, 0.55, 1.0]), dt);
+                r.app.draw(&mut ui, [FW as f32, FH as f32], &mut r.host);
+                let seen = ui.edit_seen;
+                r.state.end_frame(seen);
+                r.app.save_due = false;
+                r.app.drafting = true;
+                pipe.write_all(&buf).unwrap();
+            }
+        }
+        drop(pipe);
+        assert!(film.wait().unwrap().success());
+        times.sort_by(f32::total_cmp);
+        eprintln!("the icon: {:.1} ms a picture, 99 of 100 within {:.1} ms", times[times.len() / 2], times[times.len() * 99 / 100]);
+    }
+
     /// How long a picture of a 3D icon takes while it turns, by the rays a pixel and the size:
     /// `BENCH_DOC=<file.memicon> cargo test --release --bin memrium_icons bench_draft -- --ignored --nocapture`
     #[test]
@@ -4934,6 +5121,7 @@ mod tests {
         let id = doc.layers().iter().find(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg))).expect("a 3D layer").id;
         let mut r = Renderer::new();
         r.draft = true;
+        memrium_core::iconrender::wait_for_card(std::time::Duration::from_secs(60));
         memrium_core::iconrender::use_all_cores(std::env::var_os("NARROW").is_none());
         for n in [740u32, 1000] {
             for samples in 0..=Renderer::full_samples(n as usize) {

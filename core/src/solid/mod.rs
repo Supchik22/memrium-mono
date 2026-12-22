@@ -9,6 +9,8 @@ mod trace;
 
 pub use mesh::{import, outlines};
 pub use kernel::on_card;
+pub(crate) use kernel::{kernel as kernels, ready_on};
+pub(crate) use trace::{plan, soft_radius, Flat, Plan, Points};
 pub use trace::{render, stop, stoppable, stops, Ground, Image, Shot, View};
 
 use serde::{Deserialize, Serialize};
@@ -199,8 +201,20 @@ impl Solid {
         let head = &svg[..svg.len().min(200)];
         let from = head.find(MARK)? + MARK.len();
         let to = from + svg[from..].find('"')?;
-        let json = svg[from..to].replace("&quot;", "\"").replace("&lt;", "<").replace("&amp;", "&");
-        serde_json::from_str(&json).ok()
+        // (the last ones read are kept: the editor asks for the same object several times a frame, and one with many points
+        // takes milliseconds to read)
+        static KEPT: std::sync::Mutex<Vec<(String, Solid)>> = std::sync::Mutex::new(Vec::new());
+        let json = &svg[from..to];
+        if let Some((_, s)) = KEPT.lock().unwrap().iter().find(|k| k.0 == json) {
+            return Some(s.clone());
+        }
+        let s: Solid = serde_json::from_str(&json.replace("&quot;", "\"").replace("&lt;", "<").replace("&amp;", "&")).ok()?;
+        let mut kept = KEPT.lock().unwrap();
+        if kept.len() >= 12 {
+            kept.remove(0);
+        }
+        kept.push((json.to_string(), s.clone()));
+        Some(s)
     }
 
     /// What it is called in the list of what a glass holds.
@@ -239,7 +253,7 @@ mod tests {
     }
 
     fn view() -> View {
-        View { centre: [48.0, 48.0], unit: 34.0, samples: 1, plate: [0.0, 96.0], card: false }
+        View { centre: [48.0, 48.0], unit: 34.0, samples: 1, plate: [0.0, 96.0], card: false, shadow: true }
     }
 
     #[test]

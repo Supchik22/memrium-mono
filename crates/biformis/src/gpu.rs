@@ -49,6 +49,13 @@ pub struct Times {
     pub read: Duration,
 }
 
+/// The workgroups `count` indices take, across and down.
+fn groups(count: u32) -> (u32, u32) {
+    let groups = count.div_ceil(GROUP);
+    let gx = groups.min(65535);
+    (gx, groups.div_ceil(gx))
+}
+
 pub(crate) fn hash(bytes: &[u8]) -> u64 {
     // FNV-1a over 8 bytes at a time (a 10 MB scene is hashed in about a millisecond)
     let mut h = 0xcbf29ce484222325u64;
@@ -106,6 +113,51 @@ impl Gpu {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("biformis"), required_limits: limits, ..Default::default() }))
             .map_err(|e| e.to_string())?;
         Ok(Gpu { device, queue, info, pipelines: Arc::default(), warming: Arc::default(), kept: Mutex::default(), last: Mutex::default(), share: Mutex::default(), split: Mutex::default(), spare: Mutex::default() })
+    }
+
+    /// A card another part of the program has opened already: kernels run there can take and give buffers of that part (see
+    /// [`Gpu::dispatch`]). `device` must allow 8 storage buffers in a stage, as wgpu's default limits do.
+    pub fn on(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo) -> Gpu {
+        Gpu { device, queue, info, pipelines: Arc::default(), warming: Arc::default(), kept: Mutex::default(), last: Mutex::default(), share: Mutex::default(), split: Mutex::default(), spare: Mutex::default() }
+    }
+
+    /// `bytes` in a buffer of their own, for [`Gpu::dispatch`].
+    pub fn upload(&self, bytes: &[u8]) -> wgpu::Buffer {
+        let size = (bytes.len().max(4) as u64).next_multiple_of(4);
+        let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis upload"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM, mapped_at_creation: true });
+        b.slice(..).get_mapped_range_mut()[..bytes.len()].copy_from_slice(bytes);
+        b.unmap();
+        b
+    }
+
+    /// The kernel for every index below `n` (at most 4 million) as a step of the caller's own `pass`: its inputs are buffers
+    /// on the card and its results stay there, in `out`, for the steps after it. Nothing is waited for.
+    pub fn dispatch(&self, pass: &mut wgpu::ComputePass<'_>, k: &Kernel, n: u32, inputs: &[&wgpu::Buffer], out: &wgpu::Buffer, params: &Params) -> Result<(), String> {
+        if n == 0 {
+            return Ok(());
+        }
+        if n > RUN {
+            return Err(format!("{n} indices in one run"));
+        }
+        let (pipeline, layout) = self.pipeline(k)?;
+        let (gx, gy) = groups(n);
+        let mut p = Vec::with_capacity(32);
+        for v in [n, gx * GROUP, 0, 0] {
+            p.extend_from_slice(&v.to_le_bytes());
+        }
+        p.extend_from_slice(&params.0);
+        p.resize(p.len().next_multiple_of(16), 0);
+        let uniform = self.upload(&p);
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: out.as_entire_binding() },
+        ];
+        entries.extend(inputs.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(k.name), layout: &layout, entries: &entries });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(gx, gy, 1);
+        Ok(())
     }
 
     pub fn software(&self) -> bool {
@@ -247,9 +299,7 @@ impl Gpu {
         let mut base = 0u32;
         while base < n {
             let count = run.min(n - base);
-            let groups = count.div_ceil(GROUP);
-            let gx = groups.min(65535);
-            let gy = groups.div_ceil(gx);
+            let (gx, gy) = groups(count);
             let mut p = Vec::with_capacity(uniform.size() as usize);
             for v in [count, gx * GROUP, from + base, 0] {
                 p.extend_from_slice(&v.to_le_bytes());

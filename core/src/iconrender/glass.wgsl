@@ -87,6 +87,10 @@ var<private> z: u32;
 @group(0) @binding(3) var<storage, read> data: array<u32>;
 @group(0) @binding(4) var<storage, read_write> outp: array<u32>;
 
+// what the 3D tracer's kernels (solid/kernel.rs) left: a 3D object (4 numbers a point) and its shadow (3 a point)
+@group(0) @binding(6) var<storage, read> shot: array<f32>;
+@group(0) @binding(7) var<storage, read> shade: array<f32>;
+
 fn at(k: u32, i: u32) -> u32 {
     return ps[z].base + k * ps[z].n * ps[z].n + i;
 }
@@ -297,6 +301,9 @@ fn blur(@builtin(local_invocation_id) l: vec3<u32>, @builtin(workgroup_id) w: ve
             var v = vec4<f32>(0.0);
             if xi >= 0 && xi < i32(n) {
                 v = planes[row + u32(xi)];
+            } else if ps[z].flag == 1u {
+                // (the picture goes on past its edge as it is there)
+                v = planes[row + u32(clamp(xi, 0, i32(n) - 1))];
             }
             tile[k] = v;
         }
@@ -316,7 +323,12 @@ fn blur(@builtin(local_invocation_id) l: vec3<u32>, @builtin(workgroup_id) w: ve
             sum += planes[row + j];
         }
     }
-    planes[at(ps[z].dst, x * n + y)] = max(sum / f32(2u * r + 1u), vec4<f32>(0.0));
+    var count = 2u * r + 1u;
+    if ps[z].flag == 2u {
+        // (the mean of what lies in the picture alone)
+        count = min(x + r, n - 1u) - (max(x, r) - r) + 1u;
+    }
+    planes[at(ps[z].dst, x * n + y)] = max(sum / f32(count), vec4<f32>(0.0));
 }
 
 // the same on planes of alpha
@@ -402,9 +414,9 @@ fn blur_row(@builtin(local_invocation_id) l: vec3<u32>, @builtin(workgroup_id) w
     }
 }
 
-// the same on planes of alpha
-var<workgroup> row_c: array<f32, 512>;
-var<workgroup> row_d: array<f32, 512>;
+// the same on planes of alpha, for pictures of up to 2048 pixels (a number a pixel: a longer row fits in the group's memory)
+var<workgroup> row_c: array<f32, 2048>;
+var<workgroup> row_d: array<f32, 2048>;
 
 @compute @workgroup_size(256, 1, 1)
 fn blur_row_a(@builtin(local_invocation_id) l: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>) {
@@ -732,6 +744,39 @@ fn fringe(@builtin(global_invocation_id) g: vec3<u32>) {
     planes[j] = vec4<f32>(c, da);
 }
 
+// what the glass edge reads of a blurred mask, and which way it faces there (edge_glow of iconrender.rs)
+fn word(off: u32, x: u32, y: u32) -> f32 {
+    let n = ps[z].n;
+    return bitcast<f32>(data[off + min(y, n - 1u) * n + min(x, n - 1u)]);
+}
+
+fn faces(off: u32, x: u32, y: u32) -> vec2<f32> {
+    let d = vec2<f32>(word(off, x + 1u, y) - word(off, max(x, 1u) - 1u, y), word(off, x, y + 1u) - word(off, x, max(y, 1u) - 1u));
+    let l = length(d);
+    return select(-d / max(l, 1e-5), vec2<f32>(0.0), l < 1e-5);
+}
+
+// `edge_glow` of iconrender.rs on a finished pixel (0 to 255). `src2`, `src3`: where the plate's mask blurred a little and
+// wider lie in `data`; `rim`: how strong; (lx, ly): toward the light
+fn glass_edge(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
+    if word(ps[z].mask_off, x, y) <= 0.0 { return c; }
+    let light = vec2<f32>(ps[z].lx, ps[z].ly);
+    let edge = spow(clamp((0.97 - word(ps[z].src2, x, y)) / 0.42, 0.0, 1.0), 1.3);
+    let facing = dot(faces(ps[z].src2, x, y), light);
+    let lit = 0.2 + 0.8 * spow(max(facing, 0.0), 1.2) + 0.6 * spow(max(-facing, 0.0), 1.5);
+    let rim = min(edge * lit * 0.8 * ps[z].rim, 0.85);
+    let band = min(clamp(1.0 - word(ps[z].src3, x, y), 0.0, 1.0) * 1.6, 1.0);
+    let shade = dot(faces(ps[z].src3, x, y), light) * band * ps[z].rim;
+    var v = c;
+    if shade > 0.0 {
+        v += (vec3<f32>(255.0) - v) * min(shade * 0.22, 1.0);
+    } else {
+        v *= max(1.0 + shade * 0.18, 0.0);
+    }
+    v += (vec3<f32>(255.0) - v) * rim;
+    return clamp(floor(v + 0.5), vec3<f32>(0.0), vec3<f32>(255.0));
+}
+
 // Buf::to_image: straight alpha, 8 bits a channel (`data_off`: where this picture starts in the result)
 @compute @workgroup_size(8, 8)
 fn pack(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -744,6 +789,139 @@ fn pack(@builtin(global_invocation_id) g: vec3<u32>) {
     if a > 0.0 {
         c = vec3<u32>(floor(clamp(v.rgb / a, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0 + 0.5));
     }
+    if ps[z].flag != 0u {
+        c = vec3<u32>(glass_edge(vec3<f32>(c), g.x, g.y));
+    }
     let al = u32(floor(a * 255.0 + 0.5));
     outp[ps[z].data_off + i] = c.x | (c.y << 8u) | (c.z << 16u) | (al << 24u);
+}
+
+// ------------------------------------------------------------------------------------------ 3D objects (solid/trace.rs)
+
+fn linear(c: f32) -> f32 {
+    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
+
+// Ground::new: the picture so far (src) in linear light, for the rays to look at
+@compute @workgroup_size(8, 8)
+fn ground(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    if g.x >= ps[z].n || g.y >= ps[z].n { return; }
+    let i = g.y * ps[z].n + g.x;
+    let v = planes[at(ps[z].src, i)];
+    var o = vec4<f32>(0.0);
+    if v.w > 1e-5 {
+        let c = max(v.rgb / v.w, vec3<f32>(0.0));
+        o = vec4<f32>(vec3<f32>(linear(c.r), linear(c.g), linear(c.b)) * v.w, v.w);
+    }
+    planes[at(ps[z].dst, i)] = o;
+}
+
+// Ground::hue in two steps: the sum of each row of src, at the start of dst; then the sum of those, made a hue
+@compute @workgroup_size(64)
+fn hue_rows(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    let n = ps[z].n;
+    if g.x >= n { return; }
+    var sum = vec4<f32>(0.0);
+    for (var x = 0u; x < n; x++) {
+        sum += planes[at(ps[z].src, g.x * n + x)];
+    }
+    planes[at(ps[z].dst, g.x)] = sum;
+}
+
+@compute @workgroup_size(1)
+fn hue(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    if g.x != 0u { return; }
+    var sum = vec3<f32>(0.0);
+    for (var y = 0u; y < ps[z].n; y++) {
+        sum += planes[at(ps[z].src, y)].rgb;
+    }
+    let lum = max(dot(sum, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-6);
+    planes[at(ps[z].dst, 0u)] = vec4<f32>(clamp(sum / lum, vec3<f32>(0.0), vec3<f32>(3.0)), 1.0);
+}
+
+// which point of the traced grid pixel g is in (`at_x`, `at_y`: its first pixel, `m` points across, `dy` down, `r` pixels
+// between two), or u32 max outside it
+fn point(g: vec3<u32>) -> u32 {
+    let x = i32(g.x) - ps[z].at_x;
+    let y = i32(g.y) - ps[z].at_y;
+    if x < 0 || y < 0 { return 0xffffffffu; }
+    let c = u32(x) / ps[z].r;
+    let r = u32(y) / ps[z].r;
+    if c >= ps[z].m || r >= ps[z].dy { return 0xffffffffu; }
+    return r * ps[z].m + c;
+}
+
+// the object as traced, on a plane
+@compute @workgroup_size(8, 8)
+fn object(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    if g.x >= ps[z].n || g.y >= ps[z].n { return; }
+    let k = point(g);
+    var v = vec4<f32>(0.0);
+    if k != 0xffffffffu {
+        v = vec4<f32>(shot[k * 4u], shot[k * 4u + 1u], shot[k * 4u + 2u], shot[k * 4u + 3u]);
+    }
+    planes[at(ps[z].dst, g.y * ps[z].n + g.x)] = v;
+}
+
+// its shadow as traced, on a plane (1: all the light)
+@compute @workgroup_size(8, 8)
+fn cast_shadow(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    if g.x >= ps[z].n || g.y >= ps[z].n { return; }
+    let k = point(g);
+    var v = vec4<f32>(1.0);
+    if k != 0xffffffffu {
+        v = vec4<f32>(shade[k * 3u], shade[k * 3u + 1u], shade[k * 3u + 2u], 1.0);
+    }
+    planes[at(ps[z].dst, g.y * ps[z].n + g.x)] = v;
+}
+
+// what is under the object (dst) darkened by its shadow (src), whose colours part by `r` pixels
+@compute @workgroup_size(8, 8)
+fn darken(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    let n = ps[z].n;
+    if g.x >= n || g.y >= n { return; }
+    let i = g.y * n + g.x;
+    let r = ps[z].r;
+    let lo = (max(g.y, r) - r) * n + max(g.x, r) - r;
+    let hi = min(g.y + r, n - 1u) * n + min(g.x + r, n - 1u);
+    let sh = vec3<f32>(planes[at(ps[z].src, lo)].r, planes[at(ps[z].src, i)].g, planes[at(ps[z].src, hi)].b);
+    if all(sh >= vec3<f32>(0.999)) { return; }
+    let j = at(ps[z].dst, i);
+    let k = clamp(vec3<f32>(1.0) - (vec3<f32>(1.0) - sh) * ps[z].shadow_amount * mask(i), vec3<f32>(0.0), vec3<f32>(1.0));
+    planes[j] = vec4<f32>(planes[j].rgb * k, planes[j].w);
+}
+
+// `fringe` of solid/trace.rs: the coloured edge along the inside of the object's outline (dst: the object; src, src2: its
+// alpha and that blurred; `fringe`: how strong, `r`: how far apart the colours are)
+fn edge_band(x: i32, y: i32) -> f32 {
+    let n = i32(ps[z].n);
+    if x < 0 || y < 0 || x >= n || y >= n { return 0.0; }
+    let i = u32(y * n + x);
+    return clamp((alphas[aat(ps[z].src, i)] - alphas[aat(ps[z].src2, i)]) * 2.6, 0.0, 1.0);
+}
+
+@compute @workgroup_size(8, 8)
+fn solid_edge(@builtin(global_invocation_id) g: vec3<u32>) {
+    z = g.z;
+    if g.x >= ps[z].n || g.y >= ps[z].n { return; }
+    let i = g.y * ps[z].n + g.x;
+    let a = alphas[aat(ps[z].src, i)];
+    if a <= 0.0 { return; }
+    let x = i32(g.x);
+    let y = i32(g.y);
+    let off = i32(ps[z].r);
+    let red = edge_band(x - off, y - off);
+    let blue = edge_band(x + off, y + off);
+    let mid = edge_band(x, y);
+    if red + blue + mid <= 0.0 { return; }
+    let add = red * vec3<f32>(1.0, 0.2, 0.36) + blue * vec3<f32>(0.16, 0.58, 1.0) + vec3<f32>(mid * 0.3);
+    let j = at(ps[z].dst, i);
+    let k = 1.0 - 0.25 * ps[z].fringe * min(red + blue, 1.0);
+    planes[j] = vec4<f32>(min(planes[j].rgb * k + add * ps[z].fringe * 1.1 * a, vec3<f32>(a)), planes[j].w);
 }

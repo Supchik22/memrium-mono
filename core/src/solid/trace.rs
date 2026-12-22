@@ -130,6 +130,8 @@ pub struct View {
     pub plate: [f32; 2],
     /// the shadow may be traced on the dedicated graphics card (when the GPU preset keeps it on)
     pub card: bool,
+    /// the shadow is wanted (an object put on as a glass layer has the glass's)
+    pub shadow: bool,
 }
 
 // (far: next to no perspective, the parallel edges of an isometric drawing)
@@ -329,8 +331,6 @@ struct Obj<'a> {
 struct Scene<'a> {
     /// the main object first, then what it holds
     objects: Vec<Obj<'a>>,
-    /// the main object: its light is the scene's
-    solid: &'a Solid,
     ground: &'a Ground,
     studio: &'a Studio,
     view: View,
@@ -340,96 +340,21 @@ struct Scene<'a> {
 
 
 impl Scene<'_> {
-    fn to_world(&self, v: V) -> V {
-        add(add(mul(self.turn[0], v[0]), mul(self.turn[1], v[1])), mul(self.turn[2], v[2]))
-    }
-
-
     /// The scene as the kernels in `kernel.rs` take it: every object's tree and triangles one after another (their
     /// indices counted from the start of all of them), the objects, the studio's lamps and the ground, sharp and then
     /// blurred (blurred only when something clear will look through to it).
     fn pack(&self) -> Packed {
-        use super::kernel::kernel::{Lamp as KLamp, Node, Object, Setup, Shade, Tri, CRYSTAL, GLASS, JELLY, METAL, PLASTIC};
         use biformis::{v3, v4};
-        let v = |p: V| v3(p[0], p[1], p[2]);
-        let (mut nodes, mut tris, mut shades, mut objects) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for ob in &self.objects {
-            let t = &ob.tree;
-            let s = ob.solid;
-            let (first_node, first_tri) = (nodes.len() as u32, tris.len() as u32);
-            // light through glass is only a little dimmed, and takes its colour (clear glass less)
-            let c = s.colour.map(to_linear);
-            let pass = match s.material {
-                Material::Crystal => c.map(|c| 0.7 + 0.25 * c),
-                m if m.clear() => c.map(|c| 0.35 + 0.5 * c),
-                _ => [0.0; 3],
-            };
-            let material = match s.material {
-                Material::Glass => GLASS,
-                Material::Plastic => PLASTIC,
-                Material::Metal => METAL,
-                Material::Jelly => JELLY,
-                Material::Crystal => CRYSTAL,
-            };
-            objects.push(Object {
-                root: if t.nodes.is_empty() { u32::MAX } else { first_node },
-                material,
-                cube: (s.form == super::Form::Cube) as u32,
-                pass: v(pass),
-                colour: v(s.colour),
-                size: v(s.size),
-                ext: v4(ob.ext[0], ob.ext[1], ob.ext[2], ob.ext[3]),
-                light: s.light,
-                bevel: s.bevel,
-                ior: s.ior,
-                dispersion: s.dispersion,
-                rough: s.rough,
-                density: s.density,
-                haze: s.haze,
-            });
-            nodes.extend(t.nodes.iter().map(|nd| Node { lo: v(nd.lo), hi: v(nd.hi), at: nd.at + if nd.count == 0 { first_node } else { first_tri }, count: nd.count }));
-            let m = &t.mesh;
-            tris.extend(m.corners.iter().map(|c| Tri { a: v(c[0]), b: v(c[1]), c: v(c[2]) }));
-            shades.extend(m.normals.iter().enumerate().map(|(i, nm)| {
-                // the colour of the part the triangle belongs to
-                let colour = match m.part.get(i) {
-                    Some(&k) if k > 0 => s.parts.get(k as usize - 1).map_or(s.colour, |p| p.colour),
-                    _ => s.colour,
-                };
-                Shade { na: v(nm[0]), nb: v(nm[1]), nc: v(nm[2]), colour: v(colour) }
-            }));
-        }
-        let lamps = self.studio.lamps.iter().map(|l| KLamp { dir: v(l.dir), right: v(l.right), up: v(l.up), w: l.w, h: l.h, rgb: v(l.rgb) }).collect();
+        let clear = clear(&self.objects);
+        let (objects, flat) = flatten(&self.objects);
         let n = self.ground.sharp.n;
-        let clear = self.objects.iter().any(|o| o.solid.material.clear());
         let mut ground: Vec<biformis::V4> = self.ground.sharp.pixels.iter().map(|p| v4(p[0], p[1], p[2], p[3])).collect();
         if clear {
             ground.extend(self.ground.soft().pixels.iter().map(|p| v4(p[0], p[1], p[2], p[3])));
         }
-        let setup = Setup {
-            turn_x: v(self.turn[0]),
-            turn_y: v(self.turn[1]),
-            turn_z: v(self.turn[2]),
-            key: v(self.studio.key),
-            top: v(self.studio.top),
-            hue: v(if clear { self.ground.hue() } else { [1.0; 3] }),
-            centre_x: self.view.centre[0],
-            centre_y: self.view.centre[1],
-            unit: self.view.unit,
-            k: (EYE - GROUND) / EYE,
-            plate_lo: self.view.plate[0],
-            plate_hi: self.view.plate[1],
-            n: n as u32,
-            soft_at: if clear { (n * n) as u32 } else { 0 },
-            samples: self.view.samples,
-            x0: 0,
-            y0: 0,
-            cols: 1,
-            step: 1,
-            rays: 0,
-            objects: objects.len() as u32,
-        };
-        Packed { nodes, tris, shades, objects, lamps, ground, setup }
+        let hue = if clear { self.ground.hue() } else { [1.0; 3] };
+        let setup = super::kernel::kernel::Setup { hue: v3(hue[0], hue[1], hue[2]), soft_at: if clear { (n * n) as u32 } else { 0 }, ..setup_of(self.studio, &self.view, self.turn, n, objects.len()) };
+        Packed { flat, objects, lamps: lamps_of(self.studio), ground, setup }
     }
 
     /// The object over a grid of points `step` pixels apart over `x0..x1, y0..y1` (premultiplied sRGB); each point fills
@@ -453,7 +378,7 @@ impl Scene<'_> {
             let count = band.min(rows - row);
             let mut setup = p.setup;
             (setup.x0, setup.y0, setup.cols, setup.step) = (gx as u32, (gy + row * step) as u32, cols as u32, step as u32);
-            let got = pixel::run(device, (cols * count) as u32, &p.nodes, &p.tris, &p.shades, &p.objects, &p.ground, &p.lamps, &[setup]);
+            let got = pixel::run(device, (cols * count) as u32, &p.flat.nodes, &p.flat.tris, &p.flat.shades, &p.objects, &p.ground, &p.lamps, &[setup]);
             for (i, c) in got.into_iter().enumerate() {
                 let (x, y) = (gx + (i % cols) * step, gy + (row + i / cols) * step);
                 for dy in 0..step.min(n - y) {
@@ -478,7 +403,7 @@ impl Scene<'_> {
         (setup.x0, setup.y0, setup.cols, setup.step, setup.rays) = (gx as u32, gy as u32, cols as u32, step as u32, rays);
         let count = (cols * rows) as u32;
         let device = device.unwrap_or_else(|| super::kernel::device(self.view.card, count as u64 * rays as u64 * 3));
-        let got = light::run(device, count, &p.nodes, &p.tris, &p.objects, &[setup]);
+        let got = light::run(device, count, &p.flat.nodes, &p.flat.tris, &p.objects, &[setup]);
         for (i, l) in got.into_iter().enumerate() {
             let (x, y) = (gx + (i % cols) * step, gy + (i / cols) * step);
             for dy in 0..step.min(n - y) {
@@ -490,11 +415,136 @@ impl Scene<'_> {
     }
 }
 
+/// The trees and triangles of a scene's objects as flat lists for the kernels: what turning, lighting and moving the scene
+/// does not change.
+pub(crate) struct Flat {
+    pub nodes: Vec<super::kernel::kernel::Node>,
+    pub tris: Vec<super::kernel::kernel::Tri>,
+    pub shades: Vec<super::kernel::kernel::Shade>,
+}
+
+fn clear(objects: &[Obj]) -> bool {
+    objects.iter().any(|o| o.solid.material.clear())
+}
+
+fn lamps_of(studio: &Studio) -> Vec<super::kernel::kernel::Lamp> {
+    let v = |p: V| biformis::v3(p[0], p[1], p[2]);
+    studio.lamps.iter().map(|l| super::kernel::kernel::Lamp { dir: v(l.dir), right: v(l.right), up: v(l.up), w: l.w, h: l.h, rgb: v(l.rgb) }).collect()
+}
+
+/// The kernels' `Setup` but for the ground's hue and blurred copy and the grid.
+fn setup_of(studio: &Studio, view: &View, turn: [V; 3], n: usize, objects: usize) -> super::kernel::kernel::Setup {
+    let v = |p: V| biformis::v3(p[0], p[1], p[2]);
+    super::kernel::kernel::Setup {
+        turn_x: v(turn[0]),
+        turn_y: v(turn[1]),
+        turn_z: v(turn[2]),
+        key: v(studio.key),
+        top: v(studio.top),
+        hue: v([1.0; 3]),
+        centre_x: view.centre[0],
+        centre_y: view.centre[1],
+        unit: view.unit,
+        k: (EYE - GROUND) / EYE,
+        plate_lo: view.plate[0],
+        plate_hi: view.plate[1],
+        n: n as u32,
+        soft_at: 0,
+        sharp_at: 0,
+        hue_at: u32::MAX,
+        samples: view.samples,
+        x0: 0,
+        y0: 0,
+        cols: 1,
+        step: 1,
+        rays: 0,
+        objects: objects as u32,
+    }
+}
+
+/// The objects of a scene for the kernels, and their trees and triangles one after another (kept for the scenes drawn last:
+/// they are megabytes, and the same while an object is turned).
+fn flatten(objects: &[Obj]) -> (Vec<super::kernel::kernel::Object>, Arc<Flat>) {
+    use super::kernel::kernel::{Node, Object, Shade, Tri, CRYSTAL, GLASS, JELLY, METAL, PLASTIC};
+    use biformis::{v3, v4};
+    let v = |p: V| v3(p[0], p[1], p[2]);
+    let (mut out, mut first_node, mut first_tri) = (Vec::new(), 0u32, 0u32);
+    let mut starts = Vec::new();
+    for ob in objects {
+        let s = ob.solid;
+        // light through glass is only a little dimmed, and takes its colour (clear glass less)
+        let c = s.colour.map(to_linear);
+        let pass = match s.material {
+            Material::Crystal => c.map(|c| 0.7 + 0.25 * c),
+            m if m.clear() => c.map(|c| 0.35 + 0.5 * c),
+            _ => [0.0; 3],
+        };
+        let material = match s.material {
+            Material::Glass => GLASS,
+            Material::Plastic => PLASTIC,
+            Material::Metal => METAL,
+            Material::Jelly => JELLY,
+            Material::Crystal => CRYSTAL,
+        };
+        out.push(Object {
+            root: if ob.tree.nodes.is_empty() { u32::MAX } else { first_node },
+            material,
+            cube: (s.form == super::Form::Cube) as u32,
+            pass: v(pass),
+            colour: v(s.colour),
+            size: v(s.size),
+            ext: v4(ob.ext[0], ob.ext[1], ob.ext[2], ob.ext[3]),
+            light: s.light,
+            bevel: s.bevel,
+            ior: s.ior,
+            dispersion: s.dispersion,
+            rough: s.rough,
+            density: s.density,
+            haze: s.haze,
+        });
+        starts.push((first_node, first_tri));
+        first_node += ob.tree.nodes.len() as u32;
+        first_tri += ob.tree.mesh.corners.len() as u32;
+    }
+    // (the trees are held with the lists, so that an address in the key stays its own)
+    type Kept = (u64, Vec<Arc<Tree>>, Arc<Flat>);
+    static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    let mut h = DefaultHasher::new();
+    for ob in objects {
+        (Arc::as_ptr(&ob.tree) as usize, ob.solid.colour.map(f32::to_bits)).hash(&mut h);
+        ob.solid.parts.iter().for_each(|p| p.colour.map(f32::to_bits).hash(&mut h));
+    }
+    let key = h.finish();
+    if let Some((_, _, flat)) = KEPT.lock().unwrap().iter().find(|k| k.0 == key) {
+        return (out, flat.clone());
+    }
+    let mut flat = Flat { nodes: Vec::with_capacity(first_node as usize), tris: Vec::with_capacity(first_tri as usize), shades: Vec::with_capacity(first_tri as usize) };
+    for (ob, (first_node, first_tri)) in objects.iter().zip(starts) {
+        let (t, s) = (&ob.tree, ob.solid);
+        flat.nodes.extend(t.nodes.iter().map(|nd| Node { lo: v(nd.lo), hi: v(nd.hi), at: nd.at + if nd.count == 0 { first_node } else { first_tri }, count: nd.count }));
+        let m = &t.mesh;
+        flat.tris.extend(m.corners.iter().map(|c| Tri { a: v(c[0]), b: v(c[1]), c: v(c[2]) }));
+        flat.shades.extend(m.normals.iter().enumerate().map(|(i, nm)| {
+            // the colour of the part the triangle belongs to
+            let colour = match m.part.get(i) {
+                Some(&k) if k > 0 => s.parts.get(k as usize - 1).map_or(s.colour, |p| p.colour),
+                _ => s.colour,
+            };
+            Shade { na: v(nm[0]), nb: v(nm[1]), nc: v(nm[2]), colour: v(colour) }
+        }));
+    }
+    let flat = Arc::new(flat);
+    let mut kept = KEPT.lock().unwrap();
+    if kept.len() >= 12 {
+        kept.remove(0);
+    }
+    kept.push((key, objects.iter().map(|o| o.tree.clone()).collect(), flat.clone()));
+    (out, flat)
+}
+
 /// The scene as flat lists for the kernels (`Scene::pack`).
 struct Packed {
-    nodes: Vec<super::kernel::kernel::Node>,
-    tris: Vec<super::kernel::kernel::Tri>,
-    shades: Vec<super::kernel::kernel::Shade>,
+    flat: Arc<Flat>,
     objects: Vec<super::kernel::kernel::Object>,
     lamps: Vec<super::kernel::kernel::Lamp>,
     ground: Vec<biformis::V4>,
@@ -558,53 +608,146 @@ fn rotation(s: &Solid) -> [V; 3] {
     [spin([1.0, 0.0, 0.0]), spin([0.0, 1.0, 0.0]), spin([0.0, 0.0, 1.0])]
 }
 
+/// The main object and what it holds, each with how far it reaches on the screen.
+fn objects_of(solid: &Solid) -> Vec<Obj<'_>> {
+    let turn = rotation(solid);
+    std::iter::once(solid)
+        .chain(solid.inside.iter())
+        .map(|s| {
+            let tree = tree_of(s);
+            let mut e = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
+            for p in tree.mesh.corners.iter().flatten() {
+                let w = [0, 1].map(|k| turn[0][k] * p[0] + turn[1][k] * p[1] + turn[2][k] * p[2]);
+                e = [e[0].min(w[0]), e[1].max(w[0]), e[2].min(w[1]), e[3].max(w[1])];
+            }
+            Obj { tree, solid: s, ext: e }
+        })
+        .collect()
+}
+
+/// Which pixels of a picture `n` wide an object is traced over, and how finely.
+struct Grid {
+    /// the pixels the object can reach: its ball, seen with the eye's perspective
+    x: (usize, usize),
+    y: (usize, usize),
+    /// ... and its shadow, further than the object, down and away from the light
+    sx: (usize, usize),
+    sy: (usize, usize),
+    /// the pixels between two points of the object and of the shadow, the rays of a point of the shadow toward each light
+    step: usize,
+    sstep: usize,
+    rays: u32,
+    /// how far the shadow is smoothed (a few rays a pixel are grainy, and it was worked out on a coarser grid)
+    r: usize,
+}
+
+fn grid(objects: &[Obj], view: &View, n: usize) -> Option<Grid> {
+    let reach = view.unit * EYE / (EYE - 1.1) * 1.1;
+    let span = |c: f32, r: f32| (((c - r).floor().max(0.0)) as usize, ((c + r).ceil().max(0.0) as usize).min(n));
+    let (x, y) = (span(view.centre[0], reach), span(view.centre[1], reach));
+    if x.0 >= x.1 || y.0 >= y.1 {
+        return None;
+    }
+    let far = reach * 1.45;
+    let rough = view.samples == 0;
+    // (a rough picture of clear glass, slow to trace, is worked out on a coarser grid still)
+    let glassy = objects.iter().any(|o| o.solid.material == Material::Crystal);
+    let sstep = if rough && glassy { 8 } else if rough || n >= 256 { 4 } else { 2 };
+    Some(Grid {
+        x,
+        y,
+        sx: span(view.centre[0], far),
+        sy: span(view.centre[1], far),
+        step: if !rough { 1 } else if glassy { 4 } else { 2 },
+        sstep,
+        rays: if rough { 3 } else if view.samples == 1 { 12 } else { 32 },
+        r: (n as f32 / 60.0).ceil().max(sstep as f32 * 1.5) as usize,
+    })
+}
+
+/// How strong the coloured edge is (the edge is the glass's: matte and metal things get only a hint of it), and how many
+/// pixels the colours of the shadow part.
+fn edge_of(solid: &Solid, n: usize) -> (f32, usize) {
+    (solid.fringe * if solid.material.clear() { 1.0 } else { 0.35 }, ((n as f32 / 110.0) * solid.fringe).round().max(0.0) as usize)
+}
+
+/// A grid of points the kernels are run over: the first pixel, how many points across and down, the pixels between two.
+#[derive(Clone, Copy)]
+pub(crate) struct Points {
+    pub x: u32,
+    pub y: u32,
+    pub cols: u32,
+    pub rows: u32,
+    pub step: u32,
+}
+
+/// `render` written down for the card (`iconrender::gpu` runs it between its own passes).
+pub(crate) struct Plan {
+    pub flat: Arc<Flat>,
+    pub objects: Vec<super::kernel::kernel::Object>,
+    pub lamps: Vec<super::kernel::kernel::Lamp>,
+    /// without where the ground is, and without a grid
+    pub setup: super::kernel::kernel::Setup,
+    pub object: Points,
+    /// the shadow's points and rays, how far it is smoothed and its colours part (None: not wanted)
+    pub shadow: Option<(Points, u32, u32, u32)>,
+    /// how strong the coloured edge is (0: none)
+    pub fringe: f32,
+    /// the ground is looked at blurred too, and its hue
+    pub clear: bool,
+}
+
+/// How far the ground is blurred (three boxes of this radius).
+pub(crate) fn soft_radius(n: usize) -> usize {
+    (n / 28).max(1)
+}
+
+/// What the card has to do for the object in a picture `n` wide; None: it is out of the picture.
+pub(crate) fn plan(solid: &Solid, view: &View, n: usize) -> Option<Plan> {
+    let objects = objects_of(solid);
+    let g = grid(&objects, view, n)?;
+    let studio = studio_for(solid.light);
+    let clear = clear(&objects);
+    let (list, flat) = flatten(&objects);
+    let points = |x: (usize, usize), y: (usize, usize), step: usize| {
+        let (gx, gy) = (x.0 / step * step, y.0 / step * step);
+        Points { x: gx as u32, y: gy as u32, cols: (x.1 - gx).div_ceil(step) as u32, rows: (y.1 - gy).div_ceil(step) as u32, step: step as u32 }
+    };
+    let (edge, part) = if view.samples == 0 { (0.0, 0) } else { edge_of(solid, n) };
+    Some(Plan {
+        setup: setup_of(&studio, view, rotation(solid), n, list.len()),
+        flat,
+        objects: list,
+        lamps: lamps_of(&studio),
+        object: points(g.x, g.y, g.step),
+        shadow: view.shadow.then(|| (points(g.sx, g.sy, g.sstep), g.rays, g.r as u32, part as u32)),
+        fringe: edge,
+        clear,
+    })
+}
+
 /// The object alone (premultiplied, its alpha the part of each pixel it covers) as it looks in front of `ground`, and the
 /// shadow it casts on that ground.
 pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
     let n = ground.sharp.n;
     let studio = studio_for(solid.light);
-    let objects = std::iter::once(solid).chain(solid.inside.iter()).map(|s| Obj { tree: tree_of(s), solid: s, ext: [0.0; 4] }).collect();
-    let mut scene = Scene { objects, solid, ground, studio: &studio, view: *view, turn: rotation(solid) };
-    for k in 0..scene.objects.len() {
-        let mut e = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
-        for t in &scene.objects[k].tree.mesh.corners {
-            for p in t {
-                let w = scene.to_world(*p);
-                e = [e[0].min(w[0]), e[1].max(w[0]), e[2].min(w[1]), e[3].max(w[1])];
-            }
-        }
-        scene.objects[k].ext = e;
-    }
-    // the box the object can reach: its ball, seen with the eye's perspective
-    let reach = view.unit * EYE / (EYE - 1.1) * 1.1;
-    let span = |c: f32, r: f32| (((c - r).floor().max(0.0)) as usize, ((c + r).ceil().max(0.0) as usize).min(n));
-    let ((x0, x1), (y0, y1)) = (span(view.centre[0], reach), span(view.centre[1], reach));
+    let scene = Scene { objects: objects_of(solid), ground, studio: &studio, view: *view, turn: rotation(solid) };
     let mut image = Image::new(n);
     let mut shadow = vec![[1.0f32; 3]; n * n];
-    if x0 >= x1 || y0 >= y1 {
-        return Shot { image, shadow, cut: false };
-    }
+    let Some(g) = grid(&scene.objects, view, n) else { return Shot { image, shadow, cut: false } };
+    let ((x0, x1), (y0, y1), (sx0, sx1), (sy0, sy1)) = (g.x, g.y, g.sx, g.sy);
     let rough = view.samples == 0;
-    // (a rough picture of clear glass, slow to trace, is worked out on a coarser grid still)
-    let glassy = scene.objects.iter().any(|o| o.solid.material == Material::Crystal);
-    let step = if !rough { 1 } else if glassy { 4 } else { 2 };
     let begun = stops();
     let stoppable = STOPPABLE.with(|s| s.get());
     let given_up = || stoppable && !rough && stops() != begun;
     let packed = scene.pack();
-    scene.pixels(&packed, &mut image.pixels, (x0, x1, y0, y1), step, None, &given_up);
-    // the shadow reaches further than the object, down and away from the light
-    let far = reach * 1.45;
-    let ((sx0, sx1), (sy0, sy1)) = (span(view.centre[0], far), span(view.centre[1], far));
-    let rays = if rough { 3 } else if view.samples == 1 { 12 } else { 32 };
-    let sstep = if rough && glassy { 8 } else if rough || n >= 256 { 4 } else { 2 };
-    if !given_up() {
-        scene.shadow(&packed, &mut shadow, (sx0, sx1, sy0, sy1), sstep, rays, None);
+    scene.pixels(&packed, &mut image.pixels, (x0, x1, y0, y1), g.step, None, &given_up);
+    if view.shadow && !given_up() {
+        scene.shadow(&packed, &mut shadow, (sx0, sx1, sy0, sy1), g.sstep, g.rays, None);
     }
-    // (a few rays a pixel are grainy, and the shadow was worked out on a coarser grid: smoothed)
-    let r = (n as f32 / 60.0).ceil().max(sstep as f32 * 1.5) as isize;
+    let r = g.r as isize;
     // (a running sum along each line: the same box as adding up the 2r+1 pixels round each one, in a fraction of the time)
-    for pass in 0..4 {
+    for pass in 0..if view.shadow { 4 } else { 0 } {
         let copy = shadow.clone();
         let rows = pass % 2 == 0;
         let (lines, (a0, a1)) = if rows { ((sy0, sy1), (sx0, sx1)) } else { ((sx0, sx1), (sy0, sy1)) };
@@ -636,11 +779,10 @@ pub fn render(solid: &Solid, ground: &Ground, view: &View) -> Shot {
         });
     }
     if !rough {
-        // (the edge is the glass's: matte and metal things get only a hint of it)
-        let edge = if solid.material.clear() { 1.0 } else { 0.35 };
-        fringe(&mut image, solid.fringe * edge, (x0, x1, y0, y1));
+        let (edge, off) = edge_of(solid, n);
+        fringe(&mut image, edge, (x0, x1, y0, y1));
         // the shadow parts a little, red one way and blue the other, as the glass's shadows do
-        let off = ((n as f32 / 110.0) * solid.fringe).round() as isize;
+        let off = if view.shadow { off as isize } else { 0 };
         if off > 0 {
             let copy = shadow.clone();
             for y in sy0..sy1 {
@@ -771,20 +913,8 @@ mod tests {
 
     fn scene<'a>(solid: &'a Solid, ground: &'a Ground, studio: &'a Studio, samples: u32) -> Scene<'a> {
         let n = ground.sharp.n as f32;
-        let view = View { centre: [n / 2.0, n / 2.0], unit: n * 0.35, samples, plate: [0.0, n], card: false };
-        let objects = std::iter::once(solid).chain(solid.inside.iter()).map(|s| Obj { tree: tree_of(s), solid: s, ext: [0.0; 4] }).collect();
-        let mut scene = Scene { objects, solid, ground, studio, view, turn: rotation(solid) };
-        for k in 0..scene.objects.len() {
-            let mut e = [f32::MAX, f32::MIN, f32::MAX, f32::MIN];
-            for t in &scene.objects[k].tree.mesh.corners {
-                for p in t {
-                    let w = scene.to_world(*p);
-                    e = [e[0].min(w[0]), e[1].max(w[0]), e[2].min(w[1]), e[3].max(w[1])];
-                }
-            }
-            scene.objects[k].ext = e;
-        }
-        scene
+        let view = View { centre: [n / 2.0, n / 2.0], unit: n * 0.35, samples, plate: [0.0, n], card: false, shadow: true };
+        Scene { objects: objects_of(solid), ground, studio, view, turn: rotation(solid) }
     }
 
     fn solids() -> Vec<(&'static str, Solid)> {

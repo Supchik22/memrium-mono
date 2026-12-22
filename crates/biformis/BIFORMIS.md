@@ -210,3 +210,11 @@ icons a call's sending and hashing is about 1 ms of 10-48 and reading back 0.4 m
 - Writable buffers and atomics (histograms, light summed into a grid, particles).
 - The kernel's speed on the card itself: rays of one group that part ways in glass.
 - A kept input (`device.keep`) for programs that do send the same large scene call after call.
+
+## Inside another renderer
+
+A kernel can be a step of a program's own compute pass, with its inputs and results staying on the card: `Gpu::on` takes a
+wgpu device the program has opened already, `Gpu::upload` makes a buffer, and `Gpu::dispatch` adds the kernel to a pass,
+reading buffers the passes before it wrote and leaving its results for the ones after. The icon renderer traces its 3D
+objects so: an icon with one at 740 px went from 100-220 ms to 14-18 ms, for most of the time had gone to carrying pictures
+between the card and the processor and to putting them together there.

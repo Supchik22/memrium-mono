@@ -137,6 +137,9 @@ pub mod kernel {
         /// the picture's side; where the blurred ground starts in `ground`
         pub n: u32,
         pub soft_at: u32,
+        /// where the sharp ground starts in `ground`, and where `hue` is when it lies there too (else u32::MAX)
+        pub sharp_at: u32,
+        pub hue_at: u32,
         /// rays along each side of a pixel (0: a rough picture)
         pub samples: u32,
         /// the first point of the grid, its columns and the pixels between two points
@@ -472,10 +475,10 @@ pub mod kernel {
         let k = s.unit * EYE / (EYE - GROUND);
         let px = (s.centre_x + x * k).clamp(s.plate_lo, s.plate_hi - 1.0);
         let py = (s.centre_y - y * k).clamp(s.plate_lo, s.plate_hi - 1.0);
-        let at = if rough > 0.02 { s.soft_at } else { 0u32 };
+        let at = if rough > 0.02 { s.soft_at } else { s.sharp_at };
         let mut p = sample(ground, at, s.n, px, py);
         if rough > 0.02 && rough < 0.5 {
-            let sharp = sample(ground, 0, s.n, px, py);
+            let sharp = sample(ground, s.sharp_at, s.n, px, py);
             let m = (rough / 0.5).sqrt();
             p = sharp + (p - sharp) * m;
         }
@@ -806,7 +809,11 @@ pub mod kernel {
     /// `samples` by `samples` rays at jittered spots in the pixel (one ray at its corner in a rough picture).
     #[kernel]
     pub fn pixel(i: u32, nodes: &[Node], tris: &[Tri], shades: &[Shade], objects: &[Object], ground: &[V4], lamps: &[Lamp], setup: &[Setup]) -> [f32; 4] {
-        let s = setup[0];
+        let mut s = setup[0];
+        if s.hue_at != u32::MAX {
+            let h = ground[s.hue_at as usize];
+            s.hue = v3(h.x, h.y, h.z);
+        }
         let x = s.x0 + (i % s.cols) * s.step;
         let y = s.y0 + (i / s.cols) * s.step;
         let rough = s.samples == 0;
@@ -891,7 +898,7 @@ const CARD_OPEN_FROM: u64 = 30_000;
 /// work is worth the trip (the same rules as the icons drawn on the card), else the processor.
 pub fn device(card: bool, rays: u64) -> &'static Device {
     static CPU: OnceLock<Device> = OnceLock::new();
-    static CARD: OnceLock<Option<Device>> = OnceLock::new();
+    static CARD: OnceLock<Option<&'static Device>> = OnceLock::new();
     let cpu = || CPU.get_or_init(Device::cpu);
     // (once the card is open a trip to it costs a millisecond or two, and a smaller call is worth it too: the rough
     // pictures of an object being turned, which would otherwise go to the processor just as it is busiest)
@@ -899,29 +906,27 @@ pub fn device(card: bool, rays: u64) -> &'static Device {
     if !card || rays < from {
         return cpu();
     }
-    let got = CARD.get_or_init(|| {
-        if std::env::var_os("MEMRIUM_ICONS_CPU").is_some() {
-            return None;
-        }
-        // (`MEMRIUM_ICONS_ANY_GPU=1`: any real card, the integrated one too, to compare it with the processor)
-        if std::env::var_os("MEMRIUM_ICONS_ANY_GPU").is_some() {
-            return Device::gpus().into_iter().find(|d| matches!(d, Device::Gpu(g) if !g.software()));
-        }
-        if !crate::gpu::wants_discrete(crate::gpu::load_mode(), None, crate::gpu::on_ac()) {
-            return None;
-        }
-        Device::dedicated()
-    });
+    // (the card the icons are put together on, so that an icon with an object in it never leaves it)
+    let got = CARD.get_or_init(crate::iconrender::tracer);
     // (the first time, the driver compiles the kernels for a few seconds: on the side, from now)
-    if let Some(Device::Gpu(g)) = got {
-        static WARM: std::sync::Once = std::sync::Once::new();
-        WARM.call_once(|| {
-            g.warm(&kernel::pixel::KERNEL);
-            g.warm(&kernel::light::KERNEL);
-        });
+    if let Some(d) = got {
+        ready_on(d);
     }
     ON_CARD.store(got.is_some(), std::sync::atomic::Ordering::Relaxed);
     static TOLD: std::sync::Once = std::sync::Once::new();
     TOLD.call_once(|| eprintln!("[icons] 3D objects traced on {}", got.as_ref().map_or("the processor".to_string(), |d| d.name())));
-    got.as_ref().unwrap_or_else(cpu)
+    got.unwrap_or_else(cpu)
+}
+
+/// Whether the card `d` has both kernels compiled; if not, it does so on the side from now on.
+pub fn ready_on(d: &Device) -> bool {
+    let Device::Gpu(g) = d else { return false };
+    static WARM: std::sync::Once = std::sync::Once::new();
+    WARM.call_once(|| {
+        g.warm(&kernel::pixel::KERNEL);
+        g.warm(&kernel::light::KERNEL);
+    });
+    let ready = g.ready(&kernel::pixel::KERNEL) && g.ready(&kernel::light::KERNEL);
+    ON_CARD.fetch_or(ready, std::sync::atomic::Ordering::Relaxed);
+    ready
 }
