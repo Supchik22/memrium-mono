@@ -11,6 +11,7 @@ name = "memrium_maps"
 path = "src/main.rs"
 
 [dependencies]
+memrium-mapview = { path = "mapview" }
 chebrium = { git = "https://github.com/Supchik22/chebrium" }
 wgpu = { version = "25" }
 bytemuck = { version = "1", features = ["derive"] }

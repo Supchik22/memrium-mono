@@ -20,6 +20,7 @@ appmenu = ["dep:zbus"]
 android = ["dep:android-activity", "dep:ndk", "dep:log", "dep:android_logger", "dep:jni"]
 
 [dependencies]
+memrium-markdown = { path = "markdown" }
 zbus = { version = "5", optional = true }
 ttf-parser = "0.25"
 resvg = { version = "0.45", default-features = false }

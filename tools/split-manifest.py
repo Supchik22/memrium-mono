@@ -15,7 +15,12 @@ TAKEN = re.compile(r'(dependencies|dev-dependencies|build-dependencies|features|
 LINE = re.compile(r'^([A-Za-z0-9_-]+)\s*=', re.M)
 # crates that must be patched to build (the copies live in the memrium repository's vendor/)
 PATCH = '\n[patch.crates-io]\n' + ''.join(f'{c} = {{ git = "https://github.com/Supchik22/memrium" }}\n' for c in ('vello_api', 'vello_common', 'vello_cpu'))
-SAME_REPOSITORY = {'memrium-web': ['memrium-web-core']}
+SAME_REPOSITORY = {
+    'memrium-web': ['memrium-web-core', 'plumule'],
+    'chebrium': ['memrium-markdown'],
+    'memrium-core': ['biformis'],
+    'memrium-maps': ['memrium-mapview'],
+}
 
 
 def sections(text):
@@ -53,7 +58,7 @@ def main(source, target, repo):
             out.append(block)
             placed = True
     text = '\n'.join(s for s in out if s.strip())
-    needs_patch = {'memrium-core', 'memrium-de'} & set(LINE.findall(block)) or repo == 'memrium-core'
+    needs_patch = {'memrium-core', 'memrium-de', 'memrium-quicklook'} & set(LINE.findall(block)) or repo == 'memrium-core'
     if needs_patch and '[patch.crates-io]' not in text:
         text = text.rstrip('\n') + '\n' + PATCH
     open(target, 'w').write(text)

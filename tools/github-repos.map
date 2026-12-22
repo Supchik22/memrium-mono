@@ -12,6 +12,9 @@
 
 # the toolkit, its Qt style, the secret service, the phone launcher
 chebrium            chebrium/                     ./
+# (the Markdown parser: a second crate in the same repository)
+chebrium            crates/markdown/              markdown/
+chebrium            crates/markdown/Cargo.toml    markdown/Cargo.toml
 chebrium-qtstyle    qtstyle/                      ./
 memrium-secrets     secrets/                      ./          src/askpass/
 memrium-secrets     shell/src/bin/memrium_askpass/      src/askpass/
@@ -21,6 +24,12 @@ memrium-core        core/                         ./
 # (the neural networks: a second crate in the same repository)
 memrium-core        crates/vision/src/            vision/src/
 memrium-core        crates/vision/Cargo.toml      vision/Cargo.toml
+# (the kernels for the processor and the card, and the Quick Look views)
+memrium-core        crates/biformis/              biformis/
+memrium-core        crates/biformis/Cargo.toml    biformis/Cargo.toml
+memrium-core        crates/quicklook/             quicklook/
+memrium-core        crates/quicklook/Cargo.toml   quicklook/Cargo.toml
+filter  memrium-core  quicklook/Cargo.toml  s#path = "../../core"#path = ".."#
 
 # one repository per program: apps/<name>/src becomes src/
 memrium-archive     apps/archive/src/      src/
@@ -65,6 +74,8 @@ memrium-tictactoe   apps/tictactoe/src/    src/
 memrium-endorphin   apps/endorphin/src/    src/
 memrium-legramium   apps/legramium/src/    src/
 memrium-maps        apps/maps/src/         src/
+memrium-maps        crates/mapview/               mapview/
+memrium-maps        crates/mapview/Cargo.toml     mapview/Cargo.toml
 memrium-myelin       apps/myelin/src/        src/
 memrium-packages    apps/packages/src/     src/
 memrium-phone       apps/phone/src/        src/
@@ -72,6 +83,8 @@ memrium-phone       apps/phone/src/        src/
 # the browser with its engine and the part it shares with the phone (core/); Link and Music with their docs; widgets
 memrium-web         web/                          ./          src/
 memrium-web         apps/web/src/          src/
+memrium-web         crates/plumule/               plumule/
+memrium-web         crates/plumule/Cargo.toml     plumule/Cargo.toml
 memrium-link        link/                         ./          LINK.md
 memrium-link        LINK.md                       LINK.md
 memrium-music       music/                        ./          MUSIC.md
@@ -82,6 +95,11 @@ memrium-widgets     widgets/                      ./
 crate  chebrium          chebrium
 crate  memrium-core      memrium-core
 crate  memrium-vision    memrium-core
+crate  memrium-markdown  chebrium
+crate  biformis          memrium-core
+crate  memrium-quicklook memrium-core
+crate  memrium-mapview   memrium-maps
+crate  plumule           memrium-web
 crate  memrium-de        memrium
 crate  memrium-web-core  memrium-web
 crate  music-core        memrium-music

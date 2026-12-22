@@ -11,6 +11,7 @@ name = "memrium_web"
 path = "src/main.rs"
 
 [dependencies]
+plumule = { path = "plumule" }
 chebrium = { git = "https://github.com/Supchik22/chebrium" }
 # Memrium Web's records, their merging and the exchange folder the Link daemon shares with the browser
 memrium-web-core = { path = "core" }
