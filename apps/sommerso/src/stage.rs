@@ -58,7 +58,18 @@ impl Composer {
         }
     }
 
+    /// The stage, with controls that can be read on it: it is dark or light by what is behind the icon, not by the theme.
     pub(super) fn draw_stage(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {
+        let theme = (ui.dark, ui.ink);
+        let dark = self.backdrop != 1;
+        if dark != ui.dark {
+            (ui.dark, ui.ink) = (dark, design::ink(ui.accent, dark));
+        }
+        self.draw_on_stage(ui, area);
+        (ui.dark, ui.ink) = theme;
+    }
+
+    fn draw_on_stage(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {
         let stage = [area[0] + 16.0, area[1] + 16.0, area[2] - 32.0, area[3] - 32.0];
         match self.backdrop {
             0 => ui.grad(stage, 18.0, [0.0, 0.0, 0.0], [0.045, 0.045, 0.06], 1.0),

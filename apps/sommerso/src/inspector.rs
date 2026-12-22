@@ -1,6 +1,7 @@
 //! The right side: the settings of what is picked.
 
 use super::*;
+use chebrium::layout::{self, Node};
 
 /// A section title with a glyph before it.
 pub(super) fn section_icon(ui: &mut Ui<'_>, x: f32, y: f32, glyph: &str, label: &str) {
@@ -26,7 +27,12 @@ pub(super) fn reset_link(ui: &mut Ui<'_>, x_right: f32, y: f32, label: &str) -> 
 /// `None` is shown as "Original colours".
 pub(super) fn swatch(ui: &mut Ui<'_>, f: &mut Form, label: &str, colour: Option<[f32; 3]>) -> bool {
     ui.row(f.x, f.y, label);
-    let r = [f.x + 110.0, f.y - 15.0, f.cw - 110.0, 30.0];
+    let pressed = swatch_in(ui, [f.x + 110.0, f.y - 15.0, f.cw - 110.0, 30.0], colour);
+    f.skip(36.0);
+    pressed
+}
+
+fn swatch_in(ui: &mut Ui<'_>, r: [f32; 4], colour: Option<[f32; 3]>) -> bool {
     let hov = ui.hit(r);
     let ink = ui.ink;
     ui.fill(r, 9.0, ink, if hov { 0.35 } else { 0.2 });
@@ -47,7 +53,6 @@ pub(super) fn swatch(ui: &mut Ui<'_>, f: &mut Form, label: &str, colour: Option<
     if hov {
         ui.want_cursor(Cursor::Pointer);
     }
-    f.skip(36.0);
     hov && ui.click
 }
 
@@ -533,12 +538,12 @@ impl Composer {
                 if b != before {
                     self.set_background(b);
                 }
-                self.document_rows(ui, &mut f, x, &mut open);
+                self.document_rows(ui, &mut f, &mut open);
             }
             None => {
                 f.note(ui, "Click a layer on the icon or in the list.", false);
                 f.note(ui, "Click the plate to change its shape and colour.", false);
-                self.document_rows(ui, &mut f, x, &mut open);
+                self.document_rows(ui, &mut f, &mut open);
             }
         }
         self.insp_height = f.y - start + 40.0;
@@ -548,144 +553,198 @@ impl Composer {
         }
     }
 
-    /// Settings of the whole icon: the empty border, the colour of the tinted looks.
-    /// The other names the source theme has for this icon: the theme written from the document has them all, except
-    /// those with a document of their own (a click opens it).
-    pub(super) fn link_rows(&mut self, ui: &mut Ui<'_>, f: &mut Form, x: f32) {
-        const SHOWN: usize = 10;
-        let Some((name, context)) = self.doc.as_ref().map(|d| (d.name.clone(), d.context)) else { return };
-        let links = iconrender::pack_links(SOURCE_THEME, context);
-        let others: Vec<String> = links.family(&name).into_iter().filter(|n| *n != name).map(str::to_string).collect();
-        if others.is_empty() {
-            return;
-        }
-        section_icon(ui, x, f.y - 4.0, "copy", "Papirus links");
-        f.skip(18.0);
-        let canon = links.canonical(&name);
-        let theirs = canon != name && icondoc::doc_path(canon).exists();
-        let count = others.iter().filter(|n| !icondoc::doc_path(n).exists()).count();
-        let note = if theirs { format!("{canon} has its own icon, which takes the other names.") } else { format!("This icon is used for {count} more names:") };
-        f.note(ui, &note, false);
-        let mut open = None;
-        let shown = if self.links_all { others.len() } else { others.len().min(SHOWN) };
-        for other in &others[..shown] {
-            let own = icondoc::doc_path(other).exists();
-            let label = fit(ui, other, 12.0, false, f.cw - 90.0);
-            ui.text_raw(f.x + 8.0, f.y, &label, 12.0, false, ui.ink, 0.75, Align::Left);
-            if own && reset_link(ui, f.x + f.cw, f.y + 4.0, "own icon") {
-                open = Some(other.clone());
+    /// Settings of the whole icon: where the look on the stage comes from, the colour of the tinted looks, the other names it
+    /// has, and what is done with it.
+    pub(super) fn document_rows(&mut self, ui: &mut Ui<'_>, f: &mut Form, open: &mut Option<(PickTarget, [f32; 3], f32)>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let look = self.look;
+        let of = |l: Appearance| Appearance::ALL.iter().position(|a| *a == l).unwrap_or(0);
+        let mut e = Edit { base: doc.bases[of(look)], by_hand: doc.icon_tint.is_some(), live: self.live, live_glass: self.live_glass, acts: Vec::new() };
+        let was = (e.base, e.by_hand);
+        let page = vec![self.look_part(&doc), tint_part(&doc), self.links_part(&doc), icon_part()];
+        f.y += layout::column(page).gap(20.0).show(ui, f.x, f.y, f.cw, &mut e) + 20.0;
+
+        (self.live, self.live_glass) = (e.live, e.live_glass);
+        if e.base != was.0 {
+            if let Some(d) = self.doc.as_mut() {
+                d.bases[of(look)] = e.base;
+                // (two looks drawn from each other would draw neither: the other goes back to its own)
+                let twin = twin_of(look);
+                if e.base == Base::Look(twin) && d.bases[of(twin)] == Base::Look(look) {
+                    d.bases[of(twin)] = Base::Own;
+                }
             }
-            f.skip(19.0);
+            self.touch();
         }
-        if others.len() > SHOWN {
-            let label = if self.links_all { "Show fewer".to_string() } else { format!("Show all {}", others.len()) };
-            if reset_link(ui, f.x + f.cw, f.y + 4.0, &label) {
-                self.links_all = !self.links_all;
+        if e.by_hand != was.1 {
+            // starts from the colour found, so that nothing jumps
+            let found = e.by_hand.then(|| {
+                let mut r = Renderer::new();
+                r.cpu = true;
+                r.found_colour(&doc)
+            });
+            self.set_icon_tint(found);
+        }
+        for act in e.acts {
+            match act {
+                Act::Unique => self.make_unique(look),
+                Act::Colour(c, y) => *open = Some((PickTarget::IconTint, c, y)),
+                Act::Open(name) => self.open(&name),
+                Act::AllLinks => self.links_all = !self.links_all,
+                Act::Export => self.exporting = true,
+                Act::Original => self.reset_current(),
+                Act::ResetAll => self.confirm_reset_all = true,
             }
-            f.skip(22.0);
-        }
-        f.skip(8.0);
-        if let Some(other) = open {
-            self.open(&other);
         }
     }
 
-    pub(super) fn document_rows(&mut self, ui: &mut Ui<'_>, f: &mut Form, x: f32, open: &mut Option<(PickTarget, [f32; 3], f32)>) {
-        f.skip(8.0);
-        if let Some(doc) = self.doc.clone() {
-            // where the look on the stage is drawn from: itself, the look it pairs with, or the system's tinted-by-icon
-            section_icon(ui, x, f.y - 4.0, "copy", "Look source");
-            f.skip(18.0);
-            let look = self.look;
-            let twin = match look {
-                Appearance::Default => Appearance::Dark,
-                Appearance::Dark => Appearance::Default,
-                Appearance::ClearLight => Appearance::ClearDark,
-                Appearance::ClearDark => Appearance::ClearLight,
-                Appearance::TintedLight => Appearance::TintedDark,
-                Appearance::TintedDark => Appearance::TintedLight,
-            };
-            let mut options = vec![Base::Own, Base::Look(twin)];
-            let mut names = vec![format!("{} on its own", look.label()), format!("Same as {}", twin.label())];
-            if !look.is_tinted() {
-                options.push(Base::TintedByIcon);
-                names.push("Tinted by icon".to_string());
-            }
-            let at_look = Appearance::ALL.iter().position(|a| *a == look).unwrap_or(0);
-            let mut at = options.iter().position(|b| *b == doc.bases[at_look]).unwrap_or(0);
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            ui.row(f.x, f.y, "Draw from");
-            if ui.segmented([f.x + 110.0, f.y - 15.0, f.cw - 110.0, 30.0], &names, &mut at) {
-                let base = options[at];
-                if let Some(d) = self.doc.as_mut() {
-                    d.bases[at_look] = base;
-                    // (two looks drawn from each other would draw neither: the other goes back to its own)
-                    let at_twin = Appearance::ALL.iter().position(|a| *a == twin).unwrap_or(0);
-                    if base == Base::Look(twin) && d.bases[at_twin] == Base::Look(look) {
-                        d.bases[at_twin] = Base::Own;
-                    }
-                }
-                self.touch();
-            }
-            f.skip(36.0);
-            let note = match doc.bases[at_look] {
-                Base::Own => "This look is drawn from its own settings.".to_string(),
-                Base::Look(a) => format!("Drawn as {} is: what you change in this look is kept, but not shown.", a.label()),
-                Base::TintedByIcon => "Drawn as the look tinted by the icon's colour: what you change here is kept, but not shown.".to_string(),
-            };
-            f.note(ui, &note, false);
-            if doc.bases[at_look] != Base::Own {
-                // the look keeps what it is drawn as now, and is its own from here on
-                if reset_link(ui, f.x + f.cw, f.y + 4.0, "Make unique") {
-                    self.make_unique(look);
-                }
-                f.skip(22.0);
-            }
-            f.skip(8.0);
-            section_icon(ui, x, f.y - 4.0, "pipette", "Tinted by icon");
-            f.skip(18.0);
-            let mut manual = doc.icon_tint.is_some();
-            f.toggle(ui, "Choose the colour myself", &mut manual);
-            if manual != doc.icon_tint.is_some() {
-                if manual {
-                    // starts from the colour found, so that nothing jumps
-                    let mut r = Renderer::new();
-                    r.cpu = true;
-                    let c = r.found_colour(&doc);
-                    self.set_icon_tint(Some(c));
-                } else {
-                    self.set_icon_tint(None);
-                }
-            }
-            if let Some(c) = self.doc.as_ref().and_then(|d| d.icon_tint) {
-                if swatch(ui, f, "Colour", Some(c)) {
-                    *open = Some((PickTarget::IconTint, c, f.y - 36.0));
-                }
-            } else {
-                f.note(ui, "The colour comes from the colours of the layers.", false);
-            }
-            f.skip(8.0);
+    /// Where the look on the stage is drawn from: itself, the look it pairs with, or the system's tinted-by-icon.
+    fn look_part<'a>(&self, doc: &IconDoc) -> Node<'a, Edit> {
+        let (look, twin) = (self.look, twin_of(self.look));
+        let base = doc.bases[Appearance::ALL.iter().position(|a| *a == look).unwrap_or(0)];
+        let mut options = vec![(Base::Own, "On its own"), (Base::Look(twin), twin.label())];
+        if !look.is_tinted() {
+            options.push((Base::TintedByIcon, "Tinted by icon"));
         }
-        self.link_rows(ui, f, x);
-        section_icon(ui, x, f.y - 4.0, "image", "Icon");
-        f.skip(18.0);
-        f.toggle(ui, "Live in the shell", &mut self.live);
-        f.toggle(ui, "Glass changes too (all icons)", &mut self.live_glass);
-        let w = (f.cw - 8.0) / 2.0;
-        let fx = f.x;
-        let row = |i: usize, y: f32| [fx + i as f32 * (w + 8.0), y - 12.0, w, 28.0];
-        if ui.icon_button(row(0, f.y), "file-image", "Export…", false) {
-            self.exporting = true;
+        let about = match base {
+            Base::Own => "This look is drawn from its own settings.".to_string(),
+            Base::Look(a) => format!("Drawn as {} is: what you change in this look is kept, but not shown.", a.label()),
+            Base::TintedByIcon => "Drawn as the look tinted by the icon's colour: what you change here is kept, but not shown.".to_string(),
+        };
+        let mut lines = vec![heading("copy", "Look source"), layout::label(format!("Draw {} from", look.label())), layout::pick(&options, |e: &mut Edit| &mut e.base), layout::note(about)];
+        if base != Base::Own {
+            // the look keeps what it is drawn as now, and is its own from here on
+            lines.push(layout::row(vec![layout::spacer(), link("Make unique", || Act::Unique)]));
         }
-        if ui.icon_button(row(1, f.y), "rotate-ccw", "Back to original", false) {
-            self.reset_current();
-        }
-        f.skip(38.0);
-        let all = row(0, f.y);
-        let all = [all[0], all[1], f.cw, all[3]];
-        if ui.icon_button(all, "trash-2", "Reset all icons…", false) {
-            self.confirm_reset_all = true;
-        }
-        f.skip(38.0);
+        part(lines)
     }
+
+    /// The other names the source theme has for this icon: the theme written from the document has them all, except
+    /// those with a document of their own (a click opens it).
+    fn links_part<'a>(&self, doc: &IconDoc) -> Node<'a, Edit> {
+        const SHOWN: usize = 10;
+        let links = iconrender::pack_links(SOURCE_THEME, doc.context);
+        let others: Vec<String> = links.family(&doc.name).into_iter().filter(|n| *n != doc.name).map(str::to_string).collect();
+        if others.is_empty() {
+            return part(Vec::new());
+        }
+        let own = |n: &str| icondoc::doc_path(n).exists();
+        let canon = links.canonical(&doc.name);
+        let about = if canon != doc.name && own(canon) {
+            format!("{canon} has its own icon, which takes the other names.")
+        } else {
+            format!("This icon is used for {} more names:", others.iter().filter(|n| !own(n)).count())
+        };
+        let mut lines = vec![heading("copy", "Papirus links"), layout::note(about)];
+        let count = others.len();
+        for other in others.into_iter().take(if self.links_all { count } else { SHOWN }) {
+            let mut line = vec![quiet_name(other.clone())];
+            if own(&other) {
+                line.push(link("own icon", move || Act::Open(other.clone())));
+            }
+            lines.push(layout::row(line));
+        }
+        if count > SHOWN {
+            let text = if self.links_all { "Show fewer".to_string() } else { format!("Show all {count}") };
+            lines.push(layout::row(vec![layout::spacer(), link(text, || Act::AllLinks)]));
+        }
+        part(lines)
+    }
+}
+
+/// What the page of the whole icon changes in a frame.
+struct Edit {
+    base: Base,
+    by_hand: bool,
+    live: bool,
+    live_glass: bool,
+    acts: Vec<Act>,
+}
+
+/// What was pressed there: done once the page is drawn.
+enum Act {
+    Unique,
+    /// the picker is opened on this colour, beside this height
+    Colour([f32; 3], f32),
+    Open(String),
+    AllLinks,
+    Export,
+    Original,
+    ResetAll,
+}
+
+/// The look a look can be drawn as: its light or dark one.
+fn twin_of(look: Appearance) -> Appearance {
+    match look {
+        Appearance::Default => Appearance::Dark,
+        Appearance::Dark => Appearance::Default,
+        Appearance::ClearLight => Appearance::ClearDark,
+        Appearance::ClearDark => Appearance::ClearLight,
+        Appearance::TintedLight => Appearance::TintedDark,
+        Appearance::TintedDark => Appearance::TintedLight,
+    }
+}
+
+fn part<'a>(lines: Vec<Node<'a, Edit>>) -> Node<'a, Edit> {
+    layout::column(lines).gap(8.0)
+}
+
+/// A section's title with a glyph before it.
+fn heading<'a>(glyph: &'a str, text: &str) -> Node<'a, Edit> {
+    let sign = layout::custom(14.0, 14.0, move |ui: &mut Ui<'_>, r: [f32; 4], _: &mut Edit| ui.glyph(r[0] + 7.0, r[1] + 7.0, 14.0, glyph, ui.ink, 0.55));
+    layout::row(vec![sign, layout::section(text)]).gap(6.0)
+}
+
+/// One of many names, a line each.
+fn quiet_name<'a>(text: String) -> Node<'a, Edit> {
+    layout::custom(60.0, 14.0, move |ui: &mut Ui<'_>, r: [f32; 4], _: &mut Edit| {
+        let text = fit(ui, &text, 12.0, false, r[2]);
+        ui.text_raw(r[0] + 8.0, r[1] + 11.0, &text, 12.0, false, ui.ink, 0.75, Align::Left);
+    })
+    .fill()
+}
+
+fn link<'a>(text: impl Into<String>, act: impl Fn() -> Act + 'a) -> Node<'a, Edit> {
+    let text = text.into();
+    layout::custom(120.0, 20.0, move |ui: &mut Ui<'_>, r: [f32; 4], e: &mut Edit| {
+        if reset_link(ui, r[0] + r[2], r[1] + 14.0, &text) {
+            e.acts.push(act());
+        }
+    })
+}
+
+fn sign_button<'a>(glyph: &'a str, text: &'a str, act: impl Fn() -> Act + 'a) -> Node<'a, Edit> {
+    layout::custom(60.0, 30.0, move |ui: &mut Ui<'_>, r: [f32; 4], e: &mut Edit| {
+        if ui.icon_button(r, glyph, text, false) {
+            e.acts.push(act());
+        }
+    })
+    .fill()
+}
+
+/// The colour of the look tinted by the icon.
+fn tint_part<'a>(doc: &IconDoc) -> Node<'a, Edit> {
+    let mut lines = vec![heading("pipette", "Tinted by icon"), layout::switch_row("Choose the colour myself", |e: &mut Edit| &mut e.by_hand)];
+    lines.push(match doc.icon_tint {
+        Some(c) => {
+            let well = layout::custom(60.0, 30.0, move |ui: &mut Ui<'_>, r: [f32; 4], e: &mut Edit| {
+                if swatch_in(ui, r, Some(c)) {
+                    e.acts.push(Act::Colour(c, r[1] + 15.0));
+                }
+            });
+            layout::form_row("Colour", well.fill())
+        }
+        None => layout::note("The colour comes from the colours of the layers."),
+    });
+    part(lines)
+}
+
+fn icon_part<'a>() -> Node<'a, Edit> {
+    part(vec![
+        heading("image", "Icon"),
+        layout::switch_row("Live in the shell", |e: &mut Edit| &mut e.live),
+        layout::switch_row("Glass changes too (all icons)", |e: &mut Edit| &mut e.live_glass),
+        layout::row(vec![sign_button("file-image", "Export…", || Act::Export), sign_button("rotate-ccw", "Back to original", || Act::Original)]),
+        layout::row(vec![sign_button("trash-2", "Reset all icons…", || Act::ResetAll)]),
+    ])
 }

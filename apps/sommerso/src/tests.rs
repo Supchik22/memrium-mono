@@ -46,7 +46,7 @@ impl Rig {
         let mut canvas = Canvas::new(&mut buf, W, H);
         let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
         let dt = self.state.begin_frame();
-        let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(true, [0.23, 0.55, 1.0]), dt);
+        let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(std::env::var_os("TMP_LIGHT").is_none(), [0.23, 0.55, 1.0]), dt);
         self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
         let seen = ui.edit_seen;
         self.state.end_frame(seen);
@@ -609,7 +609,7 @@ fn record_turning() {
             let mut canvas = Canvas::new(&mut buf, FW, FH);
             let mut painter = SoftDraw::new(&mut canvas, &mut r.gfx);
             let dt = r.state.begin_frame();
-            let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(true, [0.23, 0.55, 1.0]), dt);
+            let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(std::env::var_os("TMP_LIGHT").is_none(), [0.23, 0.55, 1.0]), dt);
             r.app.draw(&mut ui, [FW as f32, FH as f32], &mut r.host);
             let seen = ui.edit_seen;
             r.state.end_frame(seen);
@@ -771,7 +771,7 @@ fn the_photo_is_the_ground_and_the_glass_is_drawn_over_it() {
     for _ in 0..4 {
         r.frame();
     }
-    assert!(r.app.grid_behind.as_ref().is_some_and(|b| b.len() == 6), "each look of the overview has its own piece of the photo");
+    assert!(r.app.grid_behind.as_ref().is_some_and(|b| b.len() == GRID_ORDER.len()), "each look of the overview has its own piece of the photo");
 }
 
 #[test]
@@ -1084,7 +1084,7 @@ fn the_export_window_writes_every_look_and_never_over_a_file() {
     let mut canvas = Canvas::new(&mut buf, w, h);
     let mut painter = SoftDraw::new(&mut canvas, &mut r.gfx);
     let dt = r.state.begin_frame();
-    let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(true, [0.23, 0.55, 1.0]), dt);
+    let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(std::env::var_os("TMP_LIGHT").is_none(), [0.23, 0.55, 1.0]), dt);
     r.app.draw_dialog(EXPORT_DIALOG, &mut ui, [w as f32, h as f32], &mut r.host);
     if let Ok(path) = std::env::var("EXPORT_SHOT") {
         buf.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
