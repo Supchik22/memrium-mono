@@ -1840,13 +1840,22 @@ fn composite_any(accum: &mut Buf, mut layer: Buf, p: &Props, mask: Option<&[f32]
             }
             // (no pixel is skipped for being deep inside: the sheen lies over the whole glass, and a cut by the distance to
             // the edge showed as a square in the middle of the plate)
-            let (nx, ny) = (nrm_x[i], nrm_y[i]);
-            let nd = nx * lx + ny * ly;
+            // (in a stroke thinner than the lens the lens's slope is that of both edges at once, and light by it is patches:
+            // there the edge faces as the fine line does)
+            let nd = nrm_x[i] * lx + nrm_y[i] * ly;
+            let nd = if thick[i] < 1.0 && line[i] < 1.0 {
+                let (x, y) = (i % n, i / n);
+                let at = |x: usize, y: usize| line[y.min(n - 1) * n + x.min(n - 1)];
+                let (gx, gy) = (at(x + 1, y) - at(x.saturating_sub(1), y), at(x, y + 1) - at(x, y.saturating_sub(1)));
+                let l = (gx * gx + gy * gy).sqrt();
+                mix(if l > 1e-4 { -(gx * lx + gy * ly) / l } else { 0.0 }, nd, thick[i])
+            } else {
+                nd
+            };
             let edge = ((2.0 * (1.0 - line[i]) - 0.5) * tune.edge_sharp + 0.5).clamp(0.0, 1.0);
-            // (in a stroke thinner than the lens the edge faces nowhere in particular: it gets an even rim and no soft light,
-            // else the light there is patches)
+            // (and no soft light there)
             let glow = (2.0 * (1.0 - near[i])).clamp(0.0, 1.0) * (1.0 - 0.7 * sharp01) * thick[i];
-            let spec = mix(0.25, nd.max(0.0).powf(1.6) + (-nd).max(0.0).powf(2.4) * 0.65, thick[i]);
+            let spec = nd.max(0.0).powf(1.6) + (-nd).max(0.0).powf(2.4) * 0.65;
             let da = accum.c[3][i];
             // (the rim fades where the glass is already bright, so that it never blows out to white)
             let lum = if da > 1e-4 { (0.299 * accum.c[0][i] + 0.587 * accum.c[1][i] + 0.114 * accum.c[2][i]) / da } else { 0.0 };

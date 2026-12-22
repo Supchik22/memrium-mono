@@ -1,19 +1,23 @@
 //! How the sharpness knobs change the outline of the plate: the same documents (rows) in several tunings (columns).
-//! `edge_sweep <out.png> <doc.memicon>...`
+//! `edge_sweep <out.png> <doc.memicon>...`; `TUNES=<file>:<file>` compares tunings kept in files instead (`icon-glass`'s format)
 use memrium_de::icondoc::{self, Appearance};
 use memrium_de::iconrender::{load_tune, GlassTune, Renderer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let base = load_tune();
-    let variants: Vec<(&str, GlassTune)> = vec![
+    let files = std::env::var("TUNES").unwrap_or_default();
+    let mut variants: Vec<(&str, GlassTune)> = vec![
         ("now", base),
         ("edge_sharp 2.5", GlassTune { edge_sharp: 2.5, ..base }),
         ("+ soft_light 1.5", GlassTune { edge_sharp: 2.5, soft_light: 1.5, ..base }),
         ("+ sharp 2.4, width .7", GlassTune { edge_sharp: 2.5, soft_light: 1.5, sharp: 2.4, edge_width: 0.7, ..base }),
         ("+ edge_glow .4", GlassTune { edge_sharp: 2.5, soft_light: 1.5, sharp: 2.4, edge_width: 0.7, edge_glow: 0.4, ..base }),
     ];
-    let n = 256u32;
+    if !files.is_empty() {
+        variants = files.split(':').map(|f| (f, GlassTune::from_text(&std::fs::read_to_string(f).unwrap()))).collect();
+    }
+    let n = std::env::var("SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(256u32);
     let docs = &args[1..];
     let mut sheet = image::RgbaImage::from_pixel(n * variants.len() as u32, n * docs.len() as u32, image::Rgba([232, 232, 236, 255]));
     for (c, (label, tune)) in variants.iter().enumerate() {

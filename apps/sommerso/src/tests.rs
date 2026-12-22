@@ -807,6 +807,12 @@ fn the_glass_is_set_from_the_menu_bar() {
     assert_eq!(r.app.tune, GLASS_PRESETS[1].1);
     let glass = r.app.menus().into_iter().find(|m| m.title == "Glass").unwrap();
     assert!(glass.items.iter().find(|i| i.label == "Frosted").unwrap().checked, "and it shows as chosen");
+    // a preset is a look of the glass: the plate and the clear looks chosen stay, and the first brings the dark sides back
+    r.app.menu_action(432, &mut host);
+    let dress = r.app.tune.dress;
+    let standard = GLASS_PRESETS.iter().position(|p| p.0 == "Liquid").unwrap();
+    r.app.menu_action(100 + standard as u32, &mut host);
+    assert!(r.app.tune.edge_dark > 0.0 && r.app.tune.inner_dark > 0.0 && r.app.tune.dress == dress);
     r.app.menu_action(420, &mut host);
     assert_eq!(r.app.tune, GlassTune::default());
 }

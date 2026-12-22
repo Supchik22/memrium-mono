@@ -6,12 +6,15 @@ use super::*;
 /// percent of 1, or an amount added to every layer's glass).
 pub(super) type TuneRow = (&'static str, fn(&GlassTune) -> f32, fn(&mut GlassTune, f32), f32);
 
+/// The title and the two rows of presets over the sliders of the glass window.
+const PRESETS_H: f32 = 124.0;
+
 /// The sliders of the glass window, in groups with a heading each.
 pub(super) fn tune_groups() -> [(&'static str, Vec<TuneRow>); 5] {
     [
         ("Light", vec![
             ("Specular", |t| t.specular, |t, v| t.specular = v, 2.0),
-            ("Edge line", |t| t.edge_line, |t, v| t.edge_line = v, 2.0),
+            ("Edge line", |t| t.edge_line, |t, v| t.edge_line = v, 6.0),
             ("Edge width", |t| t.edge_width, |t, v| t.edge_width = v, 4.0),
             ("Plate edge", |t| t.plate_edge, |t, v| t.plate_edge = v, 8.0),
             ("Edge sharpness", |t| t.edge_sharp, |t, v| t.edge_sharp = v, 4.0),
@@ -20,6 +23,9 @@ pub(super) fn tune_groups() -> [(&'static str, Vec<TuneRow>); 5] {
             ("Sheen", |t| t.sheen, |t, v| t.sheen = v, 4.0),
             ("Sharpness", |t| t.sharp, |t, v| t.sharp = v, 2.5),
             ("Glass edge", |t| t.edge_glow, |t, v| t.edge_glow = v, 2.0),
+            ("Coloured light", |t| t.hue_mix, |t, v| t.hue_mix = v, 1.0),
+            ("Dark sides", |t| t.edge_dark, |t, v| t.edge_dark = v, 3.0),
+            ("Deep edge", |t| t.inner_dark, |t, v| t.inner_dark = v, 2.0),
         ]),
         ("Lens", vec![
             ("Refractivity", |t| t.refraction, |t, v| t.refraction = v, 2.0),
@@ -37,7 +43,7 @@ pub(super) fn tune_groups() -> [(&'static str, Vec<TuneRow>); 5] {
         ]),
         ("Shadow", vec![
             ("Shadow", |t| t.shadow, |t, v| t.shadow = v, 2.0),
-            ("Shadow reach", |t| t.shadow_dist, |t, v| t.shadow_dist = v, 2.0),
+            ("Shadow reach", |t| t.shadow_dist, |t, v| t.shadow_dist = v, 4.0),
             ("Shadow softness", |t| t.shadow_soft, |t, v| t.shadow_soft = v, 3.0),
         ]),
         ("Shape", vec![("Corners", |t| t.corner, |t, v| t.corner = v, 2.0)]),
@@ -68,7 +74,7 @@ impl Composer {
         // as tall as the sliders need, or as the window allows (the sliders scroll)
         let w = 340.0;
         let y = self.glass_pos[1].clamp(0.0, (win[3] - 200.0).max(0.0));
-        let h = (self.glass_height + 100.0 + 56.0).min(win[3] - y - 10.0).max(260.0);
+        let h = (self.glass_height + PRESETS_H + 8.0 + 56.0).min(win[3] - y - 10.0).max(260.0);
         let x = if self.glass_pos[0] < 0.0 { win[2] - RIGHT_W - w - 14.0 } else { self.glass_pos[0] };
         [x.clamp(0.0, (win[2] - w).max(0.0)), y, w, h]
     }
@@ -108,15 +114,15 @@ impl Composer {
         // the presets
         let before = self.tune;
         let mut t = before;
-        let bw = (r[2] - 32.0 - 4.0 * 4.0) / 5.0;
+        let bw = (r[2] - 32.0 - 2.0 * 4.0) / 3.0;
         for (i, (name, preset)) in GLASS_PRESETS.iter().enumerate() {
-            let preset = GlassTune { plate: before.plate, clear: before.clear, colour_clear: before.colour_clear, dress: before.dress, ..*preset };
-            if ui.button([r[0] + 16.0 + i as f32 * (bw + 4.0), r[1] + 52.0, bw, 28.0], name, t == preset) {
+            let preset = preset.chosen_over(&before);
+            if ui.button([r[0] + 16.0 + (i % 3) as f32 * (bw + 4.0), r[1] + 52.0 + (i / 3) as f32 * 32.0, bw, 28.0], name, t == preset) {
                 t = preset;
             }
         }
         // the sliders scroll between the presets and the reset button; what is scrolled out takes no clicks
-        let list = [r[0], r[1] + 92.0, r[2], r[3] - 92.0 - 56.0];
+        let list = [r[0], r[1] + PRESETS_H, r[2], r[3] - PRESETS_H - 56.0];
         let page = widgets::scroll_area(ui, list, self.glass_height + 8.0, &mut self.glass_scroll).fence(ui);
         let mut f = Form::new(r[0] + 16.0, list[1] + 14.0 - page.offset, r[2] - 32.0, 34.0);
         let start = f.y;
@@ -152,7 +158,7 @@ impl Composer {
         let has_doc = self.doc.is_some();
         let has_pick = !self.picked().is_empty();
         let t = self.tune;
-        let mut glass: Vec<Item> = GLASS_PRESETS.iter().enumerate().map(|(i, (name, p))| Item::new(100 + i as u32, *name).checked(t == GlassTune { plate: t.plate, clear: t.clear, colour_clear: t.colour_clear, dress: t.dress, ..*p })).collect();
+        let mut glass: Vec<Item> = GLASS_PRESETS.iter().enumerate().map(|(i, (name, p))| Item::new(100 + i as u32, *name).checked(t == p.chosen_over(&t))).collect();
         glass.push(Item::sep());
         glass.push(Item::new(431, "Clear keeps the colours").checked(t.colour_clear));
         glass.push(Item::new(432, "Dress plain icons (default look)").checked(t.dress));
@@ -323,7 +329,7 @@ impl Composer {
             }
             100..=199 => {
                 if let Some((_, p)) = GLASS_PRESETS.get((id - 100) as usize) {
-                    self.apply_tune(GlassTune { plate: self.tune.plate, ..*p });
+                    self.apply_tune(p.chosen_over(&self.tune));
                 }
             }
             420 => self.apply_tune(GlassTune::default()),
