@@ -122,6 +122,8 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 - In the 200k-triangle test, 10 of 1,024,000 pixels differ by more than 2/255.
 - Integer results are exact (the tests compare them bit for bit).
 - Out-of-range indexing panics on the processor and is clamped on the card.
+- A loop that never ends hangs the processor, and on the card it is undefined: the count wgpu adds to every loop to
+  break such a one is off (it made the tree walk 1.7× as slow). Every loop of a kernel must end.
 - Division by zero in integers panics on the processor and gives the dividend on the card.
 
 ## Measured (2026-12-21, laptop, `examples/bvh.rs`)
@@ -183,6 +185,15 @@ the card, the processor no slower. What was tried and did nothing: reading a str
 quicker still but the glass slower: in a kernel this large how the compiler lays out the registers is a matter of luck.
 A round of the seven test scenes: processor 664 ms, card 101 ms.
 
+The next day (2026-12-22) a round went from 541 to about 460 ms on the processor and from 85 to 46 ms on the card (jar 28 → 12 ms,
+rainbow 23 → 12, ice 19 → 10, plastic 3.8 → 3.2):
+
+- wgpu's count in every loop turned off (`force_loop_bounding`): 87 → 51 ms on the card. The checks of the indexes cost
+  nothing measurable and stay on.
+- The walk goes straight into the nearer box instead of through the stack, and does not read it again: the processor
+  ~11 % quicker, the card the same.
+- The tree is split along the best of the three sides, not the longest: both ~7-10 % quicker.
+
 The shadow of a glass jar (256 px): processor 8.9 ms (12 rays a light) and 21.2 ms (32), RTX 3050 3.0 and 7.4 ms, Intel
 UHD 18 and 52 ms. Only the dedicated card is used, by the GPU preset's rules, and only for 150k rays or more. The driver
 compiles the pixel kernel once (about 4 s) and keeps it on disk until the kernel changes.
@@ -197,6 +208,5 @@ Not done, by measurement: `device.keep` (a scene kept on the card without hashin
 icons a call's sending and hashing is about 1 ms of 10-48 and reading back 0.4 ms; the rest is the kernel itself.
 
 - Writable buffers and atomics (histograms, light summed into a grid, particles).
-- The kernel's speed on the card itself, where the time goes: the walk's stack of 64 in each thread's own memory, the
-  workgroup size, rays of one group that part ways in glass.
+- The kernel's speed on the card itself: rays of one group that part ways in glass.
 - A kept input (`device.keep`) for programs that do send the same large scene call after call.

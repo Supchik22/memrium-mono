@@ -287,42 +287,36 @@ pub mod kernel {
     /// boxes are kept, not their distances to test again when they are taken: on the card the stack is in slow memory,
     /// and half of it made the walk there nearly twice as quick.)
     fn walk(nodes: &[Node], tris: &[Tri], obj: u32, root: u32, o: V3, d: V3, inv: V3, best: &mut Hit) {
-        let t = enter(nodes[root as usize], o, inv, best.t);
-        if t == f32::INFINITY {
+        let first = nodes[root as usize];
+        if enter(first, o, inv, best.t) == f32::INFINITY {
             return;
         }
-        let mut at = [0u32; STACK];
-        at[0] = root;
-        let mut top: u32 = 1;
-        while top > 0 {
-            top -= 1;
-            let i = at[top as usize];
-            let node = nodes[i as usize];
-            if node.count == 0 {
-                let (a, b) = (i + 1, node.at);
-                let ta = enter(nodes[a as usize], o, inv, best.t);
-                let tb = enter(nodes[b as usize], o, inv, best.t);
+        let mut kept = [0u32; STACK];
+        let mut top: u32 = 0;
+        // the box looked into now (the nearer child is gone into at once, never through the stack nor read again)
+        let mut i = root;
+        let mut at = first.at;
+        let mut count = first.count;
+        loop {
+            if count == 0 {
+                let (a, b) = (i + 1, at);
+                let (na, nb) = (nodes[a as usize], nodes[b as usize]);
+                let ta = enter(na, o, inv, best.t);
+                let tb = enter(nb, o, inv, best.t);
                 let (ha, hb) = (ta != f32::INFINITY, tb != f32::INFINITY);
-                if ha && hb {
-                    // (the nearer one on top, so it is looked into first)
-                    if ta <= tb {
-                        at[top as usize] = b;
-                        at[(top + 1) as usize] = a;
-                    } else {
-                        at[top as usize] = a;
-                        at[(top + 1) as usize] = b;
+                if ha || hb {
+                    let to_a = ha && (!hb || ta <= tb);
+                    if ha && hb {
+                        kept[top as usize] = if to_a { b } else { a };
+                        top += 1;
                     }
-                    top += 2;
-                } else if ha {
-                    at[top as usize] = a;
-                    top += 1;
-                } else if hb {
-                    at[top as usize] = b;
-                    top += 1;
+                    i = if to_a { a } else { b };
+                    at = if to_a { na.at } else { nb.at };
+                    count = if to_a { na.count } else { nb.count };
+                    continue;
                 }
-                continue;
             }
-            for k in node.at..node.at + node.count {
+            for k in at..at + count {
                 let tri = tris[k as usize];
                 let e1 = tri.b - tri.a;
                 let e2 = tri.c - tri.a;
@@ -350,6 +344,14 @@ pub mod kernel {
                     best.obj = obj;
                 }
             }
+            if top == 0 {
+                break;
+            }
+            top -= 1;
+            i = kept[top as usize];
+            let node = nodes[i as usize];
+            at = node.at;
+            count = node.count;
         }
     }
 

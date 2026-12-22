@@ -308,7 +308,12 @@ impl Ready {
 /// The card's form of a kernel: its pipeline and the layout of its buffers.
 fn build(device: &wgpu::Device, k: &Kernel) -> Result<(wgpu::ComputePipeline, wgpu::BindGroupLayout), String> {
     device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(k.name), source: wgpu::ShaderSource::Wgsl(k.wgsl.into()) });
+    // The indexes stay checked (free on the cards measured), but not the count wgpu adds to every loop to break an endless
+    // one: it made a tree walk on an RTX 3050 1.7x as slow.
+    // SAFETY: of the checks only the loops' is off, and a kernel is this program's own Rust, which must end on the
+    // processor just as well (BIFORMIS.md says so).
+    let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
+    let module = unsafe { device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(k.name), source: wgpu::ShaderSource::Wgsl(k.wgsl.into()) }, checks) };
     let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,

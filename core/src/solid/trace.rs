@@ -181,7 +181,7 @@ impl Tree {
     }
 
     /// Split where the two halves are cheapest to look through (by the area of their boxes, the surface area heuristic,
-    /// over 12 bins along the longest side of the middles), or in half when no place is better.
+    /// over 12 bins along each side of the middles), or in half when no place is better.
     ///
     /// No deeper than the walk's stack holds (a box at the last step down keeps all its triangles): each step down keeps
     /// one box on the stack for later.
@@ -200,18 +200,18 @@ impl Tree {
             chi = [0, 1, 2].map(|k| chi[k].max(c[k]));
         }
         let size = sub(chi, clo);
-        let axis = (0..3).max_by(|&a, &b| size[a].total_cmp(&size[b])).unwrap_or(0);
         let area = |lo: V, hi: V| {
             let e = sub(hi, lo).map(|v| v.max(0.0));
             e[0] * e[1] + e[1] * e[2] + e[2] * e[0]
         };
         const BINS: usize = 12;
-        let mut half = (from + to) / 2;
-        if size[axis] > 1e-9 {
-            let bin_of = |c: V| (((c[axis] - clo[axis]) / size[axis] * BINS as f32) as usize).min(BINS - 1);
+        let bin_of = |c: V, axis: usize| (((c[axis] - clo[axis]) / size[axis] * BINS as f32) as usize).min(BINS - 1);
+        // (the cost, the side of the box it is split along, the bin the right part starts with)
+        let mut best = (f32::MAX, 0usize, 0usize);
+        for axis in (0..3).filter(|&a| size[a] > 1e-9) {
             let mut bins = [([f32::MAX; 3], [f32::MIN; 3], 0usize); BINS];
             for &i in &self.order[from..to] {
-                let b = &mut bins[bin_of(centres[i as usize])];
+                let b = &mut bins[bin_of(centres[i as usize], axis)];
                 for p in self.mesh.corners[i as usize] {
                     b.0 = [0, 1, 2].map(|k| b.0[k].min(p[k]));
                     b.1 = [0, 1, 2].map(|k| b.1[k].max(p[k]));
@@ -228,7 +228,6 @@ impl Tree {
                 left[k] = (if c > 0 { area(l, h) } else { 0.0 }, c);
             }
             let (mut l, mut h, mut c) = ([f32::MAX; 3], [f32::MIN; 3], 0);
-            let mut best = (f32::MAX, 0usize);
             for k in (1..BINS).rev() {
                 l = [0, 1, 2].map(|j| l[j].min(bins[k].0[j]));
                 h = [0, 1, 2].map(|j| h[j].max(bins[k].1[j]));
@@ -239,27 +238,23 @@ impl Tree {
                 }
                 let cost = la * lc as f32 + area(l, h) * c as f32;
                 if cost < best.0 {
-                    best = (cost, k);
-                }
-            }
-            if best.0 < f32::MAX {
-                let at = best.1;
-                let slice = &mut self.order[from..to];
-                let mut i = 0;
-                for j in 0..slice.len() {
-                    if bin_of(centres[slice[j] as usize]) < at {
-                        slice.swap(i, j);
-                        i += 1;
-                    }
-                }
-                if i > 0 && i < count {
-                    half = from + i;
+                    best = (cost, axis, k);
                 }
             }
         }
-        if half == (from + to) / 2 {
-            let mid = |i: u32| centres[i as usize][axis];
-            self.order[from..to].select_nth_unstable_by(half - from, |&a, &b| mid(a).total_cmp(&mid(b)));
+        let mut half = from;
+        if best.0 < f32::MAX {
+            let (_, axis, at) = best;
+            for j in from..to {
+                if bin_of(centres[self.order[j] as usize], axis) < at {
+                    self.order.swap(half, j);
+                    half += 1;
+                }
+            }
+        }
+        if half == from || half == to {
+            // (all the middles in one place: any halves do)
+            half = (from + to) / 2;
         }
         self.split(centres, from, half, depth + 1);
         self.nodes[me].at = self.nodes.len() as u32;
