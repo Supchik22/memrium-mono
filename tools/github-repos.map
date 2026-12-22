@@ -79,6 +79,16 @@ memrium-maps        crates/mapview/Cargo.toml     mapview/Cargo.toml
 memrium-myelin       apps/myelin/src/        src/
 memrium-packages    apps/packages/src/     src/
 memrium-phone       apps/phone/src/        src/
+memrium-diple       apps/diple/src/        src/
+memrium-mixer       apps/mixer/src/        src/
+# the extensions of the programs: the host, the interface and those we wrote
+memrium-plugins     plugins/                      ./
+memrium-plugins     PLUGINS.md                    PLUGINS.md
+filter  memrium-plugins  ask-claude/build.sh  s#\.\./\.\./shell\.nix#../shell.nix#
+filter  memrium-plugins  crypto/build.sh      s#\.\./\.\./shell\.nix#../shell.nix#
+filter  memrium-plugins  emoji/build.sh       s#\.\./\.\./shell\.nix#../shell.nix#
+filter  memrium-plugins  icalook/build.sh     s#\.\./\.\./shell\.nix#../shell.nix#
+filter  memrium-plugins  rozbir/build.sh      s#\.\./\.\./shell\.nix#../shell.nix#
 
 # the browser with its engine and the part it shares with the phone (core/); Link and Music with their docs; widgets
 memrium-web         web/                          ./          src/
@@ -114,6 +124,8 @@ manifest  memrium-calc        apps/calc/Cargo.toml
 manifest  memrium-chess       apps/chess/Cargo.toml
 manifest  memrium-convert     apps/convert/Cargo.toml
 manifest  memrium-core        core/Cargo.toml
+manifest  memrium-diple       apps/diple/Cargo.toml
+manifest  memrium-mixer       apps/mixer/Cargo.toml
 manifest  memrium-endorphin   apps/endorphin/Cargo.toml
 manifest  memrium-files       apps/files/Cargo.toml
 manifest  memrium-icons       apps/icons/Cargo.toml

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Memrium Mixer: every sound of the desktop as cards and wires; drag a program to the device it should play on."
 license = "GPL-3.0-or-later"
-repository = "https://github.com/Supchik22/memrium"
+repository = "https://github.com/Supchik22/memrium-mixer"
 
 [[bin]]
 name = "memrium_mixer"

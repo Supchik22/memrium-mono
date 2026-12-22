@@ -190,6 +190,15 @@ fn icons() -> Vec<Icon> {
                 ("M", format!("<path d='M112 396 V132 L256 300 L400 132 V396' fill='none' stroke='{w}' stroke-width='78' stroke-linecap='round' stroke-linejoin='round'/>"), 0.97, glass(0.85, 0.25), "#FF6FB0"),
             ],
         },
+        // extensions: a piece of a puzzle, with two knobs and two sockets
+        Icon {
+            repo: "memrium-plugins",
+            top: "#52C8FF",
+            bottom: "#0A6FEE",
+            layers: vec![
+                ("piece", format!("<path transform='translate(256 256) scale(1.2) translate(-252 -258)' d='M125 176 H186 A46 46 0 1 1 246 176 H302 A34 34 0 0 1 336 210 V266 A46 46 0 1 1 336 326 V382 A34 34 0 0 1 302 416 H246 A46 46 0 1 0 186 416 H130 A34 34 0 0 1 96 382 V326 A46 46 0 1 0 96 266 V210 A34 34 0 0 1 130 176 Z' fill='{w}'/>"), 0.96, glass(0.85, 0.25), "#46B4FF"),
+            ],
+        },
         // the whole desktop: a screen with a window and the dock
         Icon {
             repo: "memrium-desktop",

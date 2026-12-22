@@ -1,0 +1,11 @@
+# The host. Each extension is built on its own, for WebAssembly, by its build.sh.
+[workspace]
+resolver = "2"
+members = ["host"]
+exclude = ["ask-claude", "crypto", "emoji", "icalook", "rozbir"]
+
+# memrium-core draws the first page of a PDF with crates that must be patched to build on rustc 1.91
+[patch.crates-io]
+vello_api = { git = "https://github.com/Supchik22/memrium" }
+vello_common = { git = "https://github.com/Supchik22/memrium" }
+vello_cpu = { git = "https://github.com/Supchik22/memrium" }
