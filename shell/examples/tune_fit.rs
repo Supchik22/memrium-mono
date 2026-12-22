@@ -3,7 +3,7 @@
 //! `tune_fit <reference.png> <doc.memicon> <out-tuning-file>` (the file is in the format of `~/.config/memrium/icon-glass`;
 //! nothing is applied, copy it over the real one to use it).
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer, PLATE_MARGIN};
+use memrium_de::iconrender::{load_tune, GlassTune, Renderer, PLATE_MARGIN};
 
 fn plate_box(img: &image::RgbaImage) -> (u32, u32, u32, u32) {
     // (the plate's own colour: Tahoe's grey one-pixel outline round it does not count)
@@ -83,7 +83,7 @@ fn main() {
         ("edge_dark", |t| &mut t.edge_dark, 0.0, 6.0),
         ("inner_dark", |t| &mut t.inner_dark, 0.0, 6.0),
     ];
-    let mut best = GlassTune::load();
+    let mut best = load_tune();
     if best.hue_mix == 0.0 {
         best.hue_mix = 1.0;
         best.edge_dark = 0.5;
@@ -121,5 +121,5 @@ fn main() {
         }
     }
     println!("final: {best_score:.3}");
-    best.save_to(std::path::Path::new(&args[2]));
+    std::fs::write(&args[2], best.to_text()).unwrap();
 }

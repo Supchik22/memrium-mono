@@ -2,7 +2,7 @@
 //! `dress_sheet <out.png> [first doc] [docs]`. A row for each icon: default plain, default dressed, dark plain, dark
 //! dressed, tinted by its own colour.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::wallpapers;
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ fn main() {
     let (w, h) = ((n + gap) * cols + gap, (n + gap) * docs.len() as u32 + gap);
     let mut out = image::DynamicImage::ImageRgba8(wall).resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (row, doc) in docs.iter().enumerate() {
         let cells = [(Appearance::Default, false, false), (Appearance::Default, true, false), (Appearance::Dark, false, false), (Appearance::Dark, true, false), (Appearance::TintedLight, false, true)];
         for (col, (look, dress, by_icon)) in cells.into_iter().enumerate() {

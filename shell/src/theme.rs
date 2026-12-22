@@ -1386,14 +1386,14 @@ static LIVE_ICONS: std::sync::RwLock<Option<LiveIcons>> = std::sync::RwLock::new
 /// Forget the live icons (the icons are loaded again) and read the editor's glass settings again.
 pub fn reset_live_icons() {
     if let Ok(mut l) = LIVE_ICONS.write() {
-        *l = Some(LiveIcons { cells: Default::default(), tune: crate::iconrender::GlassTune::load() });
+        *l = Some(LiveIcons { cells: Default::default(), tune: crate::iconrender::load_tune() });
     }
 }
 
 /// Mark atlas cell `cell` as an icon whose plate is drawn live (or not).
 pub fn set_live_icon(cell: u32, live: bool) {
     if let Ok(mut l) = LIVE_ICONS.write() {
-        let l = l.get_or_insert_with(|| LiveIcons { cells: Default::default(), tune: crate::iconrender::GlassTune::load() });
+        let l = l.get_or_insert_with(|| LiveIcons { cells: Default::default(), tune: crate::iconrender::load_tune() });
         if live {
             l.cells.insert(cell);
         } else {

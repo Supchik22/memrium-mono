@@ -2,7 +2,7 @@
 //! `memicon_ref <out.png> <doc.memicon>...`
 
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,7 +15,7 @@ fn main() {
         let rows = (docs.len() as u32).div_ceil(cols);
         let mut sheet = image::RgbaImage::from_pixel(side * cols, (side + 8) * rows, image::Rgba([235, 235, 238, 255]));
         let mut gpu = Renderer::new();
-        gpu.tune = GlassTune::load();
+        gpu.tune = load_tune();
         for (i, p) in docs.iter().enumerate() {
             let Ok(doc) = icondoc::load(std::path::Path::new(p)) else { continue };
             let img = gpu.render(&doc, Appearance::Default, side);
@@ -28,9 +28,9 @@ fn main() {
         // how far the processor's picture is from the card's: the box where the picture is visible, and the mean difference
         let mut cpu = Renderer::new();
         cpu.cpu = true;
-        cpu.tune = GlassTune::load();
+        cpu.tune = load_tune();
         let mut gpu = Renderer::new();
-        gpu.tune = GlassTune::load();
+        gpu.tune = load_tune();
         let bbox = |im: &image::RgbaImage| {
             let (mut x0, mut x1, mut y0, mut y1) = (n, 0, n, 0);
             for (x, y, p) in im.enumerate_pixels() {
@@ -55,9 +55,9 @@ fn main() {
     let mut sheet = image::RgbaImage::from_pixel(n * 3 + 40, (n + 10) * docs.len() as u32, image::Rgba([235, 235, 238, 255]));
     let mut cpu = Renderer::new();
     cpu.cpu = true;
-    cpu.tune = GlassTune::load();
+    cpu.tune = load_tune();
     let mut gpu = Renderer::new();
-    gpu.tune = GlassTune::load();
+    gpu.tune = load_tune();
     for (i, p) in docs.iter().enumerate() {
         let Ok(doc) = icondoc::load(std::path::Path::new(p)) else { eprintln!("cannot read {p}"); continue };
         let y = (i as u32 * (n + 10)) as i64;

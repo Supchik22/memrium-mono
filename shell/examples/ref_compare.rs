@@ -4,7 +4,7 @@
 //! mean difference is printed. `ref_compare <reference.png> --probe fx,fy ...` prints the reference's colour at points of
 //! the plate (0..1 across it).
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer, PLATE_MARGIN};
+use memrium_de::iconrender::{load_tune, Renderer, PLATE_MARGIN};
 
 /// The box of the plate in a screenshot on black: the columns and rows with plenty of lit pixels (a mouse pointer or a
 /// stray mark in a corner does not count).
@@ -67,7 +67,7 @@ fn main() {
     let theirs = image::imageops::resize(&square, n, n, image::imageops::FilterType::Lanczos3);
     let doc = icondoc::load(std::path::Path::new(&args[1])).expect("document");
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.tune.dress = false; // the recreated icon is painted by hand: nothing is to be dressed in glass
     let img = r.render(&doc, Appearance::Default, n);
     let mut ours = image::RgbaImage::from_pixel(n, n, image::Rgba([0, 0, 0, 255]));

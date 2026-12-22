@@ -5,7 +5,7 @@
 //! `repo_icons <sheet.png> [save <split-dir>]`: the sheet shows the default and dark looks of every icon; `save` keeps
 //! the documents (never over an existing one) and writes `icon.png` / `icon-dark.png` (256 px) into `<split-dir>/<repo>/`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -220,7 +220,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let save = args.get(2).is_some_and(|a| a == "save");
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let all = icons();
     let n = 256u32;
     let pad = 24i64;

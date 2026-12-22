@@ -4,7 +4,7 @@
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, RgbaImage};
 use memrium_core::icondoc::{self, Appearance, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
-use memrium_core::iconrender::{self, GlassTune, Renderer};
+use memrium_core::iconrender::{self, load_tune, GlassTune, Renderer};
 use std::path::{Path, PathBuf};
 
 /// A picture is kept in a document with at most this many pixels a side.
@@ -76,7 +76,7 @@ pub fn picture_nodes(path: &Path) -> Result<Vec<Node>, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if has_extension(path, &["svg"]) {
         let text = String::from_utf8(bytes).map_err(|_| "this is not an SVG picture")?;
-        return iconrender::import_svg(&stem(path), &text).map(|d| d.nodes);
+        return iconrender::import_svg(&stem(path), &text).map(|d| d.nodes).map_err(String::from);
     }
     let svg = picture_svg(&bytes)?;
     Ok(vec![Node { id: 1, name: stem(path), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }])
@@ -281,9 +281,9 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// A document, or a picture as a document.
 pub fn read(path: &Path) -> Result<IconDoc, String> {
     if is_document(path) {
-        icondoc::load(path)
+        Ok(icondoc::load(path)?)
     } else if memrium_core::appleicon::is_icon_dir(path) {
-        memrium_core::appleicon::import(path)
+        Ok(memrium_core::appleicon::import(path, &memrium_core::iconrender::palette())?)
     } else {
         picture_document(path)
     }
@@ -300,7 +300,7 @@ pub fn export_command(args: &[String]) -> Result<(), String> {
     };
     let doc = read(from).map_err(|e| format!("{}: {e}", from.display()))?;
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     write(to, &encode(&mut r, &doc, Appearance::Default, &Export { format, size, all_looks: false })?)
 }
 

@@ -2,7 +2,7 @@
 //! -ebook-reader, -notes, -safe, -screenshot. Same composition as the Papirus original of each, on a saturated plate with a
 //! large crisp symbol in glass. `improve_icons2 <prefix> [save]` writes `<prefix>-default.png` and `<prefix>-looks.png`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 include!("assets/improve_paths2.rs");
 include!("assets/improve_kit.rs");
@@ -150,7 +150,7 @@ fn main() {
         }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let bg = image::Rgba([70, 80, 100, 255]);
     let n = 256u32;
     let mut out = image::RgbaImage::from_pixel(5 * (n + 20) + 20, 2 * (n + 20) + 20, bg);

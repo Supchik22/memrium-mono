@@ -1,7 +1,7 @@
 //! The icons of installed apps (Papirus drawings) as they are and in the style of the favourites, side by side:
 //! `style_sheet <out.png> [count] [look] [skip]`: `skip` icons are left out first (the ones an earlier sheet showed).
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::{apps, iconstyle, svgedit, wallpapers};
 use std::sync::Arc;
 
@@ -56,7 +56,7 @@ fn main() {
         _ => Appearance::Default,
     };
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (i, (name, svg)) in picked.iter().enumerate() {
         let (cx, cy) = (gap + (i as u32 % cols) * (cell + gap), gap + (i as u32 / cols) * (n + gap));
         // as it is

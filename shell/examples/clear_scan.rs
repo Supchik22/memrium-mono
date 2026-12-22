@@ -2,7 +2,7 @@
 //! colour, but come out of the clear treatment (`treat`: lightness only) as the same shade. Read-only.
 //! `clear_scan [sheet.png]` prints the list (worst first) and, when asked, draws the worst ones as the shell draws them live.
 use memrium_de::icondoc::{self, Appearance, IconContext, IconDoc, Kind};
-use memrium_de::iconrender::{effective_props, frost_ink, plate_fit, ClearStyle, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, frost_ink, plate_fit, ClearStyle, load_tune, GlassTune, Renderer};
 use std::sync::Arc;
 
 const N: u32 = 64;
@@ -41,8 +41,8 @@ fn merge(r: &mut Renderer, doc: &IconDoc, look: Appearance) -> Option<(f32, Stri
             continue;
         }
         // (what the layer is in the clear look, and what colour it has before that)
-        let treated = r.raster(layer, &pc, doc, look, N);
-        let plain = r.raster(layer, &pd, doc, Appearance::Default, N);
+        let treated = r.raster(layer, &pc, look, N);
+        let plain = r.raster(layer, &pd, Appearance::Default, N);
         if let (Some(t), Some(p)) = (stat(&treated), stat(&plain)) {
             stats.push((node.name.clone(), t, p));
         }
@@ -110,7 +110,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let docs: Vec<IconDoc> = icondoc::saved_docs().into_iter().filter(|d| d.context == IconContext::App).collect();
     let mut r = Renderer::new();
-    r.tune = GlassTune { clear: ClearStyle::Frost, colour_clear: false, ..GlassTune::load() };
+    r.tune = GlassTune { clear: ClearStyle::Frost, colour_clear: false, ..load_tune() };
     let mut hits: Vec<(f32, String, String, &IconDoc)> = Vec::new();
     let mut own = 0;
     for d in &docs {
@@ -144,7 +144,7 @@ fn main() {
         let back = [150u8, 175, 235];
         let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([back[0], back[1], back[2], 255]));
         let mut plain = Renderer::new();
-        plain.tune = GlassTune::load();
+        plain.tune = load_tune();
         for (i, (_, _, _, d)) in shown.iter().enumerate() {
             let (cx, cy) = ((i % cols) as u32 * 2, (i / cols) as u32);
             let (x, y) = (gap + cx * (n + gap), gap + cy * (n + gap));

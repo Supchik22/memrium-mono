@@ -1,7 +1,7 @@
 //! 3D objects with drops of water sprayed on them: `drops_sheet out.png [px] [drops [wet.memicon]]`; the ice of the saved icon
 //! `ice-heart-blue` first, dry and wet, then other forms and materials.
 use memrium_de::icondoc::{self, Appearance, Kind};
-use memrium_de::iconrender::{wait_for_card, GlassTune, Renderer};
+use memrium_de::iconrender::{wait_for_card, load_tune, Renderer};
 use memrium_de::solid::{touch, Form, Material, Solid, View};
 
 fn spray(s: &mut Solid, many: usize) {
@@ -9,7 +9,7 @@ fn spray(s: &mut Solid, many: usize) {
     let mut seed = 7u32;
     let mut next = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); (seed >> 8) as f32 / (1 << 24) as f32 };
     let at: Vec<[f32; 2]> = (0..many).map(|_| [next() * 1000.0, next() * 1000.0]).collect();
-    for spot in touch(s, &view, &at).into_iter().flatten() {
+    for spot in touch(memrium_de::iconrender::engine(), s, &view, &at).into_iter().flatten() {
         s.wet(spot[0], spot[1], 0.007 + 0.055 * next().powi(5));
     }
 }
@@ -35,7 +35,7 @@ fn main() {
     }
     let card = wait_for_card(std::time::Duration::from_secs(90));
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let mut sheet = image::RgbaImage::new(n * 3, n * 2);
     for (k, d) in docs.iter().enumerate() {
         r.render(d, Appearance::Default, n);

@@ -1,6 +1,6 @@
 //! Preview of 3D objects in icons: every form and material on a plate with stripes behind it: `solid_sheet <out.png> [px]`.
 use memrium_de::icondoc::{Appearance, IconDoc, Kind, Layer, Node, Props, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{Form, Material, Solid};
 
 fn layer(doc: &mut IconDoc, svg: String, offset: [f32; 2], scale: f32) {
@@ -41,7 +41,7 @@ fn main() {
     }).collect();
     docs.push(stack);
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let cols = 5;
     let rows = (docs.len() as u32).div_ceil(cols);

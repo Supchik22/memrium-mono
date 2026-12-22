@@ -1,7 +1,7 @@
 //! The Memrium icons of some third-party programs in all six looks over a wallpaper, one row per look:
 //! `third_party_demo <out.png> [size] [wallpaper name]`. The icons are the user's saved documents (nothing is changed).
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::wallpapers;
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ fn main() {
     let (w, h) = ((n + gap) * picked.len() as u32 + gap, (n + gap) * looks.len() as u32 + gap);
     let mut out = image::DynamicImage::ImageRgba8(wall).resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (row, look) in looks.iter().enumerate() {
         for (col, (_, doc)) in picked.iter().enumerate() {
             let (x, y) = (gap + col as u32 * (n + gap), gap + row as u32 * (n + gap));

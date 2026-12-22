@@ -1,7 +1,7 @@
 //! Ideas for the Paint icon (`memrium-paint`) as real 3D objects (traced solids): rainbows of tubes, a brush, a palette,
 //! drops, toys. One sheet, nothing is saved: `paint_3d <out.png> [dark]`. ONLY=3,5 draws only those designs.
 use memrium_de::icondoc::{Appearance, Background, Blend, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{outlines, Form, Material, Part, Solid};
 use std::f32::consts::{PI, TAU};
 
@@ -464,7 +464,7 @@ fn main() {
     let look = if args.iter().skip(2).any(|a| a == "dark") { Appearance::Dark } else { Appearance::Default };
     let only: Option<Vec<usize>> = std::env::var("ONLY").ok().map(|s| s.split(',').filter_map(|v| v.parse().ok()).collect());
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     // (`CARD=1`: the 3D objects' shadows may go to the dedicated card, as in the editor)
     r.cpu = std::env::var_os("CARD").is_none();
     let docs: Vec<IconDoc> = designs().into_iter().enumerate().filter(|(i, _)| only.as_ref().is_none_or(|o| o.contains(&(i + 1)))).map(|(_, d)| d).collect();

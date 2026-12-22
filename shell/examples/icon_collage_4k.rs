@@ -1,7 +1,7 @@
 //! A 4K collage of the best Memrium icons: the apps' own icons and the reference favourites, on a wallpaper, each drawn
 //! at full size in the glass look. `icon_collage_4k <out.png> [default|dark|clear|tinted] [wallpaper name]`.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::wallpapers;
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ fn main() {
     let (cols, rows, n, gap) = (8u32, 4u32, 360u32, 110u32);
     let (mx, my) = ((w - cols * n - (cols - 1) * gap) / 2, (h - rows * n - (rows - 1) * gap) / 2);
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (i, name) in NAMES.iter().enumerate() {
         let Some(doc) = docs.iter().find(|d| d.name == *name) else {
             eprintln!("no icon {name}");

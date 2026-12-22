@@ -1,7 +1,7 @@
 //! Draws a white rounded square with each glass setting on its own, as Apple's Icon Composer shows them (blur, shadow,
 //! specular, opacity, translucency), over a dark checker: `glass_params <out.png> [cpu]`.
 use memrium_de::icondoc::{Appearance, Background, Glass, IconDoc, Kind, Layer, Node, Props, Shape, ShadowKind, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn doc(g: Glass, opacity: f32) -> IconDoc {
     let mut d = IconDoc::new("params");
@@ -32,7 +32,7 @@ fn main() {
     let n = 220u32;
     let mut out = image::RgbaImage::from_pixel(cases.len() as u32 * (n + 20) + 20, n + 40, image::Rgba([0, 0, 0, 255]));
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = args.get(2).is_some_and(|a| a == "cpu");
     for (k, (_, g, op)) in cases.iter().enumerate() {
         let img = r.render(&doc(*g, *op), Appearance::Default, n);

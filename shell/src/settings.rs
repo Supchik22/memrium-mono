@@ -2258,7 +2258,7 @@ fn page_icons(ui: &mut Ui, ctx: &mut SettingsCtx, x: f32, y: f32, cw: f32) {
             use crate::iconrender::ClearStyle;
             static CLEAR: std::sync::OnceLock<std::sync::Mutex<ClearStyle>> = std::sync::OnceLock::new();
             let cell = CLEAR.get_or_init(|| {
-                let t = crate::iconrender::GlassTune::load();
+                let t = crate::iconrender::load_tune();
                 std::sync::Mutex::new(if t.colour_clear { ClearStyle::Colour } else { t.clear })
             });
             let mut style = *cell.lock().unwrap();

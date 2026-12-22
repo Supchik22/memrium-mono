@@ -1,11 +1,11 @@
 //! The outline of the plate on black, as in a reference screenshot: the same document in several tunings, drawn at
 //! 216 px on black, the top left corner six times larger, plus the whole icon. `edge_black <out.png> <doc.memicon>`
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, GlassTune, Renderer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let b = GlassTune::load();
+    let b = load_tune();
     let variants: Vec<(&str, GlassTune)> = vec![
         ("now", b),
         ("glow 0", GlassTune { edge_glow: 0.0, ..b }),

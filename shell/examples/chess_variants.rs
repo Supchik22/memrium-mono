@@ -3,7 +3,7 @@
 //! `chess_variants <out.png> [dark]`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
 #[allow(unused)]
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -772,7 +772,7 @@ fn main() {
             }
         }
         let mut r = Renderer::new();
-        r.tune = GlassTune::load();
+        r.tune = load_tune();
         let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight];
         let n = 320u32;
         let mut out = image::RgbaImage::from_pixel(n * 4 + 100, n + 40, image::Rgba([236, 236, 240, 255]));
@@ -784,7 +784,7 @@ fn main() {
     }
     let look = if args.iter().skip(2).any(|a| a == "dark") { Appearance::Dark } else { Appearance::Default };
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let docs = if args.iter().any(|a| a == "grid") { grids() } else if args.iter().any(|a| a == "rook") { rooks() } else { designs() };
     let (n, gap, cols) = if args.iter().any(|a| a == "grid") { (400u32, 40u32, 3u32) } else { (300u32, 36u32, if args.iter().any(|a| a == "rook") { 4u32 } else { 6u32 }) };
     let rows = (docs.len() as u32).div_ceil(cols);

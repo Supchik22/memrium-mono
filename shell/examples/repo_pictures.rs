@@ -2,7 +2,7 @@
 //! `repo_pictures <sheet.png> [save]` for every folder of split/ (and `memrium-desktop`, into <DESKTOP> when it is set).
 //! The sheet shows, over white and over GitHub's dark, what is there now and what comes instead: light and dark look.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use std::path::PathBuf;
 
 /// the icon of a repository whose name is not its icon's
@@ -23,7 +23,7 @@ fn main() {
     dirs.sort();
     let docs = icondoc::saved_docs();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let across = 4;
     let (w, h) = (4 * 132 + 20, 140);
     let mut sheet = image::RgbaImage::from_pixel(w * across, h * dirs.len().div_ceil(across as usize) as u32, image::Rgba([255; 4]));

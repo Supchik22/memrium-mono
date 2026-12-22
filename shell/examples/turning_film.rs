@@ -2,7 +2,7 @@
 //! `turning_film icon-name white.mp4 black.mp4 [width height [seconds a turn [frames]]]`, 60 frames a second. Every frame is drawn with
 //! all the care, twice as large as it is shown.
 use memrium_de::icondoc::{self, Appearance, Kind};
-use memrium_de::iconrender::{use_all_cores, wait_for_card, GlassTune, Renderer};
+use memrium_de::iconrender::{wait_for_card, load_tune, Renderer};
 use memrium_de::solid::{touch, Solid, View};
 use std::io::Write;
 
@@ -15,9 +15,9 @@ fn main() {
     let mut first: Vec<(u32, Solid)> = doc.layers().iter().filter_map(|n| match &n.kind { Kind::Layer(l) => Some((n.id, Solid::from_svg(&l.svg)?)), _ => None }).collect();
     let side = (h * 8 / 9).min(2048 / 2);
     wait_for_card(std::time::Duration::from_secs(60));
-    use_all_cores(true);
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.all_cores = true;
+    r.tune = load_tune();
     let start = |to: &str| std::process::Command::new("ffmpeg")
         .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{w}x{h}"), "-r", "60", "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "libx264", "-preset", "medium", "-crf", "14", "-pix_fmt", "yuv420p", "-movflags", "+faststart", to])
         .stdin(std::process::Stdio::piped())
@@ -42,7 +42,7 @@ fn main() {
             if (turn..turn * 2).contains(&k) {
                 let view = View { centre: [500.0; 2], unit: 430.0, samples: 1, plate: [0.0, 1000.0], card: false, shadow: false };
                 let at = [[next() * 1000.0, next() * 1000.0], [next() * 1000.0, next() * 1000.0], [next() * 1000.0, next() * 1000.0], [next() * 1000.0, next() * 1000.0]];
-                for [at, up] in touch(&now, &view, &at).into_iter().flatten() {
+                for [at, up] in touch(memrium_de::iconrender::engine(), &now, &view, &at).into_iter().flatten() {
                     s.wet(at, up, 0.008 + 0.05 * next().powi(5));
                 }
                 now.drops = s.drops.clone();

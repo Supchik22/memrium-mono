@@ -1,7 +1,7 @@
 //! The Memrium Myelin icon (document `memrium-myelin`) and the variants it was chosen from.
 //! `notes_icon <out.png> looks N | save N`, N as numbered in the collage (`<folder> all` draws each to a file).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -403,7 +403,7 @@ fn main() {
             println!("saved {n}");
         }
         let mut r = Renderer::new();
-        r.tune = GlassTune::load();
+        r.tune = load_tune();
         let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight, Appearance::TintedDark];
         let mut out = image::RgbaImage::from_pixel(266 * 5 + 26, 308, image::Rgba([92, 104, 128, 255]));
         for (k, look) in looks.iter().enumerate() {
@@ -413,7 +413,7 @@ fn main() {
         return;
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     if args.get(2).is_some_and(|a| a == "all") {
         // every variant as its own file in the folder given, numbered as they are known: for a collage
         for (i, d) in numbered().enumerate() {

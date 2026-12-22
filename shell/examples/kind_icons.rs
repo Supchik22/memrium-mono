@@ -3,7 +3,7 @@
 //! `kind_icons <sheet.png> [save]` writes a sheet (light row in the Default look, dark row in the Dark look); `save`
 //! keeps every icon as a document (`icondoc::save_generated`, the user's own edits are not overwritten).
 use memrium_de::icondoc::{self, Appearance, Background, Glass, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -455,7 +455,7 @@ fn glass_apps() -> &'static std::collections::HashMap<&'static str, (String, Str
     MADE.get_or_init(|| {
         let docs = icondoc::saved_docs();
         let mut r = Renderer::new();
-        r.tune = GlassTune::load();
+        r.tune = load_tune();
         let mut out = std::collections::HashMap::new();
         for (app, doc_name) in [("libreoffice-writer", "libreoffice-writer"), ("libreoffice-calc", "libreoffice-calc"), ("libreoffice-impress", "libreoffice-impress"), ("gimp", "org.gimp.GIMP"), ("krita", "krita"), ("kdenlive", "kdenlive")] {
             let Some(doc) = docs.iter().find(|d| d.name == doc_name) else { continue };
@@ -871,7 +871,7 @@ fn defaults_sheet(out_path: &str) {
     let saved = icondoc::saved_docs();
     let papirus = memrium_de::apps::IconIndex::build_pack_all("Papirus");
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let n: u32 = std::env::var("DEFAULTS_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(144);
     let (gap, cols) = (n / 6, 8usize);
     let w = cols as u32 * (n + gap) + gap;
@@ -980,7 +980,7 @@ fn main() {
         docs.retain(|d| want.contains(&d.name.as_str()));
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let n = 128u32;
     let gap = 24u32;
     let per_row = std::env::var("COLS").ok().and_then(|s| s.parse().ok()).unwrap_or(9usize);

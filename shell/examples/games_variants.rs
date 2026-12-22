@@ -1,7 +1,7 @@
 //! Icon variants for the three Memrium games: tic-tac-toe (A-D), lights out (E-H), chess (I-L).
 //! `games_variants <sheet.png> [save <letter>]`; `VARS=ABCD` picks the rows.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -228,7 +228,7 @@ fn main() {
         match icondoc::save_generated(&doc).unwrap() { true => println!("saved {}", doc.name), false => eprintln!("edited since, not overwritten (see icons-proposed/)") }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight];
     let n = 200u32;
     let vs: Vec<char> = std::env::var("VARS").unwrap_or("ABCDEFGHIJKL".into()).chars().collect();

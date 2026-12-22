@@ -1,7 +1,7 @@
 //! The clear look of the icons in each clear style, a row per style (Frost, Contrast, Ink, Colour), over a picture:
 //! `clear_sheet <out.png> [backdrop.png] [dark]`.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{ClearStyle, GlassTune, Renderer};
+use memrium_de::iconrender::{ClearStyle, load_tune, GlassTune, Renderer};
 use std::sync::Arc;
 
 fn main() {
@@ -20,7 +20,7 @@ fn main() {
     let look = if dark { Appearance::ClearDark } else { Appearance::ClearLight };
     for (row, style) in ClearStyle::ALL.iter().enumerate() {
         let mut r = Renderer::new();
-        r.tune = GlassTune { clear: *style, colour_clear: *style == ClearStyle::Colour, ..GlassTune::load() };
+        r.tune = GlassTune { clear: *style, colour_clear: *style == ClearStyle::Colour, ..load_tune() };
         for (k, doc) in docs.iter().enumerate() {
             let (x, y) = (gap + k as u32 * (n + gap), gap + row as u32 * (n + gap));
             // the plate as the shell draws it live: what is behind, frosted, with the style's tint, in a squircle

@@ -54,7 +54,7 @@ fn own_tint(d: &mut IconDoc) {
 fn run(docs: Vec<IconDoc>) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let prefix = args.first().expect("<preview prefix> [save]").clone();
-    let tune = GlassTune::load();
+    let tune = memrium_de::iconrender::load_tune();
     if args.get(1).is_some_and(|a| a == "save") {
         let mut failed = false;
         for d in &docs {

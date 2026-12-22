@@ -1,7 +1,7 @@
 //! Why a saved icon looks the way it does in the clear looks: `clear_probe <icon name> <out.png> [size]` prints what each layer
 //! is in every look and draws the Clear (light, dark) and Default looks over a white, a cream, a red and a black backdrop.
 use memrium_de::icondoc::{self, Appearance, Kind, Node};
-use memrium_de::iconrender::{effective_props, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, load_tune, Renderer};
 use std::sync::Arc;
 
 fn show(n: &Node, looks: &[Appearance]) {
@@ -33,7 +33,7 @@ fn main() {
     let (w, h) = ((n + gap) * backs.len() as u32 + gap, (n + gap) * looks.len() as u32 + gap);
     let mut out = image::RgbaImage::new(w, h);
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (row, look) in looks.iter().enumerate() {
         for (col, (rgb, _)) in backs.iter().enumerate() {
             let (x, y) = (gap + col as u32 * (n + gap), gap + row as u32 * (n + gap));

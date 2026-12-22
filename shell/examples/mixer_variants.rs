@@ -1,7 +1,7 @@
 //! Alternative drawings of the Memrium sound mixer icon, never saved unless `save <A-H>`;
 //! `mixer_variants <sheet.png> [save A]`; `VARS=ABCD` picks some, `LOOKS=1` draws four looks per row.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -149,7 +149,7 @@ fn main() {
         match icondoc::save_generated(&doc).unwrap() { true => println!("saved"), false => eprintln!("edited since, not overwritten (see icons-proposed/)") }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let vs: Vec<char> = std::env::var("VARS").unwrap_or("ABCDEFGH".into()).chars().collect();
     let n: u32 = std::env::var("SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(256);
     let looks: Vec<Appearance> = if std::env::var("LOOKS").is_ok() { vec![Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight] } else { vec![Appearance::Default] };

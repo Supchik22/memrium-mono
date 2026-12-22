@@ -2,7 +2,7 @@
 //! thick white outline with a tail at the lower left, the handset and two waves inside it, in the glass style:
 //! `viber_icon <preview.png> [save]`. The handset and waves are the shape of Papirus's Viber glyph (`assets/viber_glyph.txt`).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 /// Everything but the plate is drawn in a 512 box and moved/enlarged together.
 const SYMBOL: &str = "translate(256 256) scale(1.1) translate(-256 -267)";
@@ -68,7 +68,7 @@ fn main() {
         println!("saved");
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight];
     let n = 256u32;
     let mut out = image::RgbaImage::from_pixel(n * 4 + 100, n + 40, image::Rgba([70, 80, 100, 255]));

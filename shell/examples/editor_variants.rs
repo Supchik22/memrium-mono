@@ -1,7 +1,7 @@
 //! Drawings of an icon for a text editor (text first, code second), never saved unless `save <A-H>`;
 //! `editor_variants <sheet.png> [save A]`, `VARS=ABC` picks the rows. Plates have their own glass.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{outlines, Form, Material, Solid};
 
 fn svg(body: &str) -> String {
@@ -177,7 +177,7 @@ fn main() {
         match icondoc::save_generated(&doc).unwrap() { true => println!("saved"), false => eprintln!("edited since, not overwritten (see icons-proposed/)") }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight];
     let n = 200u32;
     let vs: Vec<char> = std::env::var("VARS").unwrap_or("ABCDEFGHI".into()).chars().collect();

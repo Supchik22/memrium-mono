@@ -3,7 +3,7 @@
 //! games, Scrap Mechanic, Stardew Valley), as documents named like the icons the apps ask for, and writes a preview sheet
 //! of the default and the dark looks: `app_icons <sheet.png> [save]`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use std::f32::consts::PI;
 
 fn svg(body: &str) -> String {
@@ -149,7 +149,7 @@ fn main() {
         println!("saved");
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let n = 200u32;
     let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::TintedLight, Appearance::TintedDark];
     let mut out = image::RgbaImage::from_pixel(looks.len() as u32 * (n + 12) + 12, 2 * (n + 12) + 12, image::Rgba([120, 90, 110, 255]));

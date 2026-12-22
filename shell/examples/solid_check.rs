@@ -13,9 +13,8 @@ fn main() {
     if !iconrender::wait_for_card(std::time::Duration::from_secs(90)) {
         return println!("no card to compare with");
     }
-    iconrender::use_all_cores(true);
     let (mut card, mut cpu) = (Renderer::new(), Renderer::new());
-    cpu.cpu = true;
+    (cpu.cpu, cpu.all_cores, card.all_cores) = (true, true, true);
     // an object turned, frame after frame (what lies under it is kept from the last one), against the same drawn from nothing
     // (two pictures at once are)
     for n in [300, 740] {

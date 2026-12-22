@@ -1,6 +1,6 @@
 //! A sheet of random icons of the saved documents (the ones drawn in the composer), as glass on the photo: `random_sheet <out.png> [cols] [rows] [tinted]`.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::wallpapers;
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ fn main() {
     let wall = wallpapers::load(&wallpapers::named("Scarlet Tree").unwrap().1, 1600).expect("wallpaper");
     let mut out = image::DynamicImage::ImageRgba8(wall).resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     // `tinted`: the tinted look, each icon toned in its own colour
     let tinted = args.get(4).is_some_and(|a| a == "tinted");
     r.tint_by_icon = tinted;

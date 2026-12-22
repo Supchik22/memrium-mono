@@ -1,14 +1,14 @@
 //! A sum of every picture of every document of the library, to see whether a change of the engine changed a picture:
 //! `icon_sums <out.txt>` before and after, then `diff`. Every look, at 128 pixels (`SIDE=` another size).
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use std::fmt::Write;
 
 fn main() {
     let out = std::env::args().nth(1).expect("icon_sums <out.txt>");
     let side = std::env::var("SIDE").ok().and_then(|s| s.parse().ok()).unwrap_or(128);
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let mut text = String::new();
     for doc in icondoc::saved_docs() {
         for look in Appearance::ALL {

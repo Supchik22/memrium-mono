@@ -1,7 +1,7 @@
 //! The Vinegar wine glass as real 3D objects (turned on a lathe): `vinegar_3d <sheet.png> [save A|B|C|D]`.
 //! TILT and TURN (degrees) change the view.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{Form, Material, Solid};
 
 fn hex(c: u32) -> [f32; 3] {
@@ -106,7 +106,7 @@ fn main() {
         match icondoc::save_generated(&build(args[3].chars().next().unwrap(), turn, tilt)).unwrap() { true => println!("saved"), false => eprintln!("edited since, not overwritten") }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let n: u32 = std::env::var("N").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
     // SINGLE=<dir>: each variant as a picture of its own, one file for every look

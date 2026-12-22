@@ -1,6 +1,6 @@
 //! The parcel of the Packages icon made of 3D boxes, beside the drawn one: `box_3d <out.png> [reference.png]`.
 use memrium_de::icondoc::{Appearance, Background, FillKind, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{Form, Material, Part, Solid};
 
 fn hex(c: u32) -> [f32; 3] {
@@ -40,7 +40,7 @@ fn main() {
     let id = d.fresh_id();
     d.nodes.push(Node { id, name: "box".into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props { scale: 1.08, ..Props::default() }) }) });
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let n = 512;
     let mut sheet = image::RgbaImage::from_pixel(n * 2, n, image::Rgba([255, 255, 255, 255]));

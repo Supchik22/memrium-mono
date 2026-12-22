@@ -3,7 +3,7 @@
 //! recolouring in `iconrender::frost_ink`, nothing of the renderer or of any document is changed).
 //! `clear_light_demo <out.png> [wallpaper path] [size]`
 use memrium_de::icondoc::{self, Appearance, IconDoc};
-use memrium_de::iconrender::{frost_ink, plate_fit, ClearStyle, GlassTune, Renderer};
+use memrium_de::iconrender::{frost_ink, plate_fit, ClearStyle, load_tune, GlassTune, Renderer};
 use std::sync::Arc;
 
 const NAMES: [&str; 11] = ["memrium-blink", "brave-browser", "preferences-system", "discord", "lmms", "kdenlive", "nix-snowflake", "ai.storyteller.deckcraft", "ai.storyteller.cadcraft", "kate", "kwrite"];
@@ -43,7 +43,7 @@ fn cell(r: &mut Renderer, doc: &IconDoc, row: Row, n: u32, crop: &image::RgbaIma
         Row::Style(s) => s,
         Row::Auto => ClearStyle::Frost,
     };
-    r.tune = GlassTune { clear: style, colour_clear: style == ClearStyle::Colour, ..GlassTune::load() };
+    r.tune = GlassTune { clear: style, colour_clear: style == ClearStyle::Colour, ..load_tune() };
     let frosted = image::imageops::blur(crop, n as f32 / 18.0);
     let mut sum = [0.0f32; 3];
     for p in crop.pixels() {

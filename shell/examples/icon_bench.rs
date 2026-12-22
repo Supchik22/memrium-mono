@@ -2,7 +2,7 @@
 //! `icon_bench [cpu|gpu|mix] [out dir or -] [max docs] [threads] [looks]`. Every look of the theme in every size, as a
 //! theme build draws them; `mix` is the card with the processor taking over whenever it is busy, as a build does it; `looks`
 //! (`SINGLE=1`: one picture a trip to the card, not all of an icon at once) keeps only the looks whose theme name has that text in it ("Tinted-L", "Clear", ...).
-use memrium_de::iconrender::{GlassTune, Renderer, Want, THEME_LOOKS};
+use memrium_de::iconrender::{load_tune, Renderer, Want, THEME_LOOKS};
 use memrium_de::{icondoc, iconrender};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
@@ -23,7 +23,7 @@ fn main() {
     if let Some(o) = &out {
         std::fs::create_dir_all(o).unwrap();
     }
-    let tune = GlassTune::load();
+    let tune = load_tune();
     // the first picture also starts the card
     let t = Instant::now();
     let mut first = Renderer::new();

@@ -1,7 +1,7 @@
 //! The plate of Endorphin's icon as a round disc with nothing on it: what the play button is drawn with.
 //!   cargo run --release --example jelly_disc -- OUT.png [SIZE]
 use memrium_de::icondoc::{self, Appearance, Shape};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, GlassTune, Renderer};
 
 fn main() {
     let out = std::env::args().nth(1).expect("OUT.png");
@@ -11,7 +11,7 @@ fn main() {
     doc.nodes.clear();
     doc.background.default.shape = Shape::Circle;
     let mut r = Renderer::new();
-    r.tune = GlassTune { plate: Shape::Circle, ..GlassTune::load() };
+    r.tune = GlassTune { plate: Shape::Circle, ..load_tune() };
     let img = r.render_cpu(&doc, Appearance::Default, n);
     img.save(&out).unwrap();
 }

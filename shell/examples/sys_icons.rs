@@ -2,7 +2,7 @@
 //! `sys_icons <prefix> [save]` writes `<prefix>-1.png`, `<prefix>-2.png` (originals on the left, Default and Dark of the restyle on the
 //! right) and prints the numbers. With `save` it saves the documents (aliases of one original get the same drawing under their name).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{effective_props, set_background, set_node_props, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, set_background, set_node_props, load_tune, Renderer};
 use memrium_de::{apps, svgedit};
 
 include!("assets/improve_kit.rs");
@@ -36,7 +36,7 @@ fn measure(doc: &IconDoc, r: &mut Renderer) -> Vec<Cover> {
     for node in doc.layers() {
         let Kind::Layer(layer) = &node.kind else { continue };
         let p = effective_props(node, Appearance::Default);
-        let img = r.raster(layer, &p, doc, Appearance::Default, N);
+        let img = r.raster(layer, &p, Appearance::Default, N);
         let (mut area, mut solid, mut sum) = (0.0f32, 0.0f32, [0.0f32; 3]);
         let mut bounds = [N, N, 0u32, 0u32];
         for (x, y, px) in img.enumerate_pixels() {
@@ -211,7 +211,7 @@ fn main() {
         }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let bg = image::Rgba([70, 80, 100, 255]);
     let per = 20usize;
     for (sheet, chunk) in entries.chunks(per).enumerate() {

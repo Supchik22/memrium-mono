@@ -1,7 +1,7 @@
 //! Icons made of flat layers and 3D objects together: `hybrid_icons <out dir> [px]`. Writes each as a `.memicon`
 //! document and a sheet of them (the default and the dark look) as `sheet.png`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, ShadowKind, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{outlines, Form, Material, Solid};
 use std::f32::consts::TAU;
 
@@ -137,7 +137,7 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let docs = vec![clock(), record()];
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let gap = n / 16;
     let mut sheet = image::RgbaImage::from_pixel((n + gap) * 2 * docs.len() as u32 + gap, n + 2 * gap, image::Rgba([96, 112, 140, 255]));

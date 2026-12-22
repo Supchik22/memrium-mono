@@ -3,7 +3,7 @@
 //! file is copied to `~/.local/share/memrium/icons-backup/` first, and the looks that are not touched are checked to draw the same.
 //! `brave_clear_apply` (dry run, nothing written) or `brave_clear_apply save`.
 use memrium_de::icondoc::{self, Appearance, IconDoc};
-use memrium_de::iconrender::{effective_props, set_node_props, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, set_node_props, load_tune, Renderer};
 
 fn patch(doc: &mut IconDoc, look: Appearance, layer: &str, fill: f32, shadow: f32) {
     for n in &mut doc.nodes {
@@ -28,7 +28,7 @@ fn main() {
     }
     // the looks that were not asked for must draw exactly as before
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for look in [Appearance::Default, Appearance::Dark, Appearance::TintedLight, Appearance::TintedDark] {
         let (a, b) = (r.render(&orig, look, 128), r.render(&doc, look, 128));
         assert_eq!(a.as_raw(), b.as_raw(), "{} changed", look.label());

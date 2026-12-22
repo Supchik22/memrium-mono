@@ -1,6 +1,6 @@
 //! Draws the saved icon documents that replace a Papirus icon, on a wallpaper, in a grid: `docs_sheet <out.png> [look]`.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::{apps::IconIndex, wallpapers};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ fn main() {
     let (w, h) = ((n + gap) * cols + gap, (n + gap) * rows + gap);
     let mut out = image::DynamicImage::ImageRgba8(wall).resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (i, doc) in docs.iter().enumerate() {
         let (x, y) = (gap + (i as u32 % cols) * (n + gap), gap + (i as u32 / cols) * (n + gap));
         r.backdrop = Some(Arc::new(image::imageops::crop_imm(&out, x, y, n, n).to_image()));

@@ -1,7 +1,7 @@
 //! Alternative drawings of the Memrium Pictures (gallery) icon, never saved unless `save <A-D>`;
 //! `pictures_variants <sheet.png> [save A|B|C|D]`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -95,7 +95,7 @@ fn main() {
         match icondoc::save_generated(&doc).unwrap() { true => println!("saved"), false => eprintln!("edited since, not overwritten (see icons-proposed/)") }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let looks = [Appearance::Default, Appearance::Dark, Appearance::TintedLight];
     let n = 256u32;
     let mut out = image::RgbaImage::from_pixel(n * 4 + 100, n * 3 + 80, image::Rgba([70, 80, 100, 255]));

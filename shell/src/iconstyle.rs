@@ -26,7 +26,7 @@ fn measure(doc: &IconDoc, r: &mut Renderer) -> Vec<Cover> {
         let Some(node) = doc.find(l.id) else { continue };
         let Kind::Layer(layer) = &node.kind else { continue };
         let p = effective_props(node, Appearance::Default);
-        let img = r.raster(layer, &p, doc, Appearance::Default, N);
+        let img = r.raster(layer, &p, Appearance::Default, N);
         let (mut area, mut solid, mut sum, mut sq) = (0.0f32, 0.0f32, [0.0f32; 3], [0.0f32; 3]);
         let mut bounds = [N, N, 0u32, 0u32];
         for (x, y, px) in img.enumerate_pixels() {

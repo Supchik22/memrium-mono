@@ -4,7 +4,7 @@
 //! renderer; the camera, the slab, the shadows and the motion blur are done here, on the processor.
 use image::RgbaImage;
 use memrium_de::icondoc::{self, Appearance, IconDoc, Kind, Node};
-use memrium_de::iconrender::{effective_props, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, load_tune, GlassTune, Renderer};
 use std::io::Write;
 
 const W: usize = 1920;
@@ -132,7 +132,7 @@ fn load(name: &str, docs: &[IconDoc], at: [f32; 2]) -> Icon {
     let doc = docs.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("no icon {name}"));
     let mut r = Renderer::new();
     r.cpu = true;
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let mut doc = doc.clone();
     doc.icon_tint = Some(r.icon_colour(&doc));
     let mut nodes: Vec<Node> = doc.nodes.iter().filter(|n| visible(n)).cloned().collect();
@@ -153,7 +153,7 @@ fn load(name: &str, docs: &[IconDoc], at: [f32; 2]) -> Icon {
     }).collect();
     let mut s = Renderer::new();
     s.cpu = true;
-    s.tune = GlassTune { shadow: 0.0, ..GlassTune::load() };
+    s.tune = GlassTune { shadow: 0.0, ..load_tune() };
     let plate = Tex::new(&s.render(&with(Vec::new()), Appearance::Default, TEX));
     s.bare = true;
     let layers = pieces.iter().map(|p| Tex::new(&s.render(&with(p.clone()), Appearance::Default, TEX))).collect();

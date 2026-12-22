@@ -6,7 +6,7 @@
 
 use image::{imageops, Rgba, RgbaImage};
 use memrium_core::icondoc::{self, Appearance, IconDoc};
-use memrium_core::iconrender::{GlassTune, Renderer};
+use memrium_core::iconrender::{load_tune, Renderer};
 use memrium_core::sommerso;
 use std::path::{Path, PathBuf};
 
@@ -69,7 +69,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
     files.sort();
     // (each with its own memory of drawings, or the second would only be shown the picture of the first)
     let mut pair = [Renderer::new(), Renderer::new()];
-    pair.iter_mut().for_each(|r| r.tune = GlassTune::load());
+    pair.iter_mut().for_each(|r| r.tune = load_tune());
     let [old, new] = &mut pair;
     let (mut rows, mut failed) = (Vec::new(), Vec::new());
     for path in &files {

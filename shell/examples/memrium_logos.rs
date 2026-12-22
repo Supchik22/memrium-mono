@@ -3,7 +3,7 @@
 //! seven colourings. The sheet is numbered left to right, the default look above the dark one; `save` (with ONLY) keeps the chosen
 //! one as the document `memrium` (the one there is moved to icons-backup first).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -586,7 +586,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let only: Option<usize> = std::env::var("ONLY").ok().and_then(|v| v.parse().ok());
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     // (FROM=13: only the variants from the 13th on)
     let from: usize = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let all: Vec<_> = variants().into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == k + 1) && k + 1 >= from).collect();

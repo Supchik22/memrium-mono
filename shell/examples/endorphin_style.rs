@@ -1,7 +1,7 @@
 //! Four icons of our own programs in the style of the Memrium Endorphin icon (a big dark glossy object with fine detail
 //! and an accent colour on a saturated plate): terminal, paint, web, legramium. `endorphin_style <sheet.png> [save]`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use std::f32::consts::PI;
 
 fn svg(body: &str) -> String {
@@ -155,7 +155,7 @@ fn main() {
         println!("saved {}", docs.len());
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let (n, gap) = (220u32, 14u32);
     let mut out = image::RgbaImage::from_pixel(docs.len() as u32 * (n + gap) + gap, 2 * (n + gap) + gap, image::Rgba([70, 80, 100, 255]));
     for (k, doc) in docs.iter().enumerate() {

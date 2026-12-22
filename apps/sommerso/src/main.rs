@@ -14,6 +14,7 @@ mod vector;
 
 use files::{Export, Format, Home};
 
+use memrium_core::iconrender::Stop;
 use chebrium::app::{self, App, Config, DialogSpec, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::draw::Align;
@@ -26,7 +27,7 @@ use chebrium::widgets::{self, fit};
 use memrium_core::apps::{self, IconIndex};
 use memrium_core::colour::{hsv_to_rgb, parse_hex, rgb_to_hsv, to_hex};
 use memrium_core::icondoc::{IconContext, self, Patchable, Appearance, Background, Base, Blend, Drop, FillKind, Blobs, Glass, GlassMode, Gradient, IconDoc, Kind, Props, ShadowKind, Shape};
-use memrium_core::iconrender::{self, import_svg, GlassTune, Renderer, SvgOp, GLASS_PRESETS};
+use memrium_core::iconrender::{self, import_svg, load_tune, GlassTune, Renderer, SvgOp, GLASS_PRESETS};
 use memrium_core::solid::{self, Form as Shape3, Material, Solid};
 use memrium_core::wallpapers;
 use std::collections::{HashMap, HashSet};
@@ -356,6 +357,8 @@ struct Composer {
     model_rx: Option<Receiver<Result<(String, Solid), String>>>,
     /// draws on this thread: layer pictures for the list, hit tests, outlines
     drawer: Renderer,
+    /// gives up the careful picture being drawn, when the object is taken again
+    stop: Stop,
     jobs: Option<Sender<Job>>,
     results: Option<Receiver<Done>>,
     /// grows with every change of the document
@@ -789,6 +792,7 @@ impl Composer {
             inner: None,
             model_rx: None,
             drawer: Renderer::new(),
+            stop: Stop::default(),
             jobs: None,
             results: None,
             version: 0,
@@ -805,7 +809,7 @@ impl Composer {
             grid: None,
             grid_sent: None,
             flat: false,
-            tune: GlassTune::load(),
+            tune: load_tune(),
             walls: Vec::new(),
             wall: 0,
             wall_pic: None,
@@ -860,7 +864,7 @@ impl Composer {
 
     /// Make a document of an Apple `.icon` folder and open it (what was open stays in Undo).
     fn import_apple(&mut self, dir: &std::path::Path) {
-        match memrium_core::appleicon::import(dir) {
+        match memrium_core::appleicon::import(dir, &memrium_core::iconrender::palette()) {
             Ok(mut doc) => {
                 self.flush();
                 doc.name = files::free_name(&doc.name);
@@ -1122,7 +1126,7 @@ impl Composer {
         } else {
             let found = self.index.find(name, 128).or_else(|| self.all.as_ref().and_then(|(_, i)| i.find(name, 128)));
             match found {
-                Some(p) if p.extension().is_some_and(|e| e == "svg") => std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| import_svg(name, &t)),
+                Some(p) if p.extension().is_some_and(|e| e == "svg") => std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Ok(import_svg(name, &t)?)),
                 // a bitmap has no shapes to make layers of: begin an empty drawing and trace the bitmap
                 Some(_) => {
                     Ok(IconDoc::new(name))
@@ -1202,7 +1206,7 @@ impl Composer {
             return;
         }
         self.tune = t;
-        t.save();
+        iconrender::save_tune(&t);
         self.version += 1;
         self.thumbs.clear();
         self.outline = None;
@@ -1623,7 +1627,7 @@ impl Composer {
                 Some(tx) => {
                     // (an object taken again: the careful picture of how it was is given up, not waited for)
                     if self.drafting {
-                        solid::stop();
+                        self.stop.now();
                     }
                     let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting, draft: self.drafting });
                 }
@@ -1765,7 +1769,7 @@ impl Composer {
                 return Some(pic.clone());
             }
         }
-        let img = self.drawer.raster(layer, &p, doc, self.look, 48);
+        let img = self.drawer.raster(layer, &p, self.look, 48);
         let pic = Arc::new(Pic::from_rgba(48, 48, img.as_raw()));
         self.thumbs.insert(id, (key, pic.clone()));
         Some(pic)
@@ -2311,7 +2315,7 @@ impl Composer {
                     let path = text.lines().rev().find(|l| l.starts_with('{')).and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok()).and_then(|j| j["paths"][0].as_str().map(std::path::PathBuf::from));
                     match path {
                         None => Err(String::new()),
-                        Some(p) => solid::import(&p).map(|(points, faces)| {
+                        Some(p) => solid::import(&p).map_err(String::from).map(|(points, faces)| {
                             let name = p.file_stem().map_or("Model".to_string(), |n| n.to_string_lossy().to_string());
                             (name, Solid { form: Shape3::Model, material: Material::Plastic, colour: [0.86, 0.88, 0.92], points, faces, turn: 30.0, tilt: 20.0, ..Solid::default() })
                         }),
@@ -2339,7 +2343,7 @@ impl Composer {
     /// The icon as it was made: a new document from the SVG of the icon it replaces.
     fn original_of(&self, name: &str) -> Result<IconDoc, String> {
         match self.index.find(name, 128) {
-            Some(p) if p.extension().is_some_and(|e| e == "svg") => std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| import_svg(name, &t)),
+            Some(p) if p.extension().is_some_and(|e| e == "svg") => std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Ok(import_svg(name, &t)?)),
             Some(_) => Err("This icon is a PNG, so there is nothing to go back to.".to_string()),
             None => Err(format!("No icon called {name} was found.")),
         }
@@ -2911,7 +2915,7 @@ impl Composer {
             for k in 0..=4 {
                 let t = k as f32 / 4.0;
                 let p = [from[0] + (m[0] - from[0]) * t - rect[0], from[1] + (m[1] - from[1]) * t - rect[1]];
-                if let Some([at, _]) = solid::touch(&s, &view, &[p])[0] {
+                if let Some([at, _]) = solid::touch(self.drawer.engine(), &s, &view, &[p])[0] {
                     s.wipe(at, reach / view.unit);
                 }
             }
@@ -2927,7 +2931,7 @@ impl Composer {
                     [from[0] + (m[0] - from[0]) * t - rect[0] + r * a.cos(), from[1] + (m[1] - from[1]) * t - rect[1] + r * a.sin()]
                 })
                 .collect();
-            for [at, up] in solid::touch(&s, &view, &spots).into_iter().flatten() {
+            for [at, up] in solid::touch(self.drawer.engine(), &s, &view, &spots).into_iter().flatten() {
                 // (many small ones, a large one now and then)
                 let r = 0.006 + 0.012 * self.spray.size + 0.09 * self.spray.size * self.spray.next().powi(5);
                 changed |= s.wet(at, up, r);
@@ -4307,12 +4311,13 @@ impl App for Composer {
         let (job_tx, job_rx) = channel::<Job>();
         let (done_tx, done_rx) = channel::<Done>();
         let wake = waker.clone();
+        let stop = self.stop.clone();
         std::thread::spawn(move || {
-            // (the preview's careful pictures are given up when the object is taken again)
-            solid::stoppable(true);
-            // (one picture at a time, waited for: its passes take all the cores)
-            memrium_core::iconrender::use_all_cores(true);
             let mut renderer = Renderer::new();
+            // (the preview's careful pictures are given up when the object is taken again)
+            renderer.stop = Some(stop.clone());
+            // (one picture at a time, waited for: its passes take all the cores)
+            renderer.all_cores = true;
             // the pictures drawn while an object turns are as careful as the time allows: on the processor about 30 a
             // second, on the dedicated card 60 (see `Rough`). On the processor, when there is time to spare first at full size, then with all the bounces and
             // a jittered ray, then with all the rays (the final picture); when they come too slow, fewer rays first, then
@@ -4349,17 +4354,18 @@ impl App for Composer {
                 if let Some(job) = one {
                     renderer.flat = job.flat;
                     renderer.tune = job.tune;
+                    renderer.tint = iconrender::tint();
                     renderer.backdrop = job.backdrop;
                     renderer.tint_by_icon = job.by_icon;
                     renderer.draft = job.draft;
-                    let begun = solid::stops();
+                    let begun = stop.count();
                     // a careful picture of 3D objects takes a while: a quick one (a ray a pixel) is shown first
                     let traced = job.doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg)));
                     if !job.draft && traced && !rough_full {
                         renderer.quick = true;
                         let img = renderer.render(&job.doc, job.look, job.n);
                         renderer.quick = false;
-                        if solid::stops() != begun {
+                        if stop.count() != begun {
                             continue;
                         }
                         if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small: Vec::new() }).is_err() {
@@ -4377,14 +4383,14 @@ impl App for Composer {
                     }
                     let n = if job.draft { ((job.n as f32 * rough_scale) as u32).clamp(job.n.min(160), job.n) } else { job.n };
                     // (the card begins with a ray a pixel, see `next_rough`)
-                    if solid::on_card() && !rough_card {
+                    if renderer.engine().traces_on_card() && !rough_card {
                         (rough_card, rough_samples) = (true, rough_samples.max(1));
                     }
                     renderer.draft_samples = rough_samples;
                     let since = std::time::Instant::now();
                     let img = renderer.render(&job.doc, job.look, n);
                     if job.draft {
-                        let card = solid::on_card();
+                        let card = renderer.engine().traces_on_card();
                         // (the rest of the 16 ms of a frame goes to showing it)
                         let aim: f32 = if card { 11.5 } else { 30.0 };
                         let this = since.elapsed().as_secs_f32() * 1000.0;
@@ -4428,9 +4434,9 @@ impl App for Composer {
                     renderer.draft = false;
                     // the small copies are not on the wallpaper, so they are drawn without it
                     renderer.backdrop = None;
-                    let small = if job.small && solid::stops() == begun { small_copies(&mut renderer, &job.doc, job.look, job.px) } else { Vec::new() };
+                    let small = if job.small && stop.count() == begun { small_copies(&mut renderer, &job.doc, job.look, job.px) } else { Vec::new() };
                     // (given up half done: the object is being turned again, its rough pictures are on the way)
-                    if !job.draft && solid::stops() != begun {
+                    if !job.draft && stop.count() != begun {
                         continue;
                     }
                     if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small }).is_err() {
@@ -4441,9 +4447,10 @@ impl App for Composer {
                 if let Some(job) = grid {
                     renderer.flat = job.flat;
                     renderer.tune = job.tune;
+                    renderer.tint = iconrender::tint();
                     let mut imgs = Vec::new();
                     let mut stale = false;
-                    let begun = solid::stops();
+                    let begun = stop.count();
                     for (k, l) in GRID_ORDER.iter().enumerate() {
                         // a newer request is waiting: the icon on the stage comes first, these looks are out of date anyway
                         if let Ok(next) = job_rx.try_recv() {
@@ -4454,7 +4461,7 @@ impl App for Composer {
                         renderer.backdrop = job.behind.get(k).cloned();
                         renderer.tint_by_icon = l.1;
                         imgs.push((*l, renderer.render(&job.doc, l.0, GRID_N)));
-                        if solid::stops() != begun {
+                        if stop.count() != begun {
                             stale = true;
                             break;
                         }
@@ -4806,9 +4813,12 @@ impl App for Composer {
             self.version += 1;
             self.sent = None;
         }
+        // (the settings shown of the clear looks are those of the style chosen here)
+        iconrender::set_clear_style(self.tune.clear_style());
         // the tinted looks follow the accent of the theme
         if iconrender::tint() != ui.accent {
             iconrender::set_tint(ui.accent);
+            self.drawer.tint = ui.accent;
             self.version += 1;
             self.thumbs.clear();
             self.outline = None;
@@ -5513,11 +5523,10 @@ mod tests {
         let mut r = Rig::new();
         r.app.backdrop = 3;
         // (the user's own glass, not the plain one the tests are made with)
-        r.app.tune = GlassTune::load();
+        r.app.tune = load_tune();
         let (tx, _rx) = std::sync::mpsc::channel();
         r.app.jobs = Some(tx);
         memrium_core::iconrender::wait_for_card(std::time::Duration::from_secs(60));
-        memrium_core::iconrender::use_all_cores(true);
         let mut film = std::process::Command::new("ffmpeg")
             .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1920x1080", "-r", "60", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
             .arg(std::env::var("RECORD_TO").unwrap())
@@ -5537,6 +5546,7 @@ mod tests {
             r.app.set_zoom(2.0);
             let mut draw = Renderer::new();
             draw.tune = r.app.tune;
+            draw.all_cores = true;
             // (the looks along the bottom)
             let looks = GRID_ORDER.iter().map(|l| (*l, { draw.tint_by_icon = l.1; draw.render(r.app.doc.as_ref().unwrap(), l.0, GRID_N) })).collect();
             draw.tint_by_icon = false;
@@ -5590,7 +5600,7 @@ mod tests {
         let mut r = Renderer::new();
         r.draft = true;
         memrium_core::iconrender::wait_for_card(std::time::Duration::from_secs(60));
-        memrium_core::iconrender::use_all_cores(std::env::var_os("NARROW").is_none());
+        r.all_cores = std::env::var_os("NARROW").is_none();
         for n in [740u32, 1000] {
             for samples in 0..=Renderer::full_samples(n as usize) {
                 r.draft_samples = samples;

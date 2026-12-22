@@ -3,13 +3,11 @@
 //! them together are compute passes, all of one icon in one submission, and only the finished picture comes back. Several pictures (an icon in every
 //! look and size, for a theme) go in one submission too (`Renderer::render_many`).
 //!
-//! Only a dedicated card is used, and only when the GPU preset (gpu.toml) would start a program on it now: an integrated one
-//! is slower at this than the processor's cores (Intel UHD of a 12450HX: 42 s for the whole theme, the processor 27 s, an
-//! RTX 3050 6 s). The decision is made once, when a program first draws an icon. `MEMRIUM_ICONS_CPU=1` keeps the drawing on
-//! the processor; `MEMRIUM_ICONS_ANY_GPU=1` takes any card (to compare the two).
+//! Which card is used, if any, is the engine's to say (`engine::Card`). An integrated one is slower at this than the
+//! processor's cores (Intel UHD of a 12450HX: 42 s for a theme of 500 icons, the processor 27 s, an RTX 3050 6 s).
 
 use super::*;
-use std::sync::OnceLock;
+use crate::engine::Shelf;
 
 /// The parameters of one pass, as glass.wgsl's `Params`.
 #[repr(C)]
@@ -135,7 +133,8 @@ const ALPHAS: u64 = 5;
 const AB1: u32 = 3;
 const AB2: u32 = 4;
 
-struct Gpu {
+/// The card, with all that is ready on it.
+pub(crate) struct Gpu {
     name: String,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -143,49 +142,24 @@ struct Gpu {
     pipelines: Vec<wgpu::ComputePipeline>,
     max_buffer: u64,
     /// the same card for the 3D tracer's kernels
-    tracer: biformis::Device,
-}
-
-/// The card the icons are drawn on, for the 3D tracer.
-pub(super) fn tracer() -> Option<&'static biformis::Device> {
-    gpu().map(|g| &g.tracer)
-}
-
-/// Asked once, before the card is first used (see `card_only_when`).
-static ALLOWED: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// The dedicated card is used only if `ask` says so (on battery it may better sleep). To be said before the first picture is
-/// drawn; without it the card is used when there is one.
-pub fn card_only_when(ask: fn() -> bool) {
-    let _ = ALLOWED.set(ask);
-}
-
-fn gpu() -> Option<&'static Gpu> {
-    static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
-    GPU.get_or_init(|| {
-        if std::env::var_os("MEMRIUM_ICONS_CPU").is_some() {
-            return None;
-        }
-        let made = Gpu::new();
-        match &made {
-            Ok(g) => eprintln!("[icons] drawing on {}", g.name),
-            Err(e) => eprintln!("[icons] drawing on the processor: {e}"),
-        }
-        made.ok()
-    })
-    .as_ref()
+    pub tracer: biformis::Device,
+    compiled: std::sync::Once,
+    /// two jobs on the card at a time, one being drawn and the next one already sent, so that it does not stand idle while a
+    /// result is read back; more waiting on it at once spin in the driver and slow everything down. Of the threads of a theme
+    /// build one more waits for its turn, and the others go on on the processor
+    turns: [std::sync::Mutex<Option<Ctx>>; TURN_COUNT],
+    /// the threads that have a job there or wait for their turn
+    waiting: std::sync::atomic::AtomicUsize,
+    /// the trees and triangles of the objects drawn last, on the card (by their address, held with them)
+    solids: Shelf<usize, (Arc<crate::solid::Flat>, Arc<[wgpu::Buffer; 3]>)>,
 }
 
 impl Gpu {
-    fn new() -> Result<Gpu, String> {
+    /// The dedicated card, or `any` there is.
+    pub fn new(any: bool) -> Result<Gpu, String> {
         // (Vulkan only: the dedicated card is reached through it, and asking for every backend loads the GL drivers too,
         // which takes longer than drawing a whole icon)
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-        // (`MEMRIUM_ICONS_ANY_GPU=1`: any card, the integrated one too, to check the passes against the processor's)
-        let any = std::env::var_os("MEMRIUM_ICONS_ANY_GPU").is_some();
-        if !any && ALLOWED.get().is_some_and(|ask| !ask()) {
-            return Err("the program keeps the dedicated card off now".into());
-        }
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() })).map_err(|e| e.to_string())?;
         let info = adapter.get_info();
         if !any && info.device_type != wgpu::DeviceType::DiscreteGpu {
@@ -216,7 +190,28 @@ impl Gpu {
         // (the blurs write the rows they keep in the group's memory before they read them: no need to clear it first)
         let pipelines = ENTRIES.iter().map(|e| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(e), layout: Some(&pl), module: &module, entry_point: Some(e), compilation_options: wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: false, ..Default::default() }, cache: None })).collect();
         let tracer = biformis::Device::Gpu(biformis::Gpu::on(device.clone(), queue.clone(), info.clone()));
-        Ok(Gpu { tracer, name: info.name, max_buffer: (required.max_storage_buffer_binding_size as u64).min(required.max_buffer_size), device, queue, layout, pipelines })
+        Ok(Gpu { tracer, name: info.name, max_buffer: (required.max_storage_buffer_binding_size as u64).min(required.max_buffer_size), device, queue, layout, pipelines, compiled: std::sync::Once::new(), turns: Default::default(), waiting: Default::default(), solids: Shelf::new(12) })
+    }
+
+    /// The card's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether the tracer's kernels are compiled; if not, the card does so on the side from now on.
+    pub fn traces(&self) -> bool {
+        use crate::solid::kernels::{light, pixel};
+        let biformis::Device::Gpu(t) = &self.tracer else { return false };
+        self.compiled.call_once(|| {
+            t.warm(&pixel::KERNEL);
+            t.warm(&light::KERNEL);
+        });
+        t.ready(&pixel::KERNEL) && t.ready(&light::KERNEL)
+    }
+
+    /// Whether a thread of a theme build that came with a job now would be sent away (see `run`).
+    pub fn busy(&self) -> bool {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst) > TURN_COUNT
     }
 }
 
@@ -338,6 +333,10 @@ pub(super) struct Job {
 }
 
 impl Job {
+    pub fn is_empty(&self) -> bool {
+        self.outs.is_empty()
+    }
+
     fn base(&self) -> Params {
         Params { n: self.n, has_mask: 0, mask_off: self.mask_off.unwrap_or(0), ..Params::default() }
     }
@@ -569,8 +568,8 @@ fn depth(nodes: &[Node]) -> u32 {
 }
 
 /// `draw_node` of iconrender.rs, written into `job`; `level` is the plane drawn on (above ACC).
-fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: Appearance, level: u32, place: Place, masked: bool) {
-    let mut p = effective_props(node, app);
+fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, app: Appearance, level: u32, place: Place, masked: bool) {
+    let mut p = r.palette().props(node, app);
     if !p.visible {
         return;
     }
@@ -582,7 +581,7 @@ fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: A
     match &node.kind {
         Kind::Layer(layer) if crate::solid::Solid::is(&layer.svg) => {
             let Some((s, view)) = r.solid_of(layer, &p, app, job.n as usize, place) else { return };
-            let Some(plan) = crate::solid::plan(&s, &view, job.n as usize) else { return };
+            let Some(plan) = crate::solid::plan(&r.engine, &s, &view, job.n as usize) else { return };
             job.solid(ACC + level, plan, r.solid_shadow(&p), masked);
             job.layer_rows = None;
             let tune = r.tune;
@@ -593,7 +592,7 @@ fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: A
         Kind::Layer(layer) => {
             let k = p.scale * place.scale;
             let m = (nf * k).round().clamp(8.0, 2.0 * nf.max(512.0)) as u32;
-            let img = r.raster(layer, &p, doc, app, m);
+            let img = r.raster(layer, &p, app, m);
             let off = [p.offset[0] * nf * place.scale + place.off[0], p.offset[1] * nf * place.scale + place.off[1]];
             let at = [(nf / 2.0 + off[0] - m as f32 / 2.0).round() as i32, (nf / 2.0 + off[1] - m as f32 / 2.0).round() as i32];
             let cut = masked && job.mask_off.is_some();
@@ -614,14 +613,14 @@ fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: A
             let combined = p.glass_mode == GlassMode::Combined && p.glass.enabled;
             if plain && !combined {
                 for c in &g.children {
-                    draw_node(r, job, c, doc, app, level, place, masked);
+                    draw_node(r, job, c, app, level, place, masked);
                 }
                 return;
             }
             let inner = ACC + level + 1;
             job.zero(inner);
             for c in &g.children {
-                draw_node(r, job, c, doc, app, level + 1, Place { scale: 1.0, off: [0.0, 0.0] }, false);
+                draw_node(r, job, c, app, level + 1, Place { scale: 1.0, off: [0.0, 0.0] }, false);
             }
             let s = p.scale * place.scale;
             let off = [p.offset[0] * nf * place.scale + place.off[0], p.offset[1] * nf * place.scale + place.off[1]];
@@ -639,18 +638,12 @@ fn draw_node(r: &mut Renderer, job: &mut Job, node: &Node, doc: &IconDoc, app: A
     }
 }
 
-/// Whether pictures are drawn on the graphics card (there is one, and it is to be used).
-pub(super) fn there() -> bool {
-    gpu().is_some()
-}
-
 /// `Renderer::render` for the graphics card, written into `job` after the pictures that are there already (`run` draws
-/// them all); false when there is no card or the picture is too big for it, and the processor draws it.
-pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appearance, n: u32) -> bool {
-    let Some(g) = gpu() else { return false };
+/// them all); false when the picture is too big for the card, and the processor draws it.
+pub(super) fn write(r: &mut Renderer, g: &Gpu, job: &mut Job, doc: &IconDoc, app: Appearance, n: u32) -> bool {
     // (the tracer's kernels take the driver seconds the first time: compiled on the side, the processor draws until then)
     let solid = doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg)));
-    if solid && !crate::solid::ready_on(&g.tracer) {
+    if solid && !r.engine.can_trace(g) {
         return false;
     }
     let room = n as u64 * n as u64 * (ACC + 1 + depth(&doc.nodes)) as u64;
@@ -701,7 +694,7 @@ pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appeara
         job.composite(ACC, &Props { glass: plate_glass, ..Props::default() }, false, false, &tune);
     }
     for node in &doc.nodes {
-        draw_node(r, job, node, doc, app, 0, Place { scale: fit, off: [0.0, 0.0] }, true);
+        draw_node(r, job, node, app, 0, Place { scale: fit, off: [0.0, 0.0] }, true);
     }
     let mut pp = Params { src: ACC, data_off: job.out_len, ..job.base() };
     if let Some((shape, amount, (lx, ly))) = r.edge(doc, app).filter(|_| n >= 8) {
@@ -716,25 +709,14 @@ pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appeara
     true
 }
 
-/// How many jobs are on the card at a time, and the threads that have one there or wait for their turn.
+/// How many jobs are on the card at a time.
 const TURN_COUNT: usize = 2;
-static WAITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Whether a thread of a theme build that came with a job now would be sent away (see `run`).
-pub(super) fn busy() -> bool {
-    WAITING.load(std::sync::atomic::Ordering::SeqCst) > TURN_COUNT
-}
 
 /// The pictures written down in `job`, drawn by the card in one go (a trip to it and back takes as long as a small picture's
 /// passes, so many pictures at once are much quicker than one by one). None when the card can not, or when `share` and it
 /// has enough to do: the processor draws them.
-pub(super) fn run(job: Job, share: bool) -> Option<Vec<RgbaImage>> {
+pub(super) fn run(engine: &Engine, g: &Gpu, job: Job, share: bool) -> Option<Vec<RgbaImage>> {
     use std::sync::atomic::Ordering::SeqCst;
-    // (nothing to draw: the card is not even opened, for a renderer that is kept on the processor)
-    if job.outs.is_empty() {
-        return Some(Vec::new());
-    }
-    let g = gpu()?;
     let mut data = job.data;
     data.resize(data.len().next_multiple_of(4), 0);
     // the pictures side by side, as many as the room for their planes allows, then the next ones in the same room. The same
@@ -787,27 +769,23 @@ pub(super) fn run(job: Job, share: bool) -> Option<Vec<RgbaImage>> {
     if need.planes * 16 > g.max_buffer || need.data > g.max_buffer || need.out * 4 > g.max_buffer {
         return None;
     }
-    // two jobs on the card at a time, one being drawn and the next one already sent, so that it does not stand idle while a
-    // result is read back; more waiting on it at once spin in the driver and slow everything down. Of the threads of a theme
-    // build one more waits for its turn, and the others go on on the processor
-    static TURNS: [std::sync::Mutex<Option<Ctx>>; TURN_COUNT] = [const { std::sync::Mutex::new(None) }; TURN_COUNT];
-    let ahead = WAITING.fetch_add(1, SeqCst);
+    let ahead = g.waiting.fetch_add(1, SeqCst);
     if share && ahead > TURN_COUNT {
-        WAITING.fetch_sub(1, SeqCst);
+        g.waiting.fetch_sub(1, SeqCst);
         return None;
     }
-    let free = TURNS.iter().find_map(|t| match t.try_lock() {
+    let free = g.turns.iter().find_map(|t| match t.try_lock() {
         Ok(turn) => Some(turn),
         Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => None,
     });
-    let mut kept = free.unwrap_or_else(|| TURNS[ahead % TURN_COUNT].lock().unwrap_or_else(|e| e.into_inner()));
+    let mut kept = free.unwrap_or_else(|| g.turns[ahead % TURN_COUNT].lock().unwrap_or_else(|e| e.into_inner()));
     // (a big picture alone, as the editor draws them: what is the same as in the last one is not drawn again)
     let marks = if job.ops.len() == 1 && job.outs[0].1 >= 256 { signatures(&job.ops[0], &job.sent, &job.solids) } else { Vec::new() };
     let held = if marks.is_empty() { Held::default() } else { Arc::new(job.sent.into_values().map(|s| s.1).chain(job.solids.iter().map(|s| s.flat.clone() as Arc<dyn std::any::Any + Send + Sync>)).collect()) };
-    let drawn = draw(g, &mut kept, &need, &steps, params, &data, &job.outs, &job.solids, marks, held);
+    let drawn = draw(engine, g, &mut kept, &need, &steps, params, &data, &job.outs, &job.solids, marks, held);
     drop(kept);
-    WAITING.fetch_sub(1, SeqCst);
+    g.waiting.fetch_sub(1, SeqCst);
     drawn
 }
 
@@ -843,29 +821,16 @@ fn layer_of(params: &[u8], at: u32) -> bool {
     bytemuck::pod_read_unaligned::<Params>(&params[at as usize * STEP as usize..][..STEP as usize]).dst == LAYER
 }
 
-/// The trees and triangles of the objects drawn last, on the card.
-fn on_card(g: &biformis::Gpu, flat: &Arc<crate::solid::Flat>) -> Arc<[wgpu::Buffer; 3]> {
-    type Kept = (Arc<crate::solid::Flat>, Arc<[wgpu::Buffer; 3]>);
-    static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(Vec::new());
-    let mut kept = KEPT.lock().unwrap();
-    if let Some((_, b)) = kept.iter().find(|k| Arc::ptr_eq(&k.0, flat)) {
-        return b.clone();
-    }
-    let b = Arc::new([g.upload(biformis::bytes(&flat.nodes)), g.upload(biformis::bytes(&flat.tris)), g.upload(biformis::bytes(&flat.shades))]);
-    if kept.len() >= 12 {
-        kept.remove(0);
-    }
-    kept.push((flat.clone(), b.clone()));
-    b
-}
-
 /// The tracer's kernel for object `s` (or its shadow) as a step of `pass`; `p`: the parameters of the pass that puts what it
 /// leaves on a plane.
 fn trace(g: &Gpu, ctx: &Ctx, pass: &mut wgpu::ComputePass<'_>, s: &crate::solid::Plan, p: &Params, shadow: bool) -> Result<(), String> {
     use crate::solid::kernels::{light, pixel};
     let biformis::Device::Gpu(t) = &g.tracer else { return Err("no card".into()) };
-    let flat = on_card(t, &s.flat);
-    let [nodes, tris, shades] = &*flat;
+    let flat = &s.flat;
+    let (_, held) = g.solids.get_or(Arc::as_ptr(flat) as usize, || {
+        (flat.clone(), Arc::new([t.upload(biformis::bytes(&flat.nodes)), t.upload(biformis::bytes(&flat.tris)), t.upload(biformis::bytes(&flat.shades))]))
+    });
+    let [nodes, tris, shades] = &*held;
     let at = |plane: u32| p.base + plane * p.n * p.n;
     let mut setup = s.setup;
     (setup.x0, setup.y0, setup.cols, setup.step) = (p.at_x as u32, p.at_y as u32, p.m, p.r);
@@ -881,7 +846,7 @@ fn trace(g: &Gpu, ctx: &Ctx, pass: &mut wgpu::ComputePass<'_>, s: &crate::solid:
     t.dispatch(pass, &pixel::KERNEL, count, &[nodes, tris, shades, &objects, &ctx.planes, &lamps, &setup], &ctx.shot, &Default::default())
 }
 
-fn draw(g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)], solids: &[crate::solid::Plan], marks: Vec<u64>, held: Held) -> Option<Vec<RgbaImage>> {
+fn draw(engine: &Engine, g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, u32)], params: &[u8], data: &[u8], outs: &[(u32, u32)], solids: &[crate::solid::Plan], marks: Vec<u64>, held: Held) -> Option<Vec<RgbaImage>> {
     if !kept.as_ref().is_some_and(|c| c.fits(need)) {
         let since = std::time::Instant::now();
         let old = kept.take().map(|c| c.size);
@@ -933,7 +898,7 @@ fn draw(g: &Gpu, kept: &mut Option<Ctx>, need: &Need, steps: &[(Pass, u32, u32, 
             if matches!(which, Pass::Object | Pass::Cast) {
                 let p: Params = bytemuck::pod_read_unaligned(&params[first as usize * STEP as usize..][..STEP as usize]);
                 if let Err(e) = trace(g, ctx, &mut pass, &solids[p.flag as usize], &p, which == Pass::Cast) {
-                    eprintln!("[icons] a 3D object could not be traced on the card: {e}");
+                    engine.note(&format!("a 3D object could not be traced on the card: {e}"));
                     return None;
                 }
             }

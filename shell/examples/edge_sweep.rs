@@ -1,11 +1,11 @@
 //! How the sharpness knobs change the outline of the plate: the same documents (rows) in several tunings (columns).
 //! `edge_sweep <out.png> <doc.memicon>...`
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, GlassTune, Renderer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let base = GlassTune::load();
+    let base = load_tune();
     let variants: Vec<(&str, GlassTune)> = vec![
         ("now", base),
         ("edge_sharp 2.5", GlassTune { edge_sharp: 2.5, ..base }),

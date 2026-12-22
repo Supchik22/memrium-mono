@@ -1,7 +1,7 @@
 //! Flat icon variants for Biformis (one code for the CPU and the GPU): drawn shapes with glass, no 3D objects.
 //! One sheet, nothing saved: `biformis_flat <out.png> [dark]`; ONLY=1,4 N=600; SAVE=name,... writes documents.
 use memrium_de::icondoc::{Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use std::f32::consts::{PI, TAU};
 
 const CPU: &str = "#0A84FF";
@@ -680,7 +680,7 @@ fn main() {
     let look = if args.iter().skip(2).any(|a| a == "dark") { Appearance::Dark } else { Appearance::Default };
     let only: Option<Vec<usize>> = std::env::var("ONLY").ok().map(|s| s.split(',').filter_map(|v| v.parse().ok()).collect());
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = std::env::var_os("GPU").is_none();
     // PACK=1 or 2: half the motifs each, in all the palettes, a row of eight
     let pack_part: Option<usize> = std::env::var("PACK").ok().and_then(|v| v.parse().ok());

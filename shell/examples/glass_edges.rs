@@ -5,7 +5,7 @@
 //! `glass_edges <out.png> [dark]` draws the sheet; `glass_edges diff <a.png> <b.png>` says how far two pictures differ
 //! (to compare the processor with the card: `MEMRIUM_ICONS_CPU=1` and `MEMRIUM_ICONS_ANY_GPU=1`).
 use memrium_de::icondoc::{Appearance, Background, Blend, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -81,7 +81,7 @@ fn main() {
     }
     let look = if args.get(2).is_some_and(|a| a == "dark") { Appearance::Dark } else { Appearance::Default };
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     if args.iter().any(|a| a == "zoom") {
         // the top of the rook, big: none, exterior, fringe, both
         let n = 900u32;

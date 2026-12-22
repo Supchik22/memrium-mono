@@ -4,7 +4,7 @@
 //! `improve_icons <prefix> [save]` writes `<prefix>-default.png` and `<prefix>-looks.png`; with `save` it also saves the documents
 //! (use MEMRIUM_FORCE_SAVE=1 to replace documents that were not drawn by a tool; the old ones are copied to icons-backup).
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 
 include!("assets/improve_paths.rs");
 
@@ -174,7 +174,7 @@ fn main() {
         }
     }
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     let bg = image::Rgba([70, 80, 100, 255]);
     // sheet 1: the default looks, five a row
     let n = 256u32;

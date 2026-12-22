@@ -1,7 +1,7 @@
 //! Icons of real glass holding things, on different subjects (the way of the paint jar and the pencils in a glass:
 //! `Material::Crystal` with `Solid::inside`). One sheet, nothing saved: `glass_things <out.png> [dark]`; ONLY=1,4 N=600.
 use memrium_de::icondoc::{Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{outlines, Form, Material, Part, Solid};
 use std::f32::consts::{PI, TAU};
 
@@ -737,7 +737,7 @@ fn main() {
     let look = if args.iter().skip(2).any(|a| a == "dark") { Appearance::Dark } else { Appearance::Default };
     let only: Option<Vec<usize>> = std::env::var("ONLY").ok().map(|s| s.split(',').filter_map(|v| v.parse().ok()).collect());
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = std::env::var_os("GPU").is_none();
     r.draft = std::env::var_os("DRAFT").is_some();
     r.quick = std::env::var_os("QUICK").is_some();

@@ -1,7 +1,7 @@
 //! Sample icons made of 3D objects, to show what the editor can do: `solid_samples <out dir> [px]`. Writes every icon as a
 //! `.memicon` document into the folder, and a sheet of them all (light and dark) as `sheet.png`.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{outlines, Form, Material, Solid};
 
 fn layer(doc: &mut IconDoc, svg: String, offset: [f32; 2], scale: f32) {
@@ -104,7 +104,7 @@ fn main() {
     docs.push(stack);
 
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let cols = 4;
     let rows = (docs.len() as u32).div_ceil(cols);

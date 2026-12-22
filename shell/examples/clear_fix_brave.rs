@@ -3,7 +3,7 @@
 //! `clear_fix_brave <out.png> [size]`. Rows: the document as it is, then ways to keep the face apart from the shield.
 //! Columns: Clear (light) and Clear (dark) over a white, a cream, a red, a blue and a black backdrop.
 use memrium_de::icondoc::{self, Appearance, IconDoc};
-use memrium_de::iconrender::{effective_props, frost_ink, plate_fit, set_node_props, ClearStyle, GlassTune, Renderer};
+use memrium_de::iconrender::{effective_props, frost_ink, plate_fit, set_node_props, ClearStyle, load_tune, GlassTune, Renderer};
 use std::sync::Arc;
 
 /// What a look does to one layer: the grey its treatment starts from (it becomes the lightness of the shade of the backdrop),
@@ -98,7 +98,7 @@ fn main() {
     let (w, h) = ((n + gap) * cols as u32 + gap, (n + gap) * rows.len() as u32 + gap);
     let mut out = image::RgbaImage::new(w, h);
     let mut r = Renderer::new();
-    r.tune = GlassTune { clear: ClearStyle::Frost, colour_clear: false, ..GlassTune::load() };
+    r.tune = GlassTune { clear: ClearStyle::Frost, colour_clear: false, ..load_tune() };
     // `<wallpaper path>`: the sheet is that picture, and each icon sits over the part of it that is under it
     let wall = args.get(3).map(|p| {
         let img = memrium_de::wallpapers::load(std::path::Path::new(p), 2400).expect("wallpaper");

@@ -1,7 +1,7 @@
 //! Papirus icons that get one kind of treatment, in a sheet (original and in the style): `kind_sheet <out.png> <white|dark|tile> [count]`.
 //! The ones about messages and social networks come first.
 use memrium_de::icondoc::{self, Appearance};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::iconstyle::{self, StyleKind};
 use memrium_de::{svgedit, wallpapers};
 use std::sync::Arc;
@@ -52,7 +52,7 @@ fn main() {
     let (w, h) = ((cell + gap) * cols + gap, (n + gap) * rows + gap);
     let mut out = image::DynamicImage::ImageRgba8(wall).resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     for (i, (name, svg, doc)) in picked.iter().enumerate() {
         let (cx, cy) = (gap + (i as u32 % cols) * (cell + gap), gap + (i as u32 / cols) * (n + gap));
         if let Some(img) = svgedit::rasterize(svg, n) {

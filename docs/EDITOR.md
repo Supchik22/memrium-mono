@@ -44,9 +44,11 @@ window and its tools (`apps/sommerso`), neural networks (`memrium-vision`; the e
 
 1. The crate, moved as it was: done 2026-12-22. All 512 documents in six looks came out the same to the byte, on the card and on the
    processor (`shell/examples/icon_sums.rs` before and after, then `diff`).
-2. No global state: tint, clear style, caches and the card belong to an engine object; settings are passed in, not read from
-   `~/.config/memrium` and the environment (`GlassTune::load`, `MEMRIUM_ICONS_CPU`). Until then `tint_from` and `card_only_when`
-   are where a program says these.
+2. No global state: done 2026-12-22, pictures again the same to the byte. A program makes an `Engine` (which card, who is told what
+   it draws on) and gives it to its `Renderer`s, whose fields are all that a picture hangs on: tuning, tint, clear style. `Palette` is
+   what the clear and tinted looks are made of, `Stop` gives up pictures out of date, `Error` says what is wrong with a file. The
+   user's tuning, the accent, the GPU preset and `MEMRIUM_ICONS_CPU` are `memrium_core::iconrender`'s now. Two things are still one a
+   process, and change no picture: texts of 3D objects as they were read, and the counters of `icon_bench`.
 3. Live drawing: on a `wgpu` device given by the program, into its texture, with its backdrop; only what changed is drawn again. A small
    example window where the light follows the pointer.
 4. The vector model out of `apps/sommerso/src/vector.rs`, the interface stays there.

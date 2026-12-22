@@ -3,7 +3,7 @@
 //! measures come from the environment (A, H, BEVEL, TAPE, TX, TC, TILT, TURN, LIGHT, SCALE, OX, OY, SHADOW); the best match
 //! found is the default. Also writes the 3D parcel as `parcel-3d.memicon` beside the picture.
 use memrium_de::icondoc::{self, Appearance, Glass, Kind, Layer, Node, Props, ShadowKind, Variants};
-use memrium_de::iconrender::{GlassTune, Renderer};
+use memrium_de::iconrender::{load_tune, Renderer};
 use memrium_de::solid::{Form, Material, Part, Solid};
 
 fn hex(c: u32) -> [f32; 3] {
@@ -61,7 +61,7 @@ fn main() {
     let mut plate = doc.clone();
     plate.nodes.clear();
     let mut r = Renderer::new();
-    r.tune = GlassTune::load();
+    r.tune = load_tune();
     r.cpu = true;
     let n = 512;
     let (want, got, empty) = (r.render(&doc, Appearance::Default, n), r.render(&mine, Appearance::Default, n), r.render(&plate, Appearance::Default, n));
