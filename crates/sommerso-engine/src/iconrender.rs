@@ -774,9 +774,11 @@ impl Renderer {
         // (a picture of its own, drawn now, whatever `render_many` is gathering; always by the processor: the card's differs
         // by a hair, and the mark of a theme's picture holds this colour)
         let (gather, cpu) = (self.gather.take(), std::mem::replace(&mut self.cpu, true));
+        // (and always in the same light: the colour is remembered, and a plate must not change it as the light goes round)
+        let light = std::mem::replace(&mut self.tune.light, GlassTune::NEUTRAL.light);
         self.bare = true;
         let img = self.render_as(doc, Appearance::Default, 64);
-        self.bare = bare;
+        (self.bare, self.tune.light) = (bare, light);
         (self.gather, self.cpu) = (gather, cpu);
         self.tint_override = over;
         self.own = own;
@@ -1010,6 +1012,7 @@ impl Renderer {
         let engine = self.engine.clone();
         if let Some(card) = (!self.cpu && !apart && (!cfg!(test) || self.target.is_some())).then(|| engine.gpu()).flatten() {
             let mut job = self.gather.as_mut().map(|g| std::mem::take(&mut g.job)).unwrap_or_default();
+            job.alone = self.gather.is_none() && !self.share_card && (n >= 256 || self.target.is_some());
             let written = gpu::write(self, card, &mut job, doc, app, n);
             if let Some(g) = &mut self.gather {
                 g.job = job;

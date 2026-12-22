@@ -191,6 +191,47 @@ mod tests {
     }
 
     #[test]
+    fn what_the_card_keeps_never_shows_in_the_next_picture() {
+        let card = || Engine::new(Settings { card: Card::Any, ..Settings::default() });
+        let mut doc = import_svg("t", ICON).unwrap();
+        let mut two = import_svg("u", &ICON.replace("e03040", "20c060")).unwrap();
+        two.nodes[0].props_mut().default.scale = 0.5;
+        // (the same layer twice in one place, too: both want the same alphas)
+        doc.nodes.extend([two.nodes[0].clone(), two.nodes[0].clone()]);
+        (0..doc.nodes.len()).for_each(|k| doc.nodes[k].props_mut().default.glass.enabled = true);
+        for side in [100, 300, 600] {
+            let kept = card();
+            let Ok(mut live) = Live::new(&kept, doc.clone(), side) else { return };
+            let last = doc.nodes.len() - 1;
+            for step in 0..14 {
+                let d = live.doc_mut();
+                match step {
+                    0..=2 => {}
+                    // the top layer moved, and back to where it was
+                    3..=5 => d.nodes[last].props_mut().default.offset[0] = 0.05 * (step - 3) as f32,
+                    6 => d.nodes[last].props_mut().default.offset[0] = 0.0,
+                    // one under it
+                    7 | 8 => d.nodes[0].props_mut().default.offset[1] = 0.1 * (step - 7) as f32,
+                    9 => d.nodes[last].props_mut().default.glass.bevel_width += 0.3,
+                    10 => d.nodes.swap(0, last),
+                    _ => live.set_look([Appearance::Dark, Appearance::Default, Appearance::ClearLight][step - 11]),
+                }
+                live.set_light(20.0 * step as f32);
+                live.draw(None).unwrap();
+                let (look, now) = (live.look, live.doc().clone());
+                // drawn by one that has nothing to go on from
+                let new = card();
+                let mut fresh = Live::new(&new, now, side).unwrap();
+                fresh.set_look(look);
+                fresh.set_light(20.0 * step as f32);
+                fresh.draw(None).unwrap();
+                let (a, b) = (kept.gpu().unwrap().read(live.texture()), new.gpu().unwrap().read(fresh.texture()));
+                assert!(a == b, "{side} px, step {step}: {}", far(&a, &b));
+            }
+        }
+    }
+
+    #[test]
     fn the_glass_shows_what_is_behind_also_over_the_edge_of_it() {
         let engine = Engine::new(Settings { card: Card::Any, ..Settings::default() });
         let doc = import_svg("t", ICON).unwrap();
