@@ -689,7 +689,7 @@ pub(super) fn write(r: &mut Renderer, job: &mut Job, doc: &IconDoc, app: Appeara
             }
         }
         let plate_glass = if r.flat { primitive_glass(bg.glass) } else { r.tune.apply(bg.glass) };
-        let tune = r.tune;
+        let tune = r.tune.for_plate();
         job.composite(ACC, &Props { glass: plate_glass, ..Props::default() }, false, false, &tune);
     }
     for node in &doc.nodes {

@@ -698,6 +698,8 @@ pub struct GlassTune {
     pub edge_dark: f32,
     /// the glass gets deeper in its own colour (a power of it) all along its edge, inside it; 0 adds nothing
     pub inner_dark: f32,
+    /// how many times wider the edge line of the plate is than that of the layers on it
+    pub plate_edge: f32,
 }
 
 /// How a clear icon is made: its symbol and its plate. The colours of the artwork go in all but `Colour`.
@@ -830,7 +832,7 @@ impl GlassTune {
     /// the settings that change nothing: every factor 1, nothing added
     const NEUTRAL: GlassTune = GlassTune {
         specular: 1.0, blur: 1.0, refraction: 1.0, translucency: 1.0, shadow: 1.0, light: 231.5, shadow_dist: 1.0, shadow_soft: 1.0, corner: 1.0, sharp: 1.0, colour_clear: false,
-        bevel: 0.0, bevel_width: 1.0, inner_shadow: 0.0, glow: 0.0, rim: 1.0, sheen: 1.0, edge_line: 1.0, edge_width: 1.0, edge_sharp: 1.0, lens_width: 1.0, dispersion: 1.0, inner_bend: 1.0, soft_light: 1.0, plate: Shape::Squircle, clear: ClearStyle::Frost, dress: true, edge_glow: 0.0, hue_mix: 0.0, edge_dark: 0.0, inner_dark: 0.0,
+        bevel: 0.0, bevel_width: 1.0, inner_shadow: 0.0, glow: 0.0, rim: 1.0, sheen: 1.0, edge_line: 1.0, edge_width: 1.0, edge_sharp: 1.0, lens_width: 1.0, dispersion: 1.0, inner_bend: 1.0, soft_light: 1.0, plate: Shape::Squircle, clear: ClearStyle::Frost, dress: true, edge_glow: 0.0, hue_mix: 0.0, edge_dark: 0.0, inner_dark: 0.0, plate_edge: 1.0,
     };
 }
 
@@ -894,7 +896,7 @@ impl GlassTune {
             clear,
             dress: at(26, 1.0) > 0.5,
             edge_glow: at(27, t.edge_glow),
-            hue_mix: at(28, n.hue_mix), edge_dark: at(29, n.edge_dark), inner_dark: at(30, n.inner_dark),
+            hue_mix: at(28, n.hue_mix), edge_dark: at(29, n.edge_dark), inner_dark: at(30, n.inner_dark), plate_edge: at(31, n.plate_edge),
             specular: at(0, t.specular), blur: at(1, t.blur), refraction: at(2, t.refraction), translucency: at(3, t.translucency), shadow: at(4, t.shadow),
             light: at(5, t.light), shadow_dist: at(6, t.shadow_dist), shadow_soft: at(7, t.shadow_soft), corner: at(8, t.corner), sharp: at(9, t.sharp),
             colour_clear: clear == ClearStyle::Colour,
@@ -917,9 +919,14 @@ impl GlassTune {
             self.specular, self.blur, self.refraction, self.translucency, self.shadow, self.light, self.shadow_dist, self.shadow_soft, self.corner, self.sharp,
             self.colour_clear as u8 as f32, self.plate.code() as f32, self.bevel, self.bevel_width, self.inner_shadow, self.glow, self.rim, self.sheen,
             self.edge_line, self.lens_width, self.dispersion, self.inner_bend, self.soft_light, self.edge_width, self.edge_sharp,
-            self.clear.code() as f32, self.dress as u8 as f32, self.edge_glow, self.hue_mix, self.edge_dark, self.inner_dark,
+            self.clear.code() as f32, self.dress as u8 as f32, self.edge_glow, self.hue_mix, self.edge_dark, self.inner_dark, self.plate_edge,
         ];
         let _ = std::fs::write(path, v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") + "\n");
+    }
+
+    /// The tuning the plate is drawn with.
+    fn for_plate(&self) -> GlassTune {
+        GlassTune { edge_width: self.edge_width * self.plate_edge, ..*self }
     }
 
     fn apply(&self, g: Glass) -> Glass {
@@ -1406,7 +1413,7 @@ impl Renderer {
         // the plate is glass like any layer, but nothing clips its shadow
         let plate_glass = if self.flat { primitive_glass(bg.glass) } else { self.tune.apply(bg.glass) };
         if !self.bare {
-            composite(&mut accum, plate, &Props { glass: plate_glass, ..Props::default() }, None, &self.tune);
+            composite(&mut accum, plate, &Props { glass: plate_glass, ..Props::default() }, None, &self.tune.for_plate());
         }
         if let Some(key) = plate_key {
             if self.plates.len() >= 40 {

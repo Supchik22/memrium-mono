@@ -3637,6 +3637,7 @@ fn tune_groups() -> [(&'static str, Vec<TuneRow>); 5] {
             ("Specular", |t| t.specular, |t, v| t.specular = v, 2.0),
             ("Edge line", |t| t.edge_line, |t, v| t.edge_line = v, 2.0),
             ("Edge width", |t| t.edge_width, |t, v| t.edge_width = v, 4.0),
+            ("Plate edge", |t| t.plate_edge, |t, v| t.plate_edge = v, 8.0),
             ("Edge sharpness", |t| t.edge_sharp, |t, v| t.edge_sharp = v, 4.0),
             ("Soft light", |t| t.soft_light, |t, v| t.soft_light = v, 3.0),
             ("Rim light", |t| t.rim, |t, v| t.rim = v, 3.0),
