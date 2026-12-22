@@ -17,6 +17,7 @@ mod inspector;
 mod menus;
 mod picker;
 mod preview;
+mod rows;
 mod sidebar;
 mod stage;
 mod vector;
@@ -271,7 +272,6 @@ struct Composer {
     list_scroll: f32,
     tree_scroll: f32,
     insp_scroll: f32,
-    insp_height: f32,
     index: IconIndex,
     sources: HashMap<String, Option<Arc<Pic>>>,
     /// the whole list of the icon's linked names is shown
@@ -436,7 +436,6 @@ impl Composer {
             list_scroll: 0.0,
             tree_scroll: 0.0,
             insp_scroll: 0.0,
-            insp_height: 0.0,
             index: IconIndex::build_pack(SOURCE_THEME),
             sources: HashMap::new(),
             links_all: false,

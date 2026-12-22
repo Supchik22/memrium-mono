@@ -1158,3 +1158,82 @@ fn an_icon_is_found_by_its_sound_and_in_the_wrong_layout() {
     assert_eq!(found("faily"), ["Файли"]);
     assert_eq!(found("ашкуащч"), ["Firefox"]);
 }
+
+#[test]
+fn what_a_page_changes_reaches_the_document() {
+    use super::rows::{Act, Edit, Paint, Run};
+    fn change(r: &mut Rig, what: impl Fn(&mut Edit)) {
+        let doc = r.app.doc.clone().unwrap();
+        let was = r.app.edit_of(&doc);
+        let mut now = was.clone();
+        what(&mut now);
+        r.app.take_edit(&doc, was, now);
+        r.frame();
+    }
+    let mut r = Rig::new();
+    let id = r.app.doc.as_ref().unwrap().layers()[0].id;
+    r.app.sel = Some(Sel::Node(id));
+    r.frame();
+    let before = r.app.doc.clone();
+    change(&mut r, |_| {});
+    assert!(r.app.doc == before, "a page nobody touched changes nothing");
+    change(&mut r, |e| e.paint = Paint::Solid);
+    assert_eq!(r.app.props_of(id).unwrap().fill, Some([0.5; 3]));
+    change(&mut r, |e| e.paint = Paint::Gradient);
+    change(&mut r, |e| e.run = Run::Blobs);
+    let g = r.app.props_of(id).unwrap().gradient.unwrap();
+    assert!(g.blobs.count > 0 && g.a == [0.5; 3], "it begins with the colour there was");
+    change(&mut r, |e| e.run = Run::Radial);
+    let g = r.app.props_of(id).unwrap().gradient.unwrap();
+    assert!(g.radial && g.blobs.count == 0);
+    // (with the mouse, on the first choice of "Paint")
+    r.app.insp_scroll = 0.0;
+    r.frame();
+    r.click([1105.0, 222.0]);
+    r.frame();
+    let p = r.app.props_of(id).unwrap();
+    assert!(p.gradient.is_none() && p.fill.is_none());
+    change(&mut r, |e| e.name = "Tail".into());
+    assert_eq!(r.app.doc.as_ref().unwrap().find(id).unwrap().name, "Tail");
+    // an object put into a 3D one is picked at once, edited on its own, and taken out again
+    r.app.bar_action(700, &mut Host::default());
+    let Some(Sel::Node(cube)) = r.app.sel else { panic!("the new object is picked") };
+    change(&mut r, |e| e.acts.push(Act::PutInside(Shape3::Sphere)));
+    assert_eq!(r.app.inner_of(cube), Some(0));
+    change(&mut r, |e| e.solid.as_mut().unwrap().inside[0].scale = 0.7);
+    assert_eq!(r.app.solid_of(cube).unwrap().inside[0].scale, 0.7);
+    change(&mut r, |e| e.acts.push(Act::TakeOut));
+    assert!(r.app.solid_of(cube).unwrap().inside.is_empty() && r.app.inner_of(cube).is_none());
+}
+
+/// `PAGES=<folder> cargo test --release -p sommerso pictures_of_the_pages -- --ignored`: every page of the right side.
+#[test]
+#[ignore]
+fn pictures_of_the_pages() {
+    let Ok(dir) = std::env::var("PAGES") else { return };
+    let mut r = Rig::new();
+    let id = r.app.doc.as_ref().unwrap().layers()[0].id;
+    let shot = |r: &mut Rig, name: &str| {
+        for (k, scroll) in [0.0, 540.0, 1080.0].into_iter().enumerate() {
+            r.app.insp_scroll = scroll;
+            (0..12).for_each(|_| r.frame());
+            std::env::set_var("TMP_SHOT", format!("{dir}/{name}{k}.png"));
+            r.frame();
+            std::env::remove_var("TMP_SHOT");
+        }
+    };
+    r.app.sel = Some(Sel::Node(id));
+    let mut p = r.app.props_of(id).unwrap();
+    p.gradient = Some(Gradient { blobs: Blobs::starter([0.9, 0.3, 0.2], [0.2, 0.3, 0.9]), ..Gradient::default() });
+    p.glass.enabled = true;
+    r.app.set_props(id, p);
+    shot(&mut r, "layer");
+    r.app.look = Appearance::ClearDark;
+    shot(&mut r, "clear");
+    r.app.look = Appearance::Default;
+    r.app.sel = Some(Sel::Background);
+    shot(&mut r, "plate");
+    r.app.bar_action(700, &mut Host::default());
+    r.app.spray.on = true;
+    shot(&mut r, "solid");
+}

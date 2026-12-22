@@ -316,7 +316,7 @@ Your own drawing on the card — `chebrium::scene` (feature `gpu`)
 - Use only `ui.ink` / `ui.accent` / `ui.dark` for colours so every theme works; status colours excepted.
 - Never leave a new motion static: ease hovers, spring pop-ins, glide selections.
 - Keep a module per feature next to `main.rs` (`shell/src/bin/<app>/<module>.rs`, `mod x;`) instead of growing `main.rs`
-  (sommerso main.rs is already ~3800 lines).
+  (sommerso was one file of 6100 lines before it was split).
 
 ### Searching a list: `chebrium::find`
 
