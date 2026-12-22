@@ -18,6 +18,9 @@ It follows the look of the shell when one is running and has a sensible look of 
 cargo run --release
 ```
 
+It opens its own documents, Apple `.icon` folders, SVG (as its shapes) and pictures, and writes PNG, WebP, JPEG, ICO and ICNS.
+Without a window: `memrium_icons --export drawing.svg icon.ico`.
+
 The first build is slow: the dependencies (Chebrium and the Memrium shell library) are fetched from GitHub. To build the
 whole desktop at once, use [memrium-desktop](https://github.com/Supchik22/memrium-desktop).
 

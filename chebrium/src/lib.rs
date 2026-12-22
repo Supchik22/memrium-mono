@@ -45,6 +45,7 @@ pub mod design;
 pub mod draw;
 pub mod layout;
 mod boxes;
+pub mod filedialog;
 pub mod find;
 pub mod fonts;
 pub mod form;

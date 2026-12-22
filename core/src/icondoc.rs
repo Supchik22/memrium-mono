@@ -71,14 +71,19 @@ coded_enum!(
         App = 0, "Application";
         Place = 1, "Place";
         MimeType = 2, "File type";
+        // a picture opened to be worked on, no icon: nothing is put under it or on it that was not asked for
+        Picture = 3, "Picture";
     }
 );
 
 impl IconContext {
+    /// Those the icon themes have folders for.
+    pub const THEMED: [IconContext; 3] = [IconContext::App, IconContext::Place, IconContext::MimeType];
+
     /// the folder of each size of an icon theme the icons of this context go in
     pub fn dir(self) -> &'static str {
         match self {
-            IconContext::App => "apps",
+            IconContext::App | IconContext::Picture => "apps",
             IconContext::Place => "places",
             IconContext::MimeType => "mimetypes",
         }
@@ -87,13 +92,13 @@ impl IconContext {
     /// the `Context=` of those folders in `index.theme`
     pub fn theme_context(self) -> &'static str {
         match self {
-            IconContext::App => "Applications",
+            IconContext::App | IconContext::Picture => "Applications",
             IconContext::Place => "Places",
             IconContext::MimeType => "MimeTypes",
         }
     }
 
-    /// Is the icon the object itself, with no plate (a folder, a file)?
+    /// Is the icon the object itself, with no plate (a folder, a file, a picture)?
     pub fn is_object(self) -> bool {
         self != IconContext::App
     }

@@ -4,13 +4,18 @@
 //! single-colour one. Documents are saved in the `.memicon` format (`memrium_core::icondoc`); "Build icon theme" writes them as
 //! an icon theme that every program can use. Drawing is `memrium_core::iconrender`.
 //!
-//!   memrium_icons [icon-name]
+//!   memrium_icons [icon-name | file]            a document, a picture or an Apple `.icon` folder opens as a document of its own
+//!   memrium_icons --export <in> <out> [pixels]  writes a picture without a window
 
+mod files;
 mod vector;
 
-use chebrium::app::{self, App, Config, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
+use files::{Export, Format, Home};
+
+use chebrium::app::{self, App, Config, DialogSpec, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::draw::Align;
+use chebrium::filedialog::{Asked, FileDialog};
 use chebrium::form::Form;
 use chebrium::input::KeyMods;
 use chebrium::picture::Pic;
@@ -30,6 +35,8 @@ use std::sync::{
     Arc,
 };
 
+const EXPORT_DIALOG: u32 = 1;
+const EXPORT_SIZE: (u32, u32) = (440, 270);
 const LEFT_W: f32 = 270.0;
 const RIGHT_W: f32 = 370.0;
 const BAR_H: f32 = 60.0;
@@ -42,6 +49,15 @@ const SOURCE_THEME: &str = "Papirus";
 /// The photo the stage starts on.
 const PREFERRED_WALLPAPER: &str = "Scarlet Tree";
 
+/// What the answer of a file dialog is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ask {
+    Open,
+    Place,
+    SaveAs,
+    Export,
+}
+
 struct Entry {
     name: String,
     icon: String,
@@ -49,7 +65,7 @@ struct Entry {
 
 /// The links of the source theme for the folder the icon `name` is drawn in (programs when it is in none).
 fn links_of(name: &str) -> (IconContext, Arc<memrium_core::apps::PackLinks>) {
-    for &c in IconContext::ALL.iter() {
+    for &c in IconContext::THEMED.iter() {
         let links = iconrender::pack_links(SOURCE_THEME, c);
         if links.canonical(name) != name || !links.links_to(name).is_empty() {
             return (c, links);
@@ -316,6 +332,15 @@ struct Composer {
     /// the tinted (light) look is drawn in the colour of each icon
     by_icon: bool,
     backdrop: usize,
+    /// where the documents that are not of the icon library are saved, by their names (see `Home`)
+    homes: HashMap<String, Home>,
+    /// a file dialog that is open, and what its answer is for
+    asked: Option<(Asked, Ask)>,
+    /// the Export window is open; what is chosen in it
+    exporting: bool,
+    export: Export,
+    /// what the thread that writes the pictures says when it is done
+    exported: Option<Receiver<String>>,
     undo: Vec<IconDoc>,
     redo: Vec<IconDoc>,
     /// the document as it was when the pointer went down: what Undo goes back to if the press changed something
@@ -724,8 +749,8 @@ impl Composer {
         entries.sort_by_key(|e| e.name.to_lowercase());
         let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
         let apple_icons = memrium_core::appleicon::find_icons(&[home.join("Desktop"), home.join("Downloads")]);
-        let opened_apple = first.as_deref().map(std::path::Path::new).filter(|p| memrium_core::appleicon::is_icon_dir(p)).map(|p| p.to_path_buf());
-        let first = first.filter(|f| opened_apple.is_none() || f.is_empty()).or_else(|| icondoc::saved_names().into_iter().next()).or_else(|| entries.first().map(|e| e.icon.clone()));
+        let opened_file = first.as_deref().map(std::path::Path::new).filter(|p| p.is_absolute() || p.components().count() > 1 || files::is_document(p) || files::Format::of(p).is_some() || p.exists()).map(|p| p.to_path_buf());
+        let first = first.filter(|_| opened_file.is_none()).or_else(|| icondoc::saved_names().into_iter().next()).or_else(|| entries.first().map(|e| e.icon.clone()));
         let mut c = Composer {
             entries,
             query: String::new(),
@@ -749,6 +774,11 @@ impl Composer {
             look: Appearance::Default,
             by_icon: false,
             backdrop: 0,
+            homes: HashMap::new(),
+            asked: None,
+            exporting: false,
+            export: Export::default(),
+            exported: None,
             undo: Vec::new(),
             redo: Vec::new(),
             pending: None,
@@ -777,7 +807,7 @@ impl Composer {
             wall: 0,
             wall_pic: None,
             zoom: 1.0,
-            apple_icons: Vec::new(),
+            apple_icons,
             glass_panel: false,
             glass_pos: [-1.0, 70.0],
             glass_scroll: 0.0,
@@ -819,8 +849,8 @@ impl Composer {
         if let Some(name) = first {
             c.open(&name);
         }
-        if let Some(p) = opened_apple {
-            c.import_apple(&p);
+        if let Some(p) = opened_file {
+            c.open_file(&p);
         }
         c
     }
@@ -828,8 +858,10 @@ impl Composer {
     /// Make a document of an Apple `.icon` folder and open it (what was open stays in Undo).
     fn import_apple(&mut self, dir: &std::path::Path) {
         match memrium_core::appleicon::import(dir) {
-            Ok(doc) => {
+            Ok(mut doc) => {
                 self.flush();
+                doc.name = files::free_name(&doc.name);
+                self.homes.insert(doc.name.clone(), Home::Draft);
                 if let Some(old) = self.doc.take() {
                     self.undo.push(old);
                     self.redo.clear();
@@ -842,6 +874,185 @@ impl Composer {
                 self.touch();
             }
             Err(e) => self.note = format!("Cannot import {}: {e}", dir.display()),
+        }
+    }
+
+    // --------------------------------------------------------------------------------------------------- files
+
+    /// Where the open document is saved.
+    fn home(&self) -> Home {
+        self.doc.as_ref().and_then(|d| self.homes.get(&d.name)).cloned().unwrap_or(Home::Library)
+    }
+
+    /// Open a file as a document of its own: one of ours stays that file, a picture is a draft until it is saved somewhere.
+    /// A document of the icon library is opened as what it is.
+    fn open_file(&mut self, path: &std::path::Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let read = files::read(&path);
+        let doc = match read {
+            Ok(d) => d,
+            Err(e) => {
+                self.note = format!("Cannot open {}: {e}", path.display());
+                return;
+            }
+        };
+        self.flush();
+        let folder = path.parent();
+        let (mut doc, home) = (doc, if !files::is_document(&path) || folder == Some(&*files::drafts_dir()) { Home::Draft } else if path == icondoc::doc_path(&files::stem(&path)) { Home::Library } else { Home::File(path.clone()) });
+        if home == Home::Draft && folder != Some(&*files::drafts_dir()) {
+            doc.name = files::free_name(&doc.name);
+        }
+        match &home {
+            Home::Library => self.homes.remove(&doc.name),
+            _ => self.homes.insert(doc.name.clone(), home),
+        };
+        self.doc = Some(doc);
+        self.fresh();
+        self.stencil = None;
+        self.vec_layer = None;
+        self.vec.set_tool(vector::Tool::Layer);
+        self.left_tab = 0;
+        self.look = Appearance::Default;
+        self.note.clear();
+    }
+
+    /// Put a picture on top of the document: an SVG as its shapes, any other as one layer.
+    fn place_file(&mut self, path: &std::path::Path) {
+        let Some(mut d) = self.doc.clone() else { return self.open_file(path) };
+        match files::picture_nodes(path) {
+            Ok(nodes) => {
+                let ids = files::place(&mut d, nodes);
+                if let Some(before) = self.doc.replace(d) {
+                    self.undo.push(before);
+                }
+                self.redo.clear();
+                self.pending = None;
+                self.sel = ids.last().map(|id| Sel::Node(*id));
+                self.also = ids.iter().rev().skip(1).copied().collect();
+                self.vec.set_tool(vector::Tool::Layer);
+                self.left_tab = 0;
+                self.touch();
+                self.note.clear();
+            }
+            Err(e) => self.note = format!("Cannot place {}: {e}", path.display()),
+        }
+    }
+
+    /// Give the document a file of its own; from then on it is saved there.
+    fn save_as(&mut self, path: &std::path::Path) {
+        let path = if files::is_document(path) { path.to_path_buf() } else { std::path::PathBuf::from(format!("{}.memicon", path.display())) };
+        self.flush();
+        let Some(d) = &self.doc else { return };
+        if let Err(e) = icondoc::save(&path, d) {
+            self.note = format!("Could not save {}: {e}", path.display());
+            return;
+        }
+        if self.home() == Home::Draft {
+            let _ = std::fs::remove_file(files::draft_path(&d.name));
+        }
+        self.homes.insert(d.name.clone(), Home::File(path));
+        self.note.clear();
+    }
+
+    fn ask(&mut self, what: Ask, dialog: FileDialog) {
+        if self.asked.is_some() {
+            return;
+        }
+        let waker = self.waker.clone();
+        let open = dialog.ask(move || {
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+        self.asked = Some((open, what));
+    }
+
+    fn ask_open(&mut self, what: Ask) {
+        let all: Vec<&str> = std::iter::once("*.memicon").chain(files::PICTURES.iter().copied()).collect();
+        self.ask(what, match what {
+            Ask::Open => FileDialog::open("Open").filter("Documents and pictures", &all).filter("Documents", &["*.memicon"]).filter("Pictures", files::PICTURES),
+            _ => FileDialog::open("Place Pictures").multiple().filter("Pictures", files::PICTURES),
+        });
+    }
+
+    fn ask_save(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let home = self.home();
+        let (name, folder) = match &home {
+            Home::File(p) => (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p.parent()),
+            _ => (format!("{}.memicon", d.name), None),
+        };
+        let dialog = FileDialog::save("Save As", &name).at(folder).filter("Documents", &["*.memicon"]);
+        self.ask(Ask::SaveAs, dialog);
+    }
+
+    /// The Export window was answered: ask where to.
+    fn ask_export(&mut self) {
+        let Some(d) = &self.doc else { return };
+        let e = self.export;
+        let dialog = if e.all_looks { FileDialog::folder("Export Every Look To") } else { FileDialog::save("Export", &format!("{}.{}", d.name, e.format.extension())).filter(e.format.label(), &[&format!("*.{}", e.format.extension())]) };
+        self.exporting = false;
+        self.ask(Ask::Export, dialog);
+    }
+
+    /// Draw and write the picture, or one for each look into the folder `to`, on a thread.
+    fn export_to(&mut self, to: std::path::PathBuf) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (tune, flat, e) = (self.tune, self.flat, self.export);
+        let looks: Vec<(GridLook, std::path::PathBuf)> = if e.all_looks {
+            GRID_ORDER.iter().map(|l| (*l, to.join(format!("{}-{}.{}", icondoc::doc_path(&doc.name).file_stem().unwrap_or_default().to_string_lossy(), grid_label(*l).to_lowercase().replace(' ', "-"), e.format.extension())))).collect()
+        } else {
+            vec![((self.look, self.by_icon && self.look == Appearance::TintedLight), files::with_extension(&to, e.format))]
+        };
+        // (a folder is chosen, not the files in it: none that is there is written over)
+        if let Some((_, there)) = looks.iter().find(|(_, p)| e.all_looks && p.exists()) {
+            self.note = format!("{} is already there: choose another folder.", there.display());
+            return;
+        }
+        let (tx, rx) = channel();
+        self.exported = Some(rx);
+        self.note = "Exporting…".into();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let mut r = Renderer::new();
+            r.tune = tune;
+            r.flat = flat;
+            let done = looks.iter().try_for_each(|(look, path)| {
+                r.tint_by_icon = look.1;
+                files::write(path, &files::encode(&mut r, &doc, look.0, &e)?)
+            });
+            let _ = tx.send(match done {
+                Ok(()) if e.all_looks => format!("Exported {} pictures to {}", looks.len(), to.display()),
+                Ok(()) => format!("Exported {}", looks[0].1.display()),
+                Err(e) => e,
+            });
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// What dialogs and the export have answered.
+    fn poll_files(&mut self) {
+        if let Some(note) = self.exported.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.exported = None;
+            self.note = note;
+        }
+        let Some(answer) = self.asked.as_ref().and_then(|(a, _)| a.poll()) else { return };
+        let Some((_, what)) = self.asked.take() else { return };
+        let paths = match answer {
+            Ok(p) => p,
+            Err(e) => {
+                self.note = e;
+                return;
+            }
+        };
+        let Some(first) = paths.first() else { return };
+        match what {
+            Ask::Open => self.open_file(first),
+            Ask::Place => paths.iter().for_each(|p| self.place_file(p)),
+            Ask::SaveAs => self.save_as(first),
+            Ask::Export => self.export_to(first.clone()),
         }
     }
 
@@ -870,6 +1081,7 @@ impl Composer {
             return;
         }
         self.flush();
+        self.homes.remove(&name);
         self.doc = Some(IconDoc::new(&name));
         self.note = format!("New icon {name}. It is used by programs that ask for an icon of that name.");
         self.sel = None;
@@ -921,6 +1133,7 @@ impl Composer {
                 if !path.exists() {
                     d.context = links_of(name).0;
                 }
+                self.homes.remove(&d.name);
                 self.doc = Some(d);
                 self.note.clear();
                 if name != asked {
@@ -942,6 +1155,15 @@ impl Composer {
         if trace {
             self.note = format!("{name} is only a bitmap: its picture lies under the drawing to trace it.");
         }
+        self.fresh();
+        if trace {
+            self.vec_layer = None;
+            self.start_drawing(vector::Tool::Pen);
+        }
+    }
+
+    /// Another document is open: nothing of the last one stays.
+    fn fresh(&mut self) {
         self.sel = None;
         self.also.clear();
         self.collapsed.clear();
@@ -958,10 +1180,6 @@ impl Composer {
         self.insp_scroll = 0.0;
         self.version += 1;
         self.sent = None;
-        if trace {
-            self.vec_layer = None;
-            self.start_drawing(vector::Tool::Pen);
-        }
     }
 
     /// The document changed.
@@ -1017,10 +1235,19 @@ impl Composer {
             return;
         }
         self.save_due = false;
+        let home = self.home();
         if let Some(d) = &self.doc {
-            if let Err(e) = icondoc::save(&icondoc::doc_path(&d.name), d) {
+            let path = match &home {
+                Home::Library => icondoc::doc_path(&d.name),
+                Home::File(p) => p.clone(),
+                Home::Draft => files::draft_path(&d.name),
+            };
+            if let Err(e) = icondoc::save(&path, d) {
                 self.note = format!("Could not save: {e}");
             }
+        }
+        if home != Home::Library {
+            return;
         }
         // (written into the theme a moment after the last change, not after every press: it is heavy for 3D objects)
         self.live_due = Some(std::time::Instant::now());
@@ -1620,7 +1847,7 @@ impl Composer {
         let list_of: &[Entry] = if all_set { &self.all.as_ref().expect("listed").0 } else { &self.entries };
         const H: f32 = 44.0;
         let saved: HashSet<String> = icondoc::saved_names().into_iter().collect();
-        let links: Vec<_> = IconContext::ALL.iter().map(|&c| iconrender::pack_links(SOURCE_THEME, c)).collect();
+        let links: Vec<_> = IconContext::THEMED.iter().map(|&c| iconrender::pack_links(SOURCE_THEME, c)).collect();
         let found = |s: &str| s.to_lowercase().contains(&ql);
         let rows: Vec<usize> = (0..list_of.len())
             .filter(|&i| {
@@ -2163,26 +2390,6 @@ impl Composer {
     }
 
     /// Write the icon in all six looks as large PNGs, to `~/Pictures/Memrium-Icons/<name>`.
-    fn export_png(&mut self) {
-        let Some(doc) = self.doc.clone() else { return };
-        let home = std::env::var("HOME").unwrap_or_default();
-        let dir = std::path::PathBuf::from(home).join("Pictures/Memrium-Icons").join(&doc.name);
-        let (tune, flat) = (self.tune, self.flat);
-        self.note = format!("Exporting {} to {}", doc.name, dir.display());
-        let out = dir.clone();
-        std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(&out);
-            let mut r = Renderer::new();
-            r.tune = tune;
-            r.flat = flat;
-            for look in GRID_ORDER {
-                r.tint_by_icon = look.1;
-                let img = r.render(&doc, look.0, 1024);
-                let _ = img.save(out.join(format!("{}.png", grid_label(look).to_lowercase().replace(' ', "-"))));
-            }
-        });
-    }
-
     /// Write this icon (or, after the glass was tuned, all of them) into the icon theme, so that the shell shows them now.
     fn live_write(&mut self, all: bool) {
         if !self.live || self.live_busy.swap(true, Ordering::AcqRel) {
@@ -2190,6 +2397,11 @@ impl Composer {
             return;
         }
         self.live_pending = false;
+        if !all && self.home() != Home::Library {
+            // (only the icons of the library are in the theme)
+            self.live_busy.store(false, Ordering::Release);
+            return;
+        }
         let docs: Vec<IconDoc> = if all { icondoc::saved_docs() } else { self.doc.iter().cloned().collect() };
         let (tune, busy) = (self.tune, self.live_busy.clone());
         std::thread::spawn(move || {
@@ -3338,8 +3550,8 @@ impl Composer {
         let w = (f.cw - 8.0) / 2.0;
         let fx = f.x;
         let row = |i: usize, y: f32| [fx + i as f32 * (w + 8.0), y - 12.0, w, 28.0];
-        if ui.icon_button(row(0, f.y), "file-image", "Export PNGs", false) {
-            self.export_png();
+        if ui.icon_button(row(0, f.y), "file-image", "Export…", false) {
+            self.exporting = true;
         }
         if ui.icon_button(row(1, f.y), "rotate-ccw", "Back to original", false) {
             self.reset_current();
@@ -3613,7 +3825,11 @@ impl Composer {
         }
         if self.note.is_empty() {
             let hint = match &self.doc {
-                Some(d) => format!("{} is saved as you work, in {}", d.name, icondoc::doc_path(&d.name).display()),
+                Some(d) => match self.home() {
+                    Home::Library => format!("{} is saved as you work, in {}", d.name, icondoc::doc_path(&d.name).display()),
+                    Home::File(p) => format!("Saved as you work, in {}", p.display()),
+                    Home::Draft => format!("{} is a draft: Save As gives it a file of its own", d.name),
+                },
                 None => "Pick an icon in the Icons tab".to_string(),
             };
             let shown = fit(ui, &hint, 12.0, false, w - 260.0);
@@ -3886,9 +4102,21 @@ impl Composer {
         vec![
             Menu::new("File", vec![
                 Item::new(4, "New icon…"),
-                Item::new(1, "Export PNGs").enabled(has_doc),
-                Item::new(2, "Build icon theme"),
+                Item::new(5, "Open…").key("Ctrl+O"),
+                {
+                    let drafts = files::drafts();
+                    if drafts.is_empty() {
+                        Item::new(0, "Open draft").enabled(false)
+                    } else {
+                        Item::parent("Open draft", drafts.iter().take(20).enumerate().map(|(k, p)| Item::new(800 + k as u32, files::stem(p))).collect())
+                    }
+                },
                 Item::sep(),
+                Item::new(6, "Save As…").key("Ctrl+Shift+S").enabled(has_doc),
+                Item::new(7, "Place pictures…").key("Ctrl+Shift+P").enabled(has_doc),
+                Item::new(1, "Export…").key("Ctrl+E").enabled(has_doc),
+                Item::sep(),
+                Item::new(2, "Build icon theme"),
                 if self.apple_icons.is_empty() {
                     Item::new(0, "Import Apple .icon (none on the Desktop or in Downloads)").enabled(false)
                 } else {
@@ -3961,7 +4189,15 @@ impl Composer {
 
     fn bar_action(&mut self, id: u32, host: &mut Host) {
         match id {
-            1 => self.export_png(),
+            1 => self.exporting = self.doc.is_some(),
+            5 => self.ask_open(Ask::Open),
+            6 => self.ask_save(),
+            7 => self.ask_open(Ask::Place),
+            800..=819 => {
+                if let Some(p) = files::drafts().get((id - 800) as usize).cloned() {
+                    self.open_file(&p);
+                }
+            }
             2 => self.start_build(),
             3 => host.quit = true,
             4 => {
@@ -4265,8 +4501,27 @@ impl App for Composer {
             47 => Some('v'),
             30 => Some('a'),
             45 => Some('x'),
+            24 => Some('o'),
+            31 => Some('s'),
+            25 => Some('p'),
+            18 => Some('e'),
             _ => event.keysym.key_char().map(|c| c.to_ascii_lowercase()),
         };
+        if mods.ctrl {
+            let id = match (letter, mods.shift) {
+                (Some('o'), false) => Some(5),
+                // (a file is saved as it is worked on: what is left to choose is where)
+                (Some('s'), true) => Some(6),
+                (Some('s'), false) if self.home() == Home::Draft => Some(6),
+                (Some('p'), true) => Some(7),
+                (Some('e'), false) => Some(1),
+                _ => None,
+            };
+            if let Some(id) = id {
+                self.bar_action(id, host);
+                return true;
+            }
+        }
         let Some(pk) = self.picker.as_mut() else {
             if self.drawing() && !(mods.ctrl && matches!(letter, Some('z') | Some('y'))) {
                 let before = self.doc.clone();
@@ -4432,7 +4687,59 @@ impl App for Composer {
         self.apply_picker();
     }
 
+    fn dropped(&mut self, files: Vec<std::path::PathBuf>, _text: String, host: &mut Host) {
+        for f in files {
+            // a document is opened, a picture goes into the one that is open
+            if files::is_document(&f) || memrium_core::appleicon::is_icon_dir(&f) {
+                self.open_file(&f);
+            } else {
+                self.place_file(&f);
+            }
+        }
+        host.redraw = true;
+    }
+
+    fn dialogs(&mut self) -> Vec<DialogSpec> {
+        if self.exporting { vec![DialogSpec::new(EXPORT_DIALOG, "Export", EXPORT_SIZE)] } else { Vec::new() }
+    }
+
+    fn dialog_closed(&mut self, _id: u32) {
+        self.exporting = false;
+    }
+
+    fn draw_dialog(&mut self, _id: u32, ui: &mut Ui<'_>, size: [f32; 2], host: &mut Host) {
+        let [w, h] = size;
+        ui.fill([0.0, 0.0, w, h], 0.0, page_color(ui.dark), 1.0);
+        let ink = ui.ink;
+        ui.text(24.0, 40.0, "Export", 18.0, true, ink, 0.95, Align::Left);
+        let e = &mut self.export;
+        let mut at = e.format as usize;
+        if ui.segmented([24.0, 60.0, w - 48.0, 30.0], &Format::ALL.map(Format::label), &mut at) {
+            e.format = Format::ALL[at];
+        }
+        ui.text(24.0, 112.0, e.format.about(), 12.5, false, ink, 0.6, Align::Left);
+        ui.text(24.0, 150.0, "Size", 13.0, false, ink, 0.85, Align::Left);
+        if e.format.has_sizes() {
+            ui.text(w - 24.0, 150.0, "all, in one file", 13.0, false, ink, 0.5, Align::Right);
+        } else {
+            let mut at = files::SIZES.iter().position(|s| *s == e.size).unwrap_or(4);
+            if ui.segmented([84.0, 131.0, w - 108.0, 28.0], &["64", "128", "256", "512", "1024", "2048"], &mut at) {
+                e.size = files::SIZES[at];
+            }
+        }
+        ui.text(24.0, 192.0, "Every look, a file each", 13.0, false, ink, 0.85, Align::Left);
+        ui.toggle(w - 24.0 - 46.0, 175.0, &mut e.all_looks);
+        let bw = (w - 58.0) / 2.0;
+        if ui.button([24.0, h - 52.0, bw, 32.0], "Cancel", false) {
+            host.quit = true;
+        }
+        if ui.button([34.0 + bw, h - 52.0, bw, 32.0], "Export…", true) {
+            self.ask_export();
+        }
+    }
+
     fn tick(&mut self, host: &mut Host) {
+        self.poll_files();
         if let Some(t) = self.live_due {
             if self.drafting {
                 self.live_due = Some(std::time::Instant::now());
@@ -4612,6 +4919,14 @@ impl App for Composer {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--export") {
+        if let Err(e) = files::export_command(&args[1..]) {
+            eprintln!("memrium_icons: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let first = std::env::args().nth(1);
     // `--draw`: straight into the vector editor, on a new drawing
     let draw_only = first.as_deref() == Some("--draw");
@@ -5665,6 +5980,73 @@ mod tests {
         assert!(r.app.vec.paste_internal());
         assert_eq!(r.app.vec.drawing.shapes.len(), 2);
         r.frame();
+    }
+
+    #[test]
+    fn a_picture_file_is_a_draft_until_it_is_saved_and_never_goes_into_the_library() {
+        let mut r = Rig::new();
+        let _ = std::fs::remove_dir_all(files::drafts_dir());
+        let dir = std::env::temp_dir().join(format!("memrium-icons-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("lake.png");
+        image::RgbaImage::from_pixel(80, 40, image::Rgba([10, 200, 90, 255])).save(&photo).unwrap();
+
+        r.app.open_file(&photo);
+        r.frame();
+        assert_eq!((r.app.home(), r.app.doc.as_ref().unwrap().name.as_str()), (Home::Draft, "lake"));
+        assert!(alpha_sum(&r.app.shown.as_ref().unwrap().img) > 10_000, "the photo is drawn");
+        r.app.place_file(&photo);
+        r.frame();
+        assert_eq!(r.app.doc.as_ref().unwrap().nodes.len(), 2);
+        assert!(files::draft_path("lake").exists() && !icondoc::doc_path("lake").exists());
+        assert_eq!(files::drafts().len(), 1);
+
+        let own = dir.join("My lake");
+        r.app.save_as(&own);
+        let own = dir.join("My lake.memicon");
+        assert_eq!(r.app.home(), Home::File(own.clone()));
+        assert!(!files::draft_path("lake").exists(), "the draft has become the file");
+        r.app.undo_step();
+        r.frame();
+        assert_eq!(icondoc::load(&own).unwrap().nodes.len(), 1, "saved in its file as it is worked on");
+        assert!(!icondoc::doc_path("lake").exists());
+
+        // an icon of the library is still saved there
+        r.app.open("firefox");
+        assert_eq!(r.app.home(), Home::Library);
+        r.app.open_file(&own);
+        assert_eq!(r.app.home(), Home::File(own));
+        r.app.open_file(&dir.join("none.png"));
+        assert!(r.app.note.starts_with("Cannot open") && r.app.doc.as_ref().unwrap().name == "lake", "what was open stays");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_export_window_writes_every_look_and_never_over_a_file() {
+        let mut r = Rig::new();
+        r.app.exporting = true;
+        assert_eq!(r.app.dialogs().len(), 1);
+        let (w, h) = (EXPORT_SIZE.0 as usize, EXPORT_SIZE.1 as usize);
+        let mut buf = vec![0u8; w * h * 4];
+        let mut canvas = Canvas::new(&mut buf, w, h);
+        let mut painter = SoftDraw::new(&mut canvas, &mut r.gfx);
+        let dt = r.state.begin_frame();
+        let mut ui = Ui::new(&mut painter, &mut r.state, Style::new(true, [0.23, 0.55, 1.0]), dt);
+        r.app.draw_dialog(EXPORT_DIALOG, &mut ui, [w as f32, h as f32], &mut r.host);
+        if let Ok(path) = std::env::var("EXPORT_SHOT") {
+            buf.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            image::save_buffer(path, &buf, w as u32, h as u32, image::ColorType::Rgba8).unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("memrium-icons-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        r.app.export = Export { format: Format::WebP, size: 64, all_looks: true };
+        r.app.export_to(dir.clone());
+        let note = r.app.exported.take().unwrap().recv().unwrap();
+        assert!(note.starts_with("Exported"), "{note}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), GRID_ORDER.len());
+        r.app.export_to(dir.clone());
+        assert!(r.app.exported.is_none() && r.app.note.contains("already there"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
