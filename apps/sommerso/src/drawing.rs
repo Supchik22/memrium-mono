@@ -91,24 +91,18 @@ impl Composer {
     }
 
     /// The context menu of the canvas, drawn over everything while it is open.
-    pub(super) fn draw_vec_menu(&mut self, ui: &mut Ui<'_>, w: f32, host: &mut Host) {
-        let Some((at, items)) = self.vec_menu.clone() else { return };
-        let est: f32 = items.iter().map(|i| if i.separator { 9.0 } else { 26.0 }).sum::<f32>() + 12.0;
-        let y = at[1].min(self.win[3] - est - 6.0).max(4.0);
-        let mut chosen = None;
-        let mut rects = vec![];
-        self.menu_panel(ui, &items, 0, at[0], y, w, &mut chosen, &mut rects);
-        if let Some(id) = chosen {
+    pub(super) fn draw_vec_menu(&mut self, ui: &mut Ui<'_>, held: popmenu::Held, size: [f32; 2], host: &mut Host) {
+        let Some(menu) = self.vec_menu.as_mut() else { return held.restore(ui) };
+        let out = menu.draw(ui, held, size);
+        host.redraw = true;
+        if out != popmenu::Outcome::Open {
             self.vec_menu = None;
-            self.menu_sub.clear();
+        }
+        if let popmenu::Outcome::Chosen(id) = out {
             self.vec.menu_action(id);
             self.vec_clipboard(host);
             self.vec_flush();
-        } else if ui.click && !rects.iter().any(|r| inside(ui.mouse, *r)) {
-            self.vec_menu = None;
-            self.menu_sub.clear();
         }
-        host.redraw = true;
     }
 
     pub(super) fn draw_vec_inspector(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {

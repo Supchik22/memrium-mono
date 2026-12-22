@@ -1,6 +1,7 @@
 //! The document at hand: opened, placed, saved, exported, and the theme built of all of them.
 
 use super::*;
+use chebrium::widgets::Round;
 
 /// The links of the source theme for the folder the icon `name` is drawn in (programs when it is in none).
 pub(super) fn links_of(name: &str) -> (IconContext, Arc<memrium_core::apps::PackLinks>) {
@@ -498,40 +499,83 @@ impl Composer {
         self.note.clear();
     }
 
-    pub(super) fn draw_bar(&mut self, ui: &mut Ui<'_>, bar: [f32; 4]) {
-        let (ink, accent) = (ui.ink, ui.accent);
-        self.panel_bg(ui, bar);
-        chebrium::widgets::hline(ui, [bar[0], bar[1], bar[2], 1.0]);
-        let w = bar[2];
+    /// The row along the top: the menus (when the shell does not show them), the document and how it is kept, its history,
+    /// and the theme made of the library. True when a control lies under the pointer, so a press there does not carry the
+    /// window about.
+    pub(super) fn draw_header(&mut self, ui: &mut Ui<'_>, row: [f32; 4], host: &mut Host) -> bool {
+        let ink = ui.ink;
+        let cy = row[1] + row[3] / 2.0;
+        let mut used = false;
+        // ---- from the right end
+        let mut end = row[0] + row[2] - chrome::button_room(host)[1].max(14.0);
+        const BUILD_W: f32 = 168.0;
+        let r = [end - BUILD_W, cy - 16.0, BUILD_W, 32.0];
+        used |= ui.hit(r);
         if let Some(job) = &self.build {
             let frac = (job.done as f32 / job.total.max(1) as f32).clamp(0.0, 1.0);
-            let track = [20.0, bar[1] + 18.0, w - 160.0, 8.0];
-            ui.fill(track, 4.0, ink, 0.10);
-            ui.fill([track[0], track[1], (track[2] * frac).max(8.0), track[3]], 4.0, accent, 1.0);
-            ui.text_raw(20.0, bar[1] + 46.0, &format!("Building the theme… {} of {}", job.done.min(job.total), job.total), 12.5, false, ink, 0.7, Align::Left);
-            if ui.button([w - 120.0, bar[1] + 13.0, 100.0, 34.0], "Cancel", false) {
+            ui.text_raw(r[0], cy - 1.0, &format!("{} / {}", job.done.min(job.total), job.total), 12.0, false, ink, 0.7, Align::Left);
+            let track = [r[0], cy + 7.0, BUILD_W - 40.0, 4.0];
+            ui.fill(track, 2.0, ink, 0.10);
+            ui.fill([track[0], track[1], (track[2] * frac).max(4.0), track[3]], 2.0, ui.accent, 1.0);
+            if widgets::round_button(ui, end - 16.0, cy, "x", Round::ink(30.0).glyph(16.0)) {
                 job.cancel.store(true, Ordering::Relaxed);
             }
-            return;
-        }
-        if ui.icon_button([w - 210.0, bar[1] + 13.0, 190.0, 34.0], "hammer", "Build icon theme", true) {
+        } else if ui.icon_button(r, "hammer", "Build icon theme", true) {
             self.start_build();
         }
-        if self.note.is_empty() {
-            let hint = match &self.doc {
-                Some(d) => match self.home() {
-                    Home::Library => format!("{} is saved as you work, in {}", d.name, icondoc::doc_path(&d.name).display()),
-                    Home::File(p) => format!("Saved as you work, in {}", p.display()),
-                    Home::Draft => format!("{} is a draft: Save As gives it a file of its own", d.name),
-                },
-                None => "Pick an icon in the Icons tab".to_string(),
-            };
-            let shown = fit(ui, &hint, 12.0, false, w - 260.0);
-            ui.text_raw(20.0, bar[1] + 35.0, &shown, 12.0, false, ink, 0.5, Align::Left);
-        } else {
-            let note = self.note.clone();
-            let shown = fit(ui, &note, 12.5, false, w - 260.0);
-            ui.text_raw(20.0, bar[1] + 35.0, &shown, 12.5, false, ink, 0.8, Align::Left);
+        end -= BUILD_W + 12.0;
+        let bed = [end - 68.0, cy - 16.0, 68.0, 32.0];
+        used |= ui.hit(bed);
+        ui.bed(bed, 16.0);
+        if widgets::round_button(ui, bed[0] + 18.0, cy, "undo-2", Round::ink(30.0).glyph(16.0).enabled(!self.undo.is_empty())) {
+            self.undo_step();
         }
+        if widgets::round_button(ui, bed[0] + 50.0, cy, "redo-2", Round::ink(30.0).glyph(16.0).enabled(!self.redo.is_empty())) {
+            self.redo_step();
+        }
+        end = bed[0] - 14.0;
+        // ---- from the left end
+        let mut x = row[0] + 6.0;
+        let menus = self.bar_menus();
+        let w = chrome::header_menus(ui, host, &menus, x, cy, (end - x - 170.0).max(40.0));
+        used |= ui.hit([x, row[1], w, row[3]]);
+        x += w + 10.0;
+        let room = (end - x).max(0.0);
+        let (name, kept) = match &self.doc {
+            Some(d) => (
+                d.name.clone(),
+                match self.home() {
+                    Home::Library => "Saved as you work, in the library".to_string(),
+                    Home::File(p) => format!("Saved as you work, in {}", p.display()),
+                    Home::Draft => "A draft: Save As gives it a file".to_string(),
+                },
+            ),
+            None => ("Sommerso".to_string(), "Pick an icon in the Icons tab".to_string()),
+        };
+        let name = fit(ui, &name, 15.0, true, room);
+        ui.text_raw(x, cy - 1.0, &name, 15.0, true, ink, 0.95, Align::Left);
+        let kept = fit(ui, &kept, 11.0, false, room);
+        ui.text_raw(x, cy + 14.0, &kept, 11.0, false, ink, 0.5, Align::Left);
+        used
+    }
+
+    /// What the program has to say, over the stage for a few seconds.
+    pub(super) fn draw_note(&mut self, ui: &mut Ui<'_>, host: &mut Host) {
+        const SHOWN: f32 = 7.0;
+        if self.noted.as_ref().map_or("", |n| &n.0) != self.note {
+            self.noted = (!self.note.is_empty()).then(|| (self.note.clone(), std::time::Instant::now()));
+        }
+        let Some((text, at)) = &self.noted else { return };
+        let left = SHOWN - at.elapsed().as_secs_f32();
+        if left <= 0.0 {
+            return;
+        }
+        let (stage, a) = (self.stage, left.min(1.0));
+        let text = fit(ui, text, 12.5, false, stage[2] - 72.0);
+        let tw = ui.measure_raw(&text, 12.5, false) + 32.0;
+        let r = [stage[0] + (stage[2] - tw) / 2.0, stage[1] + stage[3] - 86.0, tw, 34.0];
+        ui.fill(r, 17.0, card_color(ui), 0.96 * a);
+        ui.text_raw(r[0] + tw / 2.0, r[1] + 21.5, &text, 12.5, false, ui.ink, a, Align::Center);
+        host.redraw = true;
     }
 }

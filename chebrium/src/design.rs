@@ -314,6 +314,16 @@ pub fn badge(ui: &mut Ui<'_>, right: f32, cy: f32, label: &str, colour: [f32; 3]
     r[0]
 }
 
+/// The sheet of paper a window's content lies on, beside a floating sidebar, and how solid it is: the theme's own window
+/// colour, else a soft grey of the accent by day and a shade over the window's glass by night.
+pub fn paper(ui: &Ui<'_>) -> ([f32; 3], f32) {
+    match &ui.style_rules().window_bg {
+        Some(c) => (ui.style_colour(c).0, if ui.dark { 0.6 } else { 0.86 }),
+        None if ui.dark => ([0.0; 3], 0.32),
+        None => (Tonal::new(ui.accent, false).container, 0.86),
+    }
+}
+
 /// "Are you sure?" over `area`: a dimmed bed and a card with the question, Cancel, and the destroying button named by
 /// `action` ("Delete"). `Some(true)` to go ahead, `Some(false)` to give up (Cancel, or a click beside the card); Esc is
 /// the program's to handle. Draw it last, with everything before it drawn between `hold_input` and `release_input`.

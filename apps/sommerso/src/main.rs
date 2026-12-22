@@ -31,14 +31,16 @@ use preview::*;
 use stage::*;
 
 use memrium_core::iconrender::Stop;
-use chebrium::app::{self, App, Config, DialogSpec, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
+use chebrium::app::{self, App, Config, Decorations, DialogSpec, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
 use chebrium::appmenu::{Item, Menu};
+use chebrium::chrome;
 use chebrium::design;
 use chebrium::draw::Align;
 use chebrium::filedialog::{Asked, FileDialog};
 use chebrium::form::Form;
-use chebrium::input::KeyMods;
+use chebrium::input::{Key, KeyMods};
 use chebrium::picture::Pic;
+use chebrium::popmenu::{self, PopMenu};
 use chebrium::ui::{inside, Cursor, Ui};
 use chebrium::widgets::{self, fit};
 use memrium_core::apps::{self, IconIndex};
@@ -60,9 +62,8 @@ const EXPORT_DIALOG: u32 = 1;
 const EXPORT_SIZE: (u32, u32) = (440, 270);
 const LEFT_W: f32 = 270.0;
 const RIGHT_W: f32 = 370.0;
-const BAR_H: f32 = 60.0;
-/// the height of the menu bar the program draws itself, when the shell has none to show its menus
-const MENU_H: f32 = 30.0;
+/// the row along the top: the menus, the name of the document and what is done with it
+const TOP_H: f32 = 52.0;
 const ROW_H: f32 = 30.0;
 /// size of the picture of the icon in the middle
 const BIG: u32 = 320;
@@ -340,8 +341,12 @@ struct Composer {
     wall: usize,
     wall_pic: Option<(usize, Arc<Pic>, f32)>,
     wall_img: Option<Arc<image::RgbaImage>>,
-    /// the wallpaper blurred, for the panels that lie over it
-    wall_blur: Option<(usize, Arc<Pic>)>,
+    /// the part of the wallpaper the stage shows, its corners round: for which wallpaper and which stage
+    wall_stage: Option<((usize, [i32; 4]), Arc<Pic>)>,
+    /// where the stage is
+    stage: [f32; 4],
+    /// the note last shown over the stage, and since when
+    noted: Option<(String, std::time::Instant)>,
     /// the whole window
     win: [f32; 4],
     dial_drag: bool,
@@ -350,9 +355,6 @@ struct Composer {
     /// where the backdrop of the icon was cut from: the wallpaper, the icon's place and the stage
     backdrop_key: Option<(usize, [i32; 4], [i32; 4])>,
     behind: Option<Arc<image::RgbaImage>>,
-    /// the menu of the program's own menu bar that is open, and the submenus open in it (an index at each depth)
-    menu_open: Option<usize>,
-    menu_sub: Vec<usize>,
     /// the window with the glass sliders: shown, where its top left is, and where it was grabbed
     glass_panel: bool,
     glass_pos: [f32; 2],
@@ -391,7 +393,7 @@ struct Composer {
     vec: vector::Editor,
     vec_layer: Option<u32>,
     /// the context menu of the canvas (right click): where it is and what is in it
-    vec_menu: Option<([f32; 2], Vec<Item>)>,
+    vec_menu: Option<PopMenu>,
     build: Option<Build>,
     note: String,
     waker: Option<Arc<app::Waker>>,
@@ -493,8 +495,6 @@ impl Composer {
             glass_scroll: 0.0,
             glass_height: 700.0,
             glass_grab: None,
-            menu_open: None,
-            menu_sub: Vec::new(),
             live: true,
             live_busy: Arc::new(AtomicBool::new(false)),
             live_pending: false,
@@ -504,7 +504,9 @@ impl Composer {
             confirm_reset_all: false,
             found: None,
             wall_img: None,
-            wall_blur: None,
+            wall_stage: None,
+            stage: [0.0; 4],
+            noted: None,
             win: [0.0; 4],
             dial_drag: false,
             grid_behind: None,
@@ -548,19 +550,6 @@ impl Composer {
     // ------------------------------------------------------------------------------------------------ more to do with an icon
 
     // ------------------------------------------------------------------------------------------------ the middle
-
-    /// The ground of a side panel or the bar: frosted glass over the photo, or plain when there is none.
-    fn panel_bg(&self, ui: &mut Ui<'_>, area: [f32; 4]) {
-        let ink = ui.ink;
-        if self.photo() {
-            self.paint_wall(ui, true, Some(area));
-            ui.fill(area, 0.0, card_color(ui), if ui.dark { 0.62 } else { 0.55 });
-            ui.fill([area[0], area[1], area[2], 1.0], 0.0, [1.0; 3], 0.10);
-        } else {
-            ui.fill(area, 0.0, card_color(ui), 1.0);
-        }
-        let _ = ink;
-    }
 
     // ------------------------------------------------------------------------------------------------ the inspector
 
@@ -763,7 +752,7 @@ impl App for Composer {
             }
             return true;
         }
-        if let Some(c) = self.crop.filter(|c| !c.typing && self.menu_open.is_none()) {
+        if let Some(c) = self.crop.filter(|c| !c.typing) {
             match event.keysym {
                 Keysym::Escape if c.drag.is_some() => self.crop = Some(crop::Crop { drag: None, frame: c.drag.map_or(c.frame, |d| d.2), ..c }),
                 Keysym::Escape => self.end_crop(false),
@@ -773,24 +762,28 @@ impl App for Composer {
             host.redraw = true;
             return true;
         }
-        if self.menu_open.is_none() && self.vec_menu.is_none() && self.spraying().is_some() && event.keysym == Keysym::Escape {
+        if self.vec_menu.is_none() && self.spraying().is_some() && event.keysym == Keysym::Escape {
             self.spray.on = false;
             return true;
         }
-        if self.vec_menu.is_some() && event.keysym == Keysym::Escape {
-            self.vec_menu = None;
-            self.menu_sub.clear();
+        if let Some(menu) = self.vec_menu.as_mut() {
+            let key = match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
+                Keysym::Escape => Some(Key::Esc),
+                Keysym::Up => Some(Key::Up),
+                Keysym::Down => Some(Key::Down),
+                Keysym::Left => Some(Key::Left),
+                Keysym::Right => Some(Key::Right),
+                _ => None,
+            };
+            if let Some(k) = key {
+                menu.key(k);
+            }
             host.redraw = true;
             return true;
         }
-        if self.menu_open.is_none() && self.glass_panel && event.keysym == Keysym::Escape {
+        if self.glass_panel && event.keysym == Keysym::Escape {
             self.glass_panel = false;
-            host.redraw = true;
-            return true;
-        }
-        if self.menu_open.is_some() && event.keysym == Keysym::Escape {
-            self.menu_open = None;
-            self.menu_sub.clear();
             host.redraw = true;
             return true;
         }
@@ -950,14 +943,12 @@ impl App for Composer {
         if let PointerKind::Press { button: 273, .. } = event.kind {
             if self.vec_menu.is_some() {
                 self.vec_menu = None;
-                self.menu_sub.clear();
                 host.redraw = true;
                 return true;
             }
             if self.picker.is_none() && self.vec.contains(event.pos) {
                 let items = self.vec.context_items(event.pos);
-                self.vec_menu = Some((event.pos, items));
-                self.menu_sub.clear();
+                self.vec_menu = Some(PopMenu::new(event.pos, items));
                 host.redraw = true;
                 return true;
             }
@@ -1119,6 +1110,7 @@ impl App for Composer {
             self.outline = None;
             self.live_all_due = Some(std::time::Instant::now());
         }
+        chrome::resize_borders(ui, host, size);
         let [w, h] = size;
         self.win = [0.0, 0.0, w, h];
         // (a question is being asked: what is under it hears nothing)
@@ -1126,13 +1118,11 @@ impl App for Composer {
         if self.backdrop == 3 {
             self.ensure_wall();
         }
-        ui.fill([0.0, 0.0, w, h], 0.0, page_color(ui), 1.0);
-        if self.photo() {
-            self.paint_wall(ui, false, None);
-        }
-        // the shell shows the menus when it can; else they are along the top of this window
-        let top = if host.menu_bar { 0.0 } else { MENU_H };
-        let body_h = h - BAR_H - top;
+        // the sheet right of the sidebar, a shade deeper under the settings
+        let (sheet, solid) = design::paper(ui);
+        ui.fill([LEFT_W, 0.0, w - LEFT_W, h], 0.0, sheet, solid);
+        ui.fill([w - RIGHT_W, 0.0, RIGHT_W, h], 0.0, ui.ink, if ui.dark { 0.0 } else { 0.035 });
+        ui.fill([w - RIGHT_W, TOP_H, 1.0, h - TOP_H], 0.0, ui.ink, 0.08);
         self.spin(host);
         self.poll();
         // the document as it was when this press began, for Undo
@@ -1143,7 +1133,8 @@ impl App for Composer {
         let panel = self.picker_rect(size);
         let (mouse, click, scroll) = (ui.mouse, ui.click, ui.scroll);
         // an open menu takes the clicks: what is under it waits
-        let menu_modal = self.menu_open.is_some() || self.vec_menu.is_some();
+        let held = self.vec_menu.is_some().then(|| popmenu::shield(ui));
+        let menu_modal = held.is_some();
         let glass_rect = self.glass_panel.then(|| self.glass_rect(self.win));
         let over_glass = glass_rect.is_some_and(|g| inside(mouse, g)) || self.glass_grab.is_some();
         let over_picker = panel.is_some_and(|p| inside(mouse, p)) || menu_modal || over_glass;
@@ -1162,13 +1153,11 @@ impl App for Composer {
         block(ui, over_picker || pick_mode);
         // (the frame is chosen first: the layers wait)
         block(ui, over_picker || pick_mode || self.crop.is_some());
-        self.draw_left(ui, [0.0, top, LEFT_W, body_h]);
+        self.draw_left(ui, [8.0, 8.0, LEFT_W - 16.0, h - 16.0]);
         block(ui, over_picker || pick_mode);
         {
             // the settings of the layer, or of the shapes drawn in it: one panel, two tabs
-            let right = [w - RIGHT_W, top, RIGHT_W, body_h];
-            self.panel_bg(ui, right);
-            ui.fill([right[0], right[1], 1.0, right[3]], 0.0, ui.ink, 0.09);
+            let right = [w - RIGHT_W, TOP_H, RIGHT_W, h - TOP_H];
             let layer_picked = matches!(self.sel, Some(Sel::Node(id)) if self.doc.as_ref().and_then(|d| d.find(id)).is_some_and(|n| matches!(n.kind, Kind::Layer(_))));
             let tabs = (layer_picked || self.drawing()) && self.crop.is_none();
             let below = if tabs { [right[0], right[1] + 44.0, right[2], right[3] - 44.0] } else { right };
@@ -1191,27 +1180,21 @@ impl App for Composer {
             }
         }
         block(ui, over_picker);
-        self.draw_stage(ui, [LEFT_W, top, w - LEFT_W - RIGHT_W, body_h]);
+        self.draw_stage(ui, [LEFT_W, TOP_H, w - LEFT_W - RIGHT_W, h - TOP_H]);
         block(ui, over_picker || pick_mode);
-        self.draw_bar(ui, [0.0, top + body_h, w, BAR_H]);
+        let used = self.draw_header(ui, [LEFT_W, 0.0, w - LEFT_W, TOP_H], host);
+        self.draw_note(ui, host);
         block(ui, false);
         if self.glass_panel {
-            // while a menu is open the window is only drawn: it takes nothing
-            let (m, c) = (ui.mouse, ui.click);
-            if menu_modal {
-                ui.mouse = [-1000.0; 2];
-                ui.click = false;
-            }
             self.draw_glass_panel(ui);
-            ui.mouse = m;
-            ui.click = c;
         }
-        if !host.menu_bar {
-            self.draw_menu_strip(ui, w, host);
-        }
-        self.draw_vec_menu(ui, w, host);
         if let Some(panel) = self.picker_rect(size) {
             self.draw_picker(ui, panel, host);
+        }
+        // the window's own buttons, and the bare part of the top row that carries it about
+        chrome::integrated(ui, host, size, TOP_H, used || over_picker || pick_mode);
+        if let Some(held) = held {
+            self.draw_vec_menu(ui, held, size, host);
         }
         // a press that changed the document is one step of history
         if !ui.held && self.spinning.is_none() {
@@ -1273,5 +1256,5 @@ fn main() {
         composer.vec.demo();
         composer.vec_flush();
     }
-    app::run(Config::new("Sommerso", "sommerso").size(1280, 700).min_size(1240, 600), composer);
+    app::run(Config::new("Sommerso", "sommerso").size(1280, 760).min_size(1240, 600).decorations(Decorations::Client), composer);
 }

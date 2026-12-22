@@ -6,17 +6,17 @@ use chebrium::ui::Field;
 
 impl Composer {
     pub(super) fn draw_left(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {
-        let ink = ui.ink;
-        self.panel_bg(ui, area);
-        ui.fill([area[0] + area[2] - 1.0, area[1], 1.0, area[3]], 0.0, ink, 0.09);
+        ui.card(area, 18.0);
+        // (the window's buttons may stand over the top of it)
+        let below = [area[0], TOP_H + 40.0, area[2], area[1] + area[3] - TOP_H - 40.0];
         let mut tab = self.left_tab;
-        if ui.segmented([area[0] + 14.0, area[1] + 14.0, area[2] - 28.0, 30.0], &["Layers", "Icons"], &mut tab) {
+        if ui.segmented([area[0] + 10.0, TOP_H, area[2] - 20.0, 30.0], &["Layers", "Icons"], &mut tab) {
             self.left_tab = tab;
         }
         if self.left_tab == 0 {
-            self.draw_tree(ui, [area[0], area[1] + 54.0, area[2] - 1.0, area[3] - 54.0]);
+            self.draw_tree(ui, below);
         } else {
-            self.draw_apps(ui, [area[0], area[1] + 54.0, area[2] - 1.0, area[3] - 54.0]);
+            self.draw_apps(ui, below);
         }
     }
 
@@ -102,11 +102,7 @@ impl Composer {
             let r = [list[0] + 6.0, view.y(4.0 + k as f32 * H), list[2] - 12.0, H - 2.0];
             let on = current.as_deref().is_some_and(|c| c == icon || (!saved.contains(&icon) && links.iter().any(|l| l.canonical(&icon) == c)));
             let hov = view.hit(ui, r);
-            if on {
-                ui.fill(r, 10.0, accent, 0.20);
-            } else if hov {
-                ui.fill(r, 10.0, ink, 0.06);
-            }
+            widgets::list_row(ui, r, ui.corner(10.0), 0x5033_1000_0000 + i as u64, hov, on);
             if let Some(pic) = self.source_pic(&icon) {
                 ui.picture([r[0] + 8.0, r[1] + 5.0, 32.0, 32.0], &pic, [0.0, 0.0, 64.0, 64.0], 1.0);
             }
@@ -196,11 +192,7 @@ impl Composer {
             }
             let on = (self.sel == Some(Sel::Node(row.id)) && self.inner_of(row.id) == row.inner) || (row.inner.is_none() && self.also.contains(&row.id));
             let hov = view.hit(ui, r);
-            if on {
-                ui.fill(r, 8.0, accent, 0.22);
-            } else if hov {
-                ui.fill(r, 8.0, ink, 0.06);
-            }
+            widgets::list_row(ui, r, ui.corner(10.0), 0x5033_2000_0000 + ((row.id as u64) << 8) + row.inner.map_or(0, |i| i as u64 + 1), hov, on);
             let x0 = r[0] + 6.0 + row.depth as f32 * 16.0;
             let dim = if row.shown { 1.0 } else { 0.4 };
             let chev = [x0 - 2.0, r[1], 18.0, r[3]];
@@ -247,11 +239,7 @@ impl Composer {
         if r[1] + r[3] >= list[1] && r[1] <= list[1] + list[3] {
             let on = self.sel == Some(Sel::Background);
             let hov = view.hit(ui, r);
-            if on {
-                ui.fill(r, 8.0, accent, 0.22);
-            } else if hov {
-                ui.fill(r, 8.0, ink, 0.06);
-            }
+            widgets::list_row(ui, r, ui.corner(10.0), 0x5033_0000_0001, hov, on);
             ui.glyph(r[0] + 18.0, r[1] + r[3] / 2.0, 15.0, "layers", ink, 0.7);
             ui.text(r[0] + 40.0, r[1] + 19.0, "Background", 12.5, false, ink, 0.92, Align::Left);
             if ui.click && hov {

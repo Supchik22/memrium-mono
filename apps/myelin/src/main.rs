@@ -132,16 +132,6 @@ enum Ask {
     Recording,
 }
 
-/// The sheet under the list and the note: the theme's own window colour, else a soft grey of the accent by day and a
-/// shade over the glass by night.
-pub fn paper(ui: &Ui<'_>) -> ([f32; 3], f32) {
-    match &ui.style_rules().window_bg {
-        Some(c) => (ui.style_colour(c).0, if ui.dark { 0.6 } else { 0.86 }),
-        None if ui.dark => ([0.0; 3], 0.32),
-        None => (design::Tonal::new(ui.accent, false).container, 0.86),
-    }
-}
-
 /// A row of the list of notes: a day's header or a note (an index into the store).
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
@@ -1697,7 +1687,7 @@ impl Notes {
         let list_w = if after > 860.0 { 300.0 } else { (after * 0.36).clamp(210.0, 300.0) };
         // the sheet of paper right of the sidebar
         // the list is a shade deeper than the note
-        let (sheet, solid) = paper(ui);
+        let (sheet, solid) = design::paper(ui);
         ui.fill([side, 0.0, w - side, h], 0.0, sheet, solid);
         ui.fill([side, 0.0, list_w, h], 0.0, ink, if dark { 0.0 } else { 0.035 });
         ui.fill([side + list_w, TOP_H, 1.0, h - TOP_H], 0.0, ink, 0.08);

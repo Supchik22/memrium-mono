@@ -42,12 +42,22 @@ impl Rig {
     }
 
     fn frame(&mut self) {
-        let mut buf = vec![0u8; W * H * 4];
-        let mut canvas = Canvas::new(&mut buf, W, H);
-        let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx);
+        // (a picture asked for is drawn as on a sharp screen)
+        let k = if std::env::var_os("TMP_SHOT").is_some() { 2.5 } else { 1.0 };
+        let (bw, bh) = ((W as f32 * k) as usize, (H as f32 * k) as usize);
+        let mut buf = vec![0u8; bw * bh * 4];
+        let mut canvas = Canvas::new(&mut buf, bw, bh);
+        let mut painter = SoftDraw::new(&mut canvas, &mut self.gfx).scaled(k);
         let dt = self.state.begin_frame();
         let mut ui = Ui::new(&mut painter, &mut self.state, Style::new(std::env::var_os("TMP_LIGHT").is_none(), [0.23, 0.55, 1.0]), dt);
+        // (as the runtime does it: the window's own ground, and the open menu of the header over the program)
+        let ground = if ui.dark { [0.13, 0.13, 0.14] } else { [0.97, 0.98, 1.0] };
+        ui.fill([0.0, 0.0, W as f32, H as f32], 0.0, ground, 1.0);
+        let held = chrome::strip_begin(&mut ui, &mut self.host);
         self.app.draw(&mut ui, [W as f32, H as f32], &mut self.host);
+        if let Some(id) = chrome::strip_end(&mut ui, &mut self.host, held, [W as f32, H as f32]) {
+            self.app.menu_action(id, &mut self.host);
+        }
         let seen = ui.edit_seen;
         self.state.end_frame(seen);
         if let Ok(path) = std::env::var("TMP_SHOT") {
@@ -55,7 +65,7 @@ impl Rig {
             for px in rgba.chunks_exact_mut(4) {
                 px.swap(0, 2);
             }
-            image::save_buffer(path, &rgba, W as u32, H as u32, image::ColorType::Rgba8).unwrap();
+            image::save_buffer(path, &rgba, bw as u32, bh as u32, image::ColorType::Rgba8).unwrap();
         }
     }
 
@@ -131,7 +141,7 @@ fn glass_and_opacity_change_the_picture_and_undo_brings_it_back() {
     let p = r.center_of_row(0);
     r.click(p);
     let count = r.app.doc.as_ref().unwrap().layers().len();
-    r.click([130.0, 614.0]);
+    r.click([130.0, 666.0]);
     assert_eq!(r.app.doc.as_ref().unwrap().layers().len(), count - 1, "Delete removed a layer");
     assert!(r.key(Keysym::z, "z", true), "Ctrl+Z is taken");
     assert_eq!(r.app.doc.as_ref().unwrap().layers().len(), count, "Undo brought it back");
@@ -386,7 +396,7 @@ fn shift_and_ctrl_pick_several_layers_that_then_move_and_go_together() {
     assert_eq!(r.app.props_of(ids[1]).unwrap().offset[0], 0.0, "the one left out stayed");
     // Delete takes them all
     let count = r.app.doc.as_ref().unwrap().layers().len();
-    r.click([130.0, 614.0]);
+    r.click([130.0, 666.0]);
     assert_eq!(r.app.doc.as_ref().unwrap().layers().len(), count - 2);
     assert!(r.app.picked().is_empty());
 }
@@ -806,46 +816,28 @@ fn without_a_shell_the_menus_are_along_the_top_of_the_window() {
     let mut r = Rig::new();
     std::env::set_var("XDG_CONFIG_HOME", std::env::temp_dir().join(format!("memrium-icons-cfg2-{}", std::process::id())));
     assert!(!r.host.menu_bar);
-    // the Glass title is the third one
-    let glass_x = {
-        let mut x = 8.0;
-        let mut at = 0.0;
-        let mut gfx_ui = r.app.bar_menus();
-        let _ = &mut gfx_ui;
-        for (i, m) in r.app.bar_menus().iter().enumerate() {
-            let w = m.title.chars().count() as f32 * 7.5 + 22.0;
-            if i == 2 {
-                at = x + w / 2.0;
-            }
-            x += w + 2.0;
-        }
-        at
-    };
-    r.click([glass_x, 15.0]);
-    assert_eq!(r.app.menu_open, Some(2), "a press on the title opens the menu");
-    // a picture of the open menu with a submenu, when asked for
+    r.frame();
+    let glass = r.app.bar_menus().iter().position(|m| m.title == "Glass").unwrap();
+    let title = r.host.strip.rects[glass];
+    r.click([title[0] + title[2] / 2.0, title[1] + title[3] / 2.0]);
+    assert_eq!(r.host.strip.open, Some(glass), "a press on the title opens the menu");
+    // a picture of the open menu, when asked for
     if let Ok(path) = std::env::var("MENU_SHOT") {
-        r.state.pointer_move([glass_x, 30.0 + 6.0 + 5.0 * 26.0 + 9.0 + 13.0 + 26.0]);
-        r.frame();
+        (0..20).for_each(|_| r.frame());
         std::env::set_var("TMP_SHOT", path);
         r.frame();
         std::env::remove_var("TMP_SHOT");
     }
-    // the first row of the Glass menu is the preset "Liquid"; "Frosted" is the second
-    r.state.pointer_move([glass_x, 30.0 + 6.0 + 26.0 + 13.0]);
-    r.frame();
+    // the second row of the Glass menu is the preset "Frosted"
     let before = r.app.tune;
-    r.state.pointer_down([glass_x, 30.0 + 6.0 + 26.0 + 13.0]);
+    let pop = r.host.strip.pop.as_mut().unwrap();
+    pop.key(Key::Down);
+    pop.key(Key::Down);
+    pop.key(Key::Enter);
     r.frame();
-    r.state.pointer_up();
-    r.frame();
-    assert!(r.app.menu_open.is_none(), "and a choice closes it");
+    assert!(r.host.strip.pop.is_none(), "and a choice closes it");
     assert_ne!(r.app.tune, before, "after applying the preset");
     assert_eq!(r.app.tune, GLASS_PRESETS[1].1);
-    // Escape closes an open menu
-    r.click([glass_x, 15.0]);
-    assert!(r.key(Keysym::Escape, "", false));
-    assert!(r.app.menu_open.is_none());
 }
 
 #[test]
@@ -1014,7 +1006,7 @@ fn right_click_opens_the_menu_and_the_effects_and_clipboard_work() {
     let evt = PointerEvt { pos: at, kind: PointerKind::Press { button: 273, serial: 0 } };
     assert!(r.app.raw_pointer(&evt, &Modifiers::default(), &mut r.host));
     r.frame();
-    let items = r.app.vec_menu.as_ref().expect("a menu").1.clone();
+    let items = r.app.vec_menu.as_ref().expect("a menu").items.clone();
     assert!(items.iter().any(|i| i.label == "Effects"), "a shape has Effects");
     r.app.vec.menu_action(1039);
     r.app.vec.menu_action(1020);
@@ -1189,7 +1181,7 @@ fn what_a_page_changes_reaches_the_document() {
     // (with the mouse, on the first choice of "Paint")
     r.app.insp_scroll = 0.0;
     r.frame();
-    r.click([1105.0, 222.0]);
+    r.click([1105.0, 244.0]);
     r.frame();
     let p = r.app.props_of(id).unwrap();
     assert!(p.gradient.is_none() && p.fill.is_none());
@@ -1232,6 +1224,7 @@ fn pictures_of_the_pages() {
     shot(&mut r, "clear");
     r.app.look = Appearance::Default;
     r.app.sel = Some(Sel::Background);
+    r.app.backdrop = 3;
     shot(&mut r, "plate");
     r.app.bar_action(700, &mut Host::default());
     r.app.spray.on = true;

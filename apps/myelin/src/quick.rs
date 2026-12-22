@@ -103,7 +103,7 @@ impl App for Quick {
         chrome::resize_borders(ui, host, size);
         let [w, h] = size;
         let ink = ui.ink;
-        let (sheet, solid) = crate::paper(ui);
+        let (sheet, solid) = chebrium::design::paper(ui);
         ui.fill([0.0, 0.0, w, h], 0.0, sheet, solid);
         let mut top = chrome::titlebar(ui, host, w, "Quick Note");
         let _ = self.pics.poll();

@@ -70,14 +70,15 @@ impl Composer {
     }
 
     fn draw_on_stage(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {
-        let stage = [area[0] + 16.0, area[1] + 16.0, area[2] - 32.0, area[3] - 32.0];
+        let stage = [area[0], area[1], area[2] - 8.0, area[3] - 8.0];
+        self.stage = stage;
+        let round = ui.corner(18.0);
         match self.backdrop {
-            0 => ui.grad(stage, 18.0, [0.0, 0.0, 0.0], [0.045, 0.045, 0.06], 1.0),
-            1 => ui.grad(stage, 18.0, [0.97, 0.97, 0.985], [0.84, 0.86, 0.91], 1.0),
-            2 => ui.grad(stage, 18.0, [0.95, 0.45, 0.35], [0.30, 0.25, 0.65], 1.0),
-            // the photo lies under the whole window already
-            _ if self.photo() => {}
-            _ => ui.grad(stage, 18.0, [0.0, 0.0, 0.0], [0.045, 0.045, 0.06], 1.0),
+            0 => ui.grad(stage, round, [0.0, 0.0, 0.0], [0.045, 0.045, 0.06], 1.0),
+            1 => ui.grad(stage, round, [0.97, 0.97, 0.985], [0.84, 0.86, 0.91], 1.0),
+            2 => ui.grad(stage, round, [0.95, 0.45, 0.35], [0.30, 0.25, 0.65], 1.0),
+            _ if self.photo() => self.paint_wall(ui, round),
+            _ => ui.grad(stage, round, [0.0, 0.0, 0.0], [0.045, 0.045, 0.06], 1.0),
         }
         let light = self.backdrop == 1;
         let sc = if light { [0.1, 0.1, 0.12] } else { [1.0, 1.0, 1.0] };
@@ -85,6 +86,12 @@ impl Composer {
         // the looks (the system's styles, each light or dark), history and the backdrop
         let (mut style, dark) = self.look.parts();
         let mut mode = if dark { 1 } else { 0 };
+        // (what lies on the photo has a bed: the looks, the light, the ground, the wallpaper's name and the row at the bottom)
+        let (left, right, low) = (stage[0] + 14.0, stage[0] + stage[2] - 14.0, stage[1] + stage[3] - 42.0);
+        for r in [[left, stage[1] + 14.0, 204.0, 28.0], [stage[0] + 226.0, stage[1] + 14.0, 116.0, 28.0], [stage[0] + 354.0, stage[1] + 14.0, 76.0, 28.0], [right - 78.0, stage[1] + 14.0, 78.0, 28.0], [right - 226.0, stage[1] + 48.0, 226.0, 24.0], [left, low, 130.0, 28.0], [stage[0] + stage[2] / 2.0 - 100.0, low, 200.0, 28.0], [right - 136.0, low, 136.0, 28.0]] {
+            let round = ui.corner(r[3] / 2.0);
+            self.stage_bed(ui, r, round);
+        }
         let mut changed = ui.segmented([stage[0] + 14.0, stage[1] + 14.0, 204.0, 28.0], &["Default", "Clear", "Tinted"], &mut style);
         changed |= ui.segmented([stage[0] + 226.0, stage[1] + 14.0, 116.0, 28.0], &["Light", "Dark"], &mut mode);
         if changed {
@@ -92,25 +99,7 @@ impl Composer {
             self.by_icon = false;
             self.outline = None;
         }
-        let mut x = stage[0] + 350.0;
-        for (glyph, undo) in [("undo-2", true), ("redo-2", false)] {
-            let on = if undo { !self.undo.is_empty() } else { !self.redo.is_empty() };
-            let r = [x, stage[1] + 14.0, 30.0, 28.0];
-            let hov = on && ui.hit(r);
-            ui.fill(r, 8.0, sc, if hov { 0.22 } else { 0.1 });
-            ui.glyph(r[0] + 15.0, r[1] + 14.0, 15.0, glyph, sc, if on { 0.9 } else { 0.3 });
-            if hov {
-                ui.want_cursor(Cursor::Pointer);
-                if ui.click {
-                    if undo {
-                        self.undo_step();
-                    } else {
-                        self.redo_step();
-                    }
-                }
-            }
-            x += 36.0;
-        }
+        let x = stage[0] + 350.0;
         // where the light comes from
         {
             let r = [x + 4.0, stage[1] + 14.0, 28.0, 28.0];
@@ -252,6 +241,7 @@ impl Composer {
             }
         }
         self.vec.status.clear();
+        self.stage_bed(ui, [stage[0] + 14.0, stage[1] + 56.0, 48.0, vector::Tool::ALL.len() as f32 * 40.0 + 26.0], 16.0);
         self.vec.toolbox(ui, stage[0] + 14.0, stage[1] + 56.0);
         self.spray_button(ui, [stage[0] + 70.0, stage[1] + 80.0, 48.0, 44.0]);
         if self.spraying().is_some() {
@@ -266,6 +256,8 @@ impl Composer {
             let status = fit(ui, &status, 12.0, false, stage[2] - 250.0);
             // (above the ruler when there is one)
             let up = if self.vec.rulers && self.drawing() { 57.0 } else { 66.0 };
+            let tw = ui.measure_raw(&status, 12.0, false);
+            self.stage_bed(ui, [stage[0] + 66.0, stage[1] + up - 14.0, tw + 14.0, 19.0], 7.0);
             ui.text_raw(stage[0] + 72.0, stage[1] + up, &status, 12.0, false, sc, 0.65, Align::Left);
         }
         if let Some(sh) = self.shown.as_ref().filter(|_| !self.is_picture()) {
@@ -309,7 +301,7 @@ impl Composer {
     /// What the photo shows at `rect` of the window, as a picture of `n` pixels: the glass is drawn over it.
     pub(super) fn crop_behind(&self, rect: [f32; 4], n: u32) -> Option<Arc<image::RgbaImage>> {
         let (Some((_, pic, aspect)), Some(img)) = (&self.wall_pic, &self.wall_img) else { return None };
-        let win = self.win;
+        let win = self.stage;
         let src = Self::wall_src(pic, *aspect, win);
         let k = src[2] / win[2];
         let at = [(src[0] + (rect[0] - win[0]) * k).round(), (src[1] + (rect[1] - win[1]) * k).round()];
@@ -345,7 +337,7 @@ impl Composer {
     /// What is under the icon on the stage. Without the photo (or when the icon is not on the stage) there is none and the
     /// glass has nothing to show.
     pub(super) fn update_backdrop(&mut self, rect: [f32; 4]) {
-        let key = (self.backdrop_img_wall(), Self::rect_key(self.win), Self::rect_key(rect));
+        let key = (self.backdrop_img_wall(), Self::rect_key(self.stage), Self::rect_key(rect));
         if !self.photo() || self.view != 0 {
             if self.behind.take().is_some() {
                 self.version += 1;
@@ -365,7 +357,7 @@ impl Composer {
 
     /// What is under each of the six looks of the overview.
     pub(super) fn update_grid_behind(&mut self, cells: &[[f32; 4]]) {
-        let key = (self.backdrop_img_wall(), Self::rect_key(self.win), Self::rect_key(cells[0]));
+        let key = (self.backdrop_img_wall(), Self::rect_key(self.stage), Self::rect_key(cells[0]));
         if !self.photo() {
             if self.grid_behind.take().is_some() {
                 self.version += 1;
@@ -385,7 +377,7 @@ impl Composer {
         self.wall_pic.as_ref().map_or(usize::MAX, |w| w.0)
     }
 
-    /// The wallpaper picked, loaded (with its blurred copy for the panels) when first wanted and when another is picked.
+    /// The wallpaper picked, loaded when first wanted and when another is picked.
     pub(super) fn ensure_wall(&mut self) {
         if self.walls.is_empty() {
             self.walls = wallpapers::scan();
@@ -403,39 +395,45 @@ impl Composer {
         if self.wall_pic.as_ref().map(|w| w.0) != Some(self.wall) {
             let img = wallpapers::load(&self.walls[self.wall].1, 1600);
             self.wall_pic = img.as_ref().map(|i| (self.wall, Arc::new(Pic::from_rgba(i.width(), i.height(), i.as_raw())), i.width() as f32 / i.height() as f32));
-            self.wall_blur = img.as_ref().map(|i| {
-                // a few big soft pixels, scaled back up smoothly
-                let (w, h) = (i.width(), i.height());
-                let small = image::imageops::resize(i, 40, (40 * h / w).max(1), image::imageops::FilterType::Triangle);
-                let soft = image::imageops::resize(&small, 480, (480 * h / w).max(1), image::imageops::FilterType::CatmullRom);
-                (self.wall, Arc::new(Pic::from_rgba(soft.width(), soft.height(), soft.as_raw())))
-            });
             self.wall_img = img.map(Arc::new);
             self.backdrop_key = None;
             self.grid_key = None;
         }
     }
 
-    /// The photo is the background of the whole window.
+    /// A solid dark bed for controls that lie on the photo (on a plain stage they are read without one).
+    pub(super) fn stage_bed(&self, ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
+        if self.photo() {
+            ui.fill(r, radius, [0.10, 0.10, 0.11], 0.86);
+        }
+    }
+
+    /// The photo is the ground of the stage.
     pub(super) fn photo(&self) -> bool {
         self.backdrop == 3 && self.wall_pic.is_some()
     }
 
-    /// The wallpaper over the whole window, or its blurred copy within `clip` (what a panel of frosted glass shows).
-    pub(super) fn paint_wall(&self, ui: &mut Ui<'_>, blurred: bool, clip: Option<[f32; 4]>) {
-        let win = self.win;
-        let Some((_, pic, aspect)) = &self.wall_pic else { return };
-        let (pic, aspect) = match (blurred, &self.wall_blur) {
-            (true, Some((_, b))) => (b, *aspect),
-            _ => (pic, *aspect),
-        };
-        let src = Self::wall_src(pic, aspect, win);
-        if let Some(c) = clip {
-            ui.push_clip(c);
+    /// The wallpaper over the stage, its corners as round as the stage's (cut anew when the stage changes).
+    fn paint_wall(&mut self, ui: &mut Ui<'_>, round: f32) {
+        let stage = self.stage;
+        let (Some((at, pic, aspect)), Some(img)) = (&self.wall_pic, &self.wall_img) else { return };
+        let key = (*at, Self::rect_key([stage[2], stage[3], round, 0.0]));
+        if self.wall_stage.as_ref().map(|w| w.0) != Some(key) {
+            let src = Self::wall_src(pic, *aspect, stage);
+            let mut cut = image::imageops::crop_imm(&**img, src[0] as u32, src[1] as u32, (src[2] as u32).max(1), (src[3] as u32).max(1)).to_image();
+            let (w, h) = cut.dimensions();
+            let r = (round * w as f32 / stage[2]).min(w.min(h) as f32 / 2.0);
+            let n = r.ceil() as u32;
+            for (x, y) in (0..n).flat_map(|y| (0..n).map(move |x| (x, y))) {
+                let cover = (r + 0.5 - (r - x as f32 - 0.5).hypot(r - y as f32 - 0.5)).clamp(0.0, 1.0);
+                for p in [[x, y], [w - 1 - x, y], [x, h - 1 - y], [w - 1 - x, h - 1 - y]] {
+                    cut.get_pixel_mut(p[0], p[1])[3] = (cover * 255.0).round() as u8;
+                }
+            }
+            self.wall_stage = Some((key, Arc::new(Pic::from_rgba(w, h, cut.as_raw()))));
         }
-        ui.picture(win, pic, src, 1.0);
-        if clip.is_some() {
-            ui.pop_clip();
+        if let Some((_, cut)) = &self.wall_stage {
+            ui.picture(stage, cut, [0.0, 0.0, cut.w as f32, cut.h as f32], 1.0);
         }
     }
 
@@ -457,6 +455,8 @@ impl Composer {
         self.update_grid_behind(&cells.iter().map(|c| canvas.around(*c)).collect::<Vec<_>>());
         self.grid_rects.clear();
         let pics = self.grid.as_ref().map(|g| g.1.clone()).unwrap_or_default();
+        // (under the names only: a tile already carries the photo that is behind it)
+        self.stage_bed(ui, [x0 - 10.0, y + l + 5.0, total + 20.0, 19.0], 7.0);
         let mut chosen = None;
         for (k, look) in GRID_ORDER.iter().enumerate() {
             let r = cells[k];
@@ -543,6 +543,7 @@ impl Composer {
             return;
         }
         let ink = ui.ink;
+        self.stage_bed(ui, panel, 16.0);
         ui.fill(panel, 16.0, ink, 0.09);
         let r = [panel[0] + 4.0, panel[1] + 4.0, 40.0, 36.0];
         if vector::tool_button(ui, r, "droplets", self.spray.on) {

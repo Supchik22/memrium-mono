@@ -11,7 +11,7 @@ impl Composer {
         let pk = self.picker.as_ref()?;
         let (pw, ph) = (292.0, 326.0);
         let x = size[0] - RIGHT_W + 24.0;
-        let y = (pk.anchor_y + 20.0).min(size[1] - BAR_H - ph - 8.0).max(8.0);
+        let y = (pk.anchor_y + 20.0).min(size[1] - ph - 8.0).max(8.0);
         Some([x, y, pw, ph])
     }
 
