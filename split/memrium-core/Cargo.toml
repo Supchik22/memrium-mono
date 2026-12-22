@@ -10,7 +10,8 @@ repository = "https://github.com/Supchik22/memrium-core"
 # modules; programs use them directly. See docs/ARCHITECTURE.md.
 
 [dependencies]
-biformis = { path = "biformis" }
+# documents of layers and how they are drawn: the icons, their editor
+sommerso-engine = { path = "sommerso-engine" }
 chebrium = { git = "https://github.com/Supchik22/chebrium" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
@@ -20,10 +21,6 @@ serde_json = "1"
 libc = "0.2"
 # the drives (disks.rs): UDisks over the system bus
 zbus = "5"
-# the icon renderer on the graphics card (iconrender/gpu.rs)
-wgpu = { version = "25" }
-pollster = "0.4"
-bytemuck = { version = "1", features = ["derive"] }
 # the object cut-out and text recognition: tract always, onnxruntime when it is installed (found at run time)
 tract-onnx = "0.21"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "std", "api-22"] }

@@ -29,6 +29,9 @@ memrium-core        crates/biformis/              biformis/
 memrium-core        crates/biformis/Cargo.toml    biformis/Cargo.toml
 memrium-core        crates/quicklook/             quicklook/
 memrium-core        crates/quicklook/Cargo.toml   quicklook/Cargo.toml
+# (the engine of the picture editor)
+memrium-core        crates/sommerso-engine/             sommerso-engine/
+memrium-core        crates/sommerso-engine/Cargo.toml   sommerso-engine/Cargo.toml
 filter  memrium-core  quicklook/Cargo.toml  s#path = "../../core"#path = ".."#
 
 # one repository per program: apps/<name>/src becomes src/
@@ -108,6 +111,7 @@ crate  memrium-core      memrium-core
 crate  memrium-vision    memrium-core
 crate  memrium-markdown  chebrium
 crate  biformis          memrium-core
+crate  sommerso-engine   memrium-core
 crate  memrium-quicklook memrium-core
 crate  memrium-mapview   memrium-maps
 crate  plumule           memrium-web

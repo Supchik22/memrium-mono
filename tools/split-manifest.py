@@ -18,7 +18,7 @@ PATCH = '\n[patch.crates-io]\n' + ''.join(f'{c} = {{ git = "https://github.com/S
 SAME_REPOSITORY = {
     'memrium-web': ['memrium-web-core', 'plumule'],
     'chebrium': ['memrium-markdown'],
-    'memrium-core': ['biformis'],
+    'memrium-core': ['biformis', 'sommerso-engine'],
     'memrium-maps': ['memrium-mapview'],
 }
 

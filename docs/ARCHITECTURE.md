@@ -84,6 +84,7 @@ their own heavy dependencies.
 |---|---|---|
 | `chebrium/` | root member | the toolkit (≈30 modules: `app`, `ui`, `widgets`, `form`, `popmenu`, `appmenu`, `theme`, `soft`, `canvas`, `spring`, `anim`, `record`, `picture`, `text`, `lucide`, `mobile` …) |
 | `core/` | root member (`memrium-core`) | what programs share with the shell: apps and launching, file operations, MIME handlers, thumbnails, archives, menu entries, icon documents and their renderer, cut-out and OCR, wallpapers |
+| `crates/sommerso-engine/` | member (`sommerso-engine`) | the engine of Sommerso: documents of layers, their format, glass, 3D objects, SVG; no toolkit and nothing of the desktop. `memrium-core` re-exports it and adds the icon library and themes |
 | `shell/src/lib.rs` + `src/*.rs` | root (`memrium-de` lib) | the shell's library: theme, renderer, scene, widgets, settings, cursor, Fettle …; re-exports `memrium-core` (`memrium_de::apps` is `memrium_core::apps`) |
 | `shell/src/bin/memrium_compositor/` | root | the compositor binary: backends, protocol handlers, shell panels, D-Bus services |
 | `src/bin/memrium_<app>/` | root | one folder per program; each becomes its own public repository (section 8) |
@@ -232,7 +233,7 @@ by opening their own network connections. Formats: `LINK.md`, `MUSIC.md`, `web/W
 Dependencies point one way:
 
 ```
-chebrium  ◄──  memrium-core (core/)  ◄──  memrium-de lib (src/)  ◄──  memrium_compositor
+chebrium  ◄──  memrium-core (core/, over sommerso-engine)  ◄──  memrium-de lib (src/)  ◄──  memrium_compositor
     ▲                 ▲
     └──── programs ───┘
 link/core, music/core, web/core: no UI; used by the daemon, the programs and Android

@@ -2996,7 +2996,8 @@ impl Composer {
         if let Some(Sel::Node(id)) = self.sel {
             let stale = self.outline.as_ref().map_or(true, |(i, v, l, _)| *i != id || *v != self.version || *l != self.look);
             if stale {
-                let mask = self.drawer.silhouette(&doc, self.look, id, self.n());
+                let n = self.n();
+                let mask = self.drawer.silhouette(&doc, self.look, id, n);
                 self.sel_box = mask.as_ref().and_then(|m| {
                     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
                     for (x, y, p) in m.enumerate_pixels() {
@@ -3051,7 +3052,8 @@ impl Composer {
                 return;
             }
             let (x, y) = (ui.mouse[0] - rect[0], ui.mouse[1] - rect[1]);
-            match self.drawer.hit(&doc, self.look, self.n(), x, y) {
+            let n = self.n();
+            match self.drawer.hit(&doc, self.look, n, x, y) {
                 Some(id) => {
                     // a layer that is already picked keeps the company; Shift or Ctrl adds or takes out
                     let in_company = self.picked().contains(&id);

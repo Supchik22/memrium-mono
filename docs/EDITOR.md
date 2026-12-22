@@ -15,7 +15,7 @@ It was called Memrium Icons until then. Icons stay one of the things it does wel
 
 ## The format
 
-`.sommerso` (`core/src/sommerso.rs`): a ZIP archive, so that other programs and scripts can read it.
+`.sommerso` (`crates/sommerso-engine/src/sommerso.rs`): a ZIP archive, so that other programs and scripts can read it.
 
 ```
 mimetype           application/x-sommerso, first and not packed
@@ -32,7 +32,30 @@ difference. Library of 2026-12-22: 512 documents, all settings identical, 511 pi
 by 1 of 255. **The library itself is still `.memicon`**: an installed shell from before this change does not see `.sommerso` files, so
 it is moved only together with a new build. `icondoc::doc_path` prefers a `.sommerso` file where there is one.
 
+## The engine
+
+`crates/sommerso-engine` is all that opens, draws and writes a document without a window: the document model and its format, the
+glass, the 3D objects, SVG reading and editing, Apple's `.icon`. It uses neither Chebrium nor `memrium-core`. The aim is that another
+program can show **live** icons with it: drawn on that program's own graphics card, over what is really behind them.
+
+What stays outside: the icon library and the icon themes (`memrium-core`: `icondoc`, `iconrender`, which re-export the engine), the
+window and its tools (`apps/sommerso`), neural networks (`memrium-vision`; the engine gets a finished mask). A C library
+(`libsommer.so`) is not planned for now.
+
+1. The crate, moved as it was: done 2026-12-22. All 512 documents in six looks came out the same to the byte, on the card and on the
+   processor (`shell/examples/icon_sums.rs` before and after, then `diff`).
+2. No global state: tint, clear style, caches and the card belong to an engine object; settings are passed in, not read from
+   `~/.config/memrium` and the environment (`GlassTune::load`, `MEMRIUM_ICONS_CPU`). Until then `tint_from` and `card_only_when`
+   are where a program says these.
+3. Live drawing: on a `wgpu` device given by the program, into its texture, with its backdrop; only what changed is drawn again. A small
+   example window where the light follows the pointer.
+4. The vector model out of `apps/sommerso/src/vector.rs`, the interface stays there.
+5. Edits as operations with undo, instead of copies of the document.
+
 ## Order of work
+
+Steps 1 to 3 of the engine come before the canvas and the adjustments, which change its heart anyway.
+
 
 1. Name (Sommerso), format and converter: done. Left: moving the library, a preview in the file, a thumbnailer for other desktops.
 2. A canvas of any size (now it is a 512 square), rulers and guides in pixels, zoom and pan over the whole picture, crop.

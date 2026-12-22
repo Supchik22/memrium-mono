@@ -3306,8 +3306,6 @@ dependencies = [
 name = "memrium-core"
 version = "0.1.0"
 dependencies = [
- "biformis",
- "bytemuck",
  "bzip2",
  "chebrium",
  "flate2",
@@ -3316,15 +3314,14 @@ dependencies = [
  "libc",
  "md-5",
  "png 0.17.16",
- "pollster",
  "resvg",
  "roxmltree",
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "sommerso-engine",
  "tar",
  "toml 0.8.23",
- "wgpu",
  "xz2",
  "zbus",
  "zip",
@@ -5842,6 +5839,23 @@ dependencies = [
  "resvg",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "sommerso-engine"
+version = "0.1.0"
+dependencies = [
+ "biformis",
+ "bytemuck",
+ "flate2",
+ "image",
+ "pollster",
+ "resvg",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "zip",
 ]
 
 [[package]]
