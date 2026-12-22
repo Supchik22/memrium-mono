@@ -173,7 +173,7 @@ struct Shown {
 
 enum Msg {
     Progress(usize, usize),
-    Done(Result<usize, String>),
+    Done(Result<iconrender::Built, String>),
 }
 
 struct Build {
@@ -3375,7 +3375,7 @@ impl Composer {
                 }
             };
             let out = iconrender::theme_dir();
-            let result = iconrender::build_theme(&docs, SOURCE_THEME, &out, &|| flag.load(Ordering::Relaxed), &|d, t| wake(Msg::Progress(d, t)));
+            let result = iconrender::build_theme(&docs, SOURCE_THEME, &out, false, &|| flag.load(Ordering::Relaxed), &|d, t| wake(Msg::Progress(d, t)));
             wake(Msg::Done(result));
         });
         self.build = Some(Build { rx, cancel, done: 0, total });
@@ -4241,7 +4241,13 @@ impl App for Composer {
         if let Some(r) = finished {
             self.build = None;
             self.note = match r {
-                Ok(n) => format!("Done: {n} pictures in {}. Choose Memrium-Icons in Settings → Icons, with shape and plate set to None.", iconrender::theme_dir().display()),
+                Ok(b) if !b.failed.is_empty() => {
+                    let names: Vec<&str> = b.failed.iter().take(4).map(|f| f.0.as_str()).collect();
+                    let more = if b.failed.len() > names.len() { format!(" and {} more", b.failed.len() - names.len()) } else { String::new() };
+                    format!("Built, but {} could not be drawn: {}{more}. Their old pictures stay.", b.failed.len(), names.join(", "))
+                }
+                Ok(b) if !b.changed() => format!("Nothing has changed: all {} pictures are up to date.", b.pictures()),
+                Ok(b) => format!("Done: {} pictures drawn, {} were up to date, in {}. Choose Memrium-Icons in Settings → Icons, with shape and plate set to None.", b.drawn, b.kept, iconrender::theme_dir().display()),
                 Err(e) if e == "cancelled" => "Cancelled".into(),
                 Err(e) => format!("Could not build the theme: {e}"),
             };

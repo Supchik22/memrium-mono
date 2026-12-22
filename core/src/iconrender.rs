@@ -614,6 +614,8 @@ pub struct Renderer {
     object: bool,
     /// the colours found of icons: by all that the layers of a document are
     colours: HashMap<u64, [f32; 3]>,
+    /// draw a theme's pictures again even where they are there already, drawn from the very same (`write_pages`)
+    redraw: bool,
     /// the sizes a theme is written in now, when not all of them (`theme_size_steps`)
     sizes: Option<&'static [u32]>,
     /// the SVGs of layers as they were read (None: not an SVG that can be drawn)
@@ -2372,7 +2374,114 @@ fn write_index(out: &std::path::Path, source: &str) -> Result<(), String> {
     let dirs = each().map(|(c, s)| format!("{s}x{s}/{}", c.dir())).collect::<Vec<_>>().join(",");
     let sections: String = each().map(|(c, s)| format!("[{s}x{s}/{}]\nContext={}\nSize={s}\nType=Fixed\n\n", c.dir(), c.theme_context())).collect();
     let index = format!("[Icon Theme]\nName={name}\nComment=Application icons made with Memrium Icons\nInherits={source},hicolor\n\nDirectories={dirs}\n\n{sections}");
-    std::fs::write(out.join("index.theme"), index).map_err(|e| e.to_string())
+    let path = out.join("index.theme");
+    if std::fs::read(&path).is_ok_and(|have| have == index.as_bytes()) {
+        return Ok(());
+    }
+    put_file(&path, index.as_bytes())
+}
+
+/// The end of the name of a file that is still being written (left behind only by a program that was killed: `prune` clears
+/// them away).
+const PART: &str = ".part";
+
+/// A name beside `path` for what will take its place, this thread's alone.
+fn part_of(path: &std::path::Path) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string());
+    path.with_file_name(format!(".{name}.{}-{}{PART}", std::process::id(), NEXT.fetch_add(1, Relaxed)))
+}
+
+/// Put what is at `part` in the place of `path` in one step: a program that reads the theme meanwhile sees the old one or
+/// the new one, never a half or nothing.
+fn swap_in(part: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
+    std::fs::rename(part, path).map_err(|e| {
+        let _ = std::fs::remove_file(part);
+        format!("{}: {e}", path.display())
+    })
+}
+
+/// Write a file of a theme in one step (see `swap_in`). A link of that name is replaced, not written through.
+fn put_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let part = part_of(path);
+    std::fs::write(&part, bytes).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("{}: {e}", path.display())
+    })?;
+    swap_in(&part, path)
+}
+
+/// The right to write into the themes, held by one build at a time, whatever program it runs in (the editor, the shell
+/// drawing the tinted looks in a new accent): let go when dropped, or when the program ends.
+struct ThemeLock(#[allow(dead_code)] std::fs::File);
+
+/// Wait for the right to write into the themes next to `out`; an error when `cancel` says so first.
+fn lock_themes(out: &std::path::Path, cancel: &dyn Fn() -> bool) -> Result<ThemeLock, String> {
+    use std::os::fd::AsRawFd;
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let path = out.join(".lock");
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    loop {
+        // SAFETY: the descriptor is the open file's
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(ThemeLock(file));
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EWOULDBLOCK) | Some(libc::EINTR) => {}
+            // (a file system without locks: go on without)
+            _ => return Ok(ThemeLock(file)),
+        }
+        if cancel() {
+            return Err("cancelled".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+/// What a build did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Built {
+    /// the pictures drawn now, and those that were there already, drawn from the very same
+    pub drawn: usize,
+    pub kept: usize,
+    /// links made or turned, and files of icons that are gone removed
+    pub links: usize,
+    pub removed: usize,
+    /// the icons that could not be drawn, and why: their old pictures stay
+    pub failed: Vec<(String, String)>,
+}
+
+impl Built {
+    pub fn pictures(&self) -> usize {
+        self.drawn + self.kept
+    }
+
+    /// Whether anything in the themes is not as it was.
+    pub fn changed(&self) -> bool {
+        self.drawn + self.links + self.removed > 0
+    }
+
+    fn add(&mut self, o: Built) {
+        self.drawn += o.drawn;
+        self.kept += o.kept;
+        self.links += o.links;
+        self.removed += o.removed;
+        self.failed.extend(o.failed);
+    }
+}
+
+/// Tell the programs that the themes changed: the shell by the marker, and the others (GTK, Qt) by the time of each theme's
+/// own folder, which is all that they look at (the icon theme specification).
+fn announce() {
+    let now = std::time::SystemTime::now();
+    for dir in theme_dirs().into_iter().flat_map(|d| [live_dir(&d), d]) {
+        if let Ok(f) = std::fs::File::open(&dir) {
+            let _ = f.set_modified(now);
+        }
+    }
+    touch_marker();
 }
 
 /// The end of the name of the theme that holds the clear looks without their plate (`Memrium-Icons-Clear-Light-Live`): the
@@ -2431,8 +2540,8 @@ fn pages_of(look: Appearance, look_out: &std::path::Path) -> Vec<Page> {
 
 /// One icon drawn in the looks `pages`, written into their theme folders in every size of the theme. Each size is drawn on
 /// its own pixels (a smaller copy shrunk from a big picture is soft: its edges fall between the pixels). A picture that is
-/// there already, drawn from the very same, is left as it is. Returns how many pictures there are now.
-fn write_pages(renderer: &mut Renderer, doc: &IconDoc, pages: &[Page]) -> Result<usize, String> {
+/// there already, drawn from the very same, is left as it is.
+fn write_pages(renderer: &mut Renderer, doc: &IconDoc, pages: &[Page]) -> Result<Built, String> {
     let plain = {
         let mut d = doc.clone();
         d.name.clear();
@@ -2440,7 +2549,7 @@ fn write_pages(renderer: &mut Renderer, doc: &IconDoc, pages: &[Page]) -> Result
     };
     let own = hash_of(&[&|h| plain.hash(h), &|h| code_mark().hash(h), &|h| format!("{:?}", renderer.tune).hash(h), &|h| (renderer.flat, SHARP_TINT.load(std::sync::atomic::Ordering::Relaxed)).hash(h)]);
     let accent = renderer.tint();
-    let (mut wants, mut to, mut there) = (Vec::new(), Vec::new(), 0);
+    let (mut wants, mut to, mut built) = (Vec::new(), Vec::new(), Built::default());
     for page in pages {
         let by_icon = page.out.file_name().is_some_and(|n| n.to_string_lossy().ends_with(ICON_TINT_SUFFIX));
         let tint = by_icon.then(|| renderer.icon_colour(doc));
@@ -2449,11 +2558,9 @@ fn write_pages(renderer: &mut Renderer, doc: &IconDoc, pages: &[Page]) -> Result
         for &n in renderer.sizes.unwrap_or(&THEME_SIZES) {
             let path = page.out.join(format!("{n}x{n}/{}/{}.png", doc.context.dir(), doc.name));
             let mark = hash_of(&[&|h| own.hash(h), &|h| (page.look.label(), page.bare, n, accent.map(|c| c.map(f32::to_bits))).hash(h)]);
-            there += 1;
-            // (an icon that was another name for one of the others is a link: written to, it would change the one it points to)
-            if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-                let _ = std::fs::remove_file(&path);
-            } else if marked(&path) == Some(mark) {
+            // (an icon that was another name for one of the others is a link: its mark is that one's)
+            if !renderer.redraw && !path.is_symlink() && marked(&path) == Some(mark) {
+                built.kept += 1;
                 continue;
             }
             wants.push(Want { look: page.look, bare: page.bare, n, tint });
@@ -2464,9 +2571,10 @@ fn write_pages(renderer: &mut Renderer, doc: &IconDoc, pages: &[Page]) -> Result
         let mut png = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
         put_mark(&mut png, mark);
-        std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?;
+        put_file(&path, &png)?;
+        built.drawn += 1;
     }
-    Ok(there)
+    Ok(built)
 }
 
 /// What the pictures of a theme are drawn by: a hash of the renderer's own source, so that a renderer that was changed
@@ -2551,19 +2659,24 @@ fn split_aliases(docs: &[IconDoc]) -> (Vec<IconDoc>, Vec<Alias>) {
 }
 
 /// Make each alias a link, in the theme folder `dir`, to the picture it is another name for (the same folder, so the link is
-/// the bare file name and the theme can be moved).
-fn link_aliases(aliases: &[Alias], dir: &std::path::Path) {
+/// the bare file name and the theme can be moved). One that is right already is left alone. Returns how many were made.
+fn link_aliases(aliases: &[Alias], dir: &std::path::Path) -> usize {
+    let mut made = 0;
     for &size in &THEME_SIZES {
         for (alias, of, context) in aliases {
             let link = dir.join(format!("{size}x{size}/{}/{alias}.png", context.dir()));
-            if link.symlink_metadata().is_ok() {
-                let _ = std::fs::remove_file(&link);
+            let to = format!("{of}.png");
+            if std::fs::read_link(&link).is_ok_and(|have| have.as_os_str() == to.as_str()) {
+                continue;
             }
-            if let Err(e) = std::os::unix::fs::symlink(format!("{of}.png"), &link) {
-                eprintln!("[icons] linking {alias}: {e}");
+            let part = part_of(&link);
+            match std::os::unix::fs::symlink(&to, &part).map_err(|e| e.to_string()).and_then(|()| swap_in(&part, &link)) {
+                Ok(()) => made += 1,
+                Err(e) => eprintln!("[icons] linking {alias}: {e}"),
             }
         }
     }
+    made
 }
 
 /// An icon that is another name for a picture of the theme: (its name, the name of that picture, the folder of both).
@@ -2618,35 +2731,43 @@ fn prepare(out: &std::path::Path, source: &str) -> Result<(), String> {
 }
 
 /// Do `work` for every document on all the cores but one, each thread with a renderer of its own (on the processor only
-/// when `cpu`, in the sizes `sizes` only when some are given), and add up what it returns. `cancel` and `progress` are called
+/// when `cpu`, in the sizes `sizes` only when some are given), and add up what it returns. A document the renderer trips over
+/// is noted and the others go on; an error of `work` (the disk) ends it all. `cancel` and `progress` are called
 /// on this thread only, while the others draw.
-fn for_each_doc(docs: &[IconDoc], tune: GlassTune, cpu: bool, sizes: Option<&'static [u32]>, cancel: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize), work: impl Fn(&mut Renderer, &IconDoc) -> Result<usize, String> + Sync) -> Result<usize, String> {
+fn for_each_doc(docs: &[IconDoc], tune: GlassTune, cpu: bool, sizes: Option<&'static [u32]>, redraw: bool, cancel: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize), work: impl Fn(&mut Renderer, &IconDoc) -> Result<Built, String> + Sync) -> Result<Built, String> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).clamp(1, docs.len().max(1));
-    let (next, done, alive, written) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(threads), AtomicUsize::new(0));
+    let (next, done, alive) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(threads));
+    let built = std::sync::Mutex::new(Built::default());
+    // (the 3D objects first: they take the longest by far, and one begun last would be waited for alone)
+    let mut order: Vec<&IconDoc> = docs.iter().collect();
+    order.sort_by_key(|d| !d.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if crate::solid::Solid::is(&l.svg))));
     let stop = AtomicBool::new(false);
     let failed = std::sync::Mutex::new(None::<String>);
     let mut cancelled = false;
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                let mut renderer = Renderer::new();
-                renderer.tune = tune;
-                renderer.cpu = cpu;
-                renderer.share_card = true;
-                renderer.sizes = sizes;
+                let fresh = || Renderer { tune, cpu, sizes, redraw, share_card: true, ..Renderer::new() };
+                let mut renderer = fresh();
                 while !stop.load(Relaxed) {
                     let i = next.fetch_add(1, Relaxed);
-                    let Some(doc) = docs.get(i) else { break };
-                    let worked = work(&mut renderer, doc);
-                    renderer.forget_layers();
-                    match worked {
-                        Ok(n) => {
-                            written.fetch_add(n, Relaxed);
+                    let Some(&doc) = order.get(i) else { break };
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut renderer, doc))) {
+                        Ok(Ok(b)) => {
+                            renderer.forget_layers();
+                            built.lock().unwrap().add(b);
                         }
-                        Err(e) => {
+                        Ok(Err(e)) => {
                             failed.lock().unwrap().get_or_insert(e);
                             stop.store(true, Relaxed);
+                        }
+                        Err(why) => {
+                            let why = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "the renderer failed".into());
+                            eprintln!("[icons] {} could not be drawn: {why}", doc.name);
+                            built.lock().unwrap().failed.push((doc.name.clone(), why));
+                            // (whatever it was in the middle of is thrown away with it)
+                            renderer = fresh();
                         }
                     }
                     done.fetch_add(1, Relaxed);
@@ -2676,7 +2797,11 @@ fn for_each_doc(docs: &[IconDoc], tune: GlassTune, cpu: bool, sizes: Option<&'st
     }
     match failed.into_inner().unwrap() {
         Some(e) => Err(e),
-        None => Ok(written.into_inner()),
+        None => {
+            let mut built = built.into_inner().unwrap();
+            built.failed.sort();
+            Ok(built)
+        }
     }
 }
 
@@ -2700,8 +2825,9 @@ pub fn build_one(doc: &IconDoc, tune: GlassTune, source: &str, notify: bool) -> 
     let owned = |name: &str| crate::icondoc::doc_path(name).exists();
     let family: Vec<Alias> = if canon != doc.name && owned(canon) { Vec::new() } else { links.family(&doc.name).into_iter().filter(|n| *n != doc.name && !owned(n)).map(|n| (n.to_string(), doc.name.clone(), doc.context)).collect() };
     let family = &family;
+    let _lock = lock_themes(&theme_dir(), &|| false)?;
     // each look on a thread of its own
-    let results: Vec<Result<usize, String>> = std::thread::scope(|s| {
+    let results: Vec<Result<Built, String>> = std::thread::scope(|s| {
         let jobs: Vec<_> = THEME_LOOKS
             .iter()
             .map(|&(look, suffix)| {
@@ -2714,12 +2840,12 @@ pub fn build_one(doc: &IconDoc, tune: GlassTune, source: &str, notify: bool) -> 
                     if is_live_look(look) {
                         prepare(&live_dir(&out), &out.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string()))?;
                     }
-                    let written = write_pages(&mut renderer, doc, &pages_of(look, &out))?;
-                    link_aliases(family, &out);
+                    let mut built = write_pages(&mut renderer, doc, &pages_of(look, &out))?;
+                    built.links += link_aliases(family, &out);
                     if is_live_look(look) {
-                        link_aliases(family, &live_dir(&out));
+                        built.links += link_aliases(family, &live_dir(&out));
                     }
-                    Ok(written)
+                    Ok(built)
                 })
             })
             .collect();
@@ -2728,16 +2854,19 @@ pub fn build_one(doc: &IconDoc, tune: GlassTune, source: &str, notify: bool) -> 
     for r in results {
         r?;
     }
+    // (asked for after the last of several icons: any of them may be the one that changed)
     if notify {
-        touch_marker();
+        announce();
     }
     Ok(())
 }
 
 /// Write the icon themes: for each look a theme with a PNG of every size for each document, named after the icon it
 /// replaces. `out` is the theme of the default look; the others are next to it. The themes inherit `source`, so every icon
-/// without a document comes from there. Returns the number of pictures.
-pub fn build_theme(docs: &[IconDoc], source: &str, out: &std::path::Path, cancel: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize)) -> Result<usize, String> {
+/// without a document comes from there. What is there already and drawn from the very same stays, so a build that was cancelled
+/// goes on where it stopped; `redraw` draws everything anew (after the system's fonts changed, which nothing here can see).
+pub fn build_theme(docs: &[IconDoc], source: &str, out: &std::path::Path, redraw: bool, cancel: &dyn Fn() -> bool, progress: &dyn Fn(usize, usize)) -> Result<Built, String> {
+    let _lock = lock_themes(out, cancel)?;
     for (_, suffix) in THEME_LOOKS {
         prepare(&look_dir(out, suffix), source)?;
     }
@@ -2750,13 +2879,13 @@ pub fn build_theme(docs: &[IconDoc], source: &str, out: &std::path::Path, cancel
     let (unique, copies) = split_aliases(docs);
     let aliases = family_aliases(docs, &copies, &|c| pack_links(source, c));
     let pages: Vec<Page> = THEME_LOOKS.iter().flat_map(|&(look, suffix)| pages_of(look, &look_dir(out, suffix))).collect();
-    let written = for_each_doc(&unique, GlassTune::load(), false, None, cancel, progress, |renderer, doc| {
+    let mut built = for_each_doc(&unique, GlassTune::load(), false, None, redraw, cancel, progress, |renderer, doc| {
         write_pages(renderer, doc, &pages)
     })?;
     for (look, suffix) in THEME_LOOKS {
-        link_aliases(&aliases, &look_dir(out, suffix));
+        built.links += link_aliases(&aliases, &look_dir(out, suffix));
         if is_live_look(look) {
-            link_aliases(&aliases, &live_dir(&look_dir(out, suffix)));
+            built.links += link_aliases(&aliases, &live_dir(&look_dir(out, suffix)));
         }
         write_index(&look_dir(out, suffix), source)?;
         if is_live_look(look) {
@@ -2764,10 +2893,12 @@ pub fn build_theme(docs: &[IconDoc], source: &str, out: &std::path::Path, cancel
             write_index(&live_dir(&base), &base.file_name().map_or(String::new(), |n| n.to_string_lossy().to_string()))?;
         }
     }
-    prune(out, docs, &aliases);
+    built.removed = prune(out, docs, &aliases);
     stamp_tint(out, tint());
-    touch_marker();
-    Ok(written)
+    if built.changed() {
+        announce();
+    }
+    Ok(built)
 }
 
 /// The file in the theme of a tinted look that keeps the accent its pictures were drawn in.
@@ -2860,13 +2991,18 @@ pub fn set_clear(style: ClearStyle) {
         let (docs, copies) = split_aliases(&all);
         let aliases = family_aliases(&all, &copies, &|c| pack_links(SOURCE, c));
         let pages: Vec<Page> = THEME_LOOKS.iter().filter(|(look, _)| is_live_look(*look)).flat_map(|&(look, suffix)| pages_of(look, &look_dir(&out, suffix))).collect();
+        let _lock = match lock_themes(&out, &cancel) {
+            Ok(lock) => lock,
+            Err(_) if cancel() => return,
+            Err(e) => return eprintln!("[icons] redrawing the clear looks: {e}"),
+        };
         for page in pages.iter().filter(|p| p.bare) {
             if let Err(e) = prepare(&page.out, &page.out.file_name().map_or(String::new(), |n| n.to_string_lossy().trim_end_matches(LIVE_SUFFIX).to_string())) {
                 return eprintln!("[icons] redrawing the clear looks: {e}");
             }
         }
         for sizes in theme_size_steps() {
-            let done = for_each_doc(&docs, GlassTune::load(), true, Some(sizes), &cancel, &|_, _| {}, |renderer, doc| {
+            let done = for_each_doc(&docs, GlassTune::load(), true, Some(sizes), false, &cancel, &|_, _| {}, |renderer, doc| {
                 write_pages(renderer, doc, &pages)
             });
             match done {
@@ -2876,7 +3012,7 @@ pub fn set_clear(style: ClearStyle) {
                         link_aliases(&aliases, &look_dir(&out, suffix));
                         link_aliases(&aliases, &live_dir(&look_dir(&out, suffix)));
                     }
-                    touch_marker()
+                    announce()
                 }
                 Ok(_) => return,
                 Err(e) => return eprintln!("[icons] redrawing the clear looks: {e}"),
@@ -2889,6 +3025,7 @@ pub fn set_clear(style: ClearStyle) {
 fn retint(accent: [f32; 3], cancel: &dyn Fn() -> bool) -> Result<(), String> {
     set_tint(accent);
     let out = theme_dir();
+    let _lock = lock_themes(&out, cancel)?;
     let all = saved_docs();
     let (docs, copies) = split_aliases(&all);
     let aliases = family_aliases(&all, &copies, &|c| pack_links(SOURCE, c));
@@ -2902,7 +3039,7 @@ fn retint(accent: [f32; 3], cancel: &dyn Fn() -> bool) -> Result<(), String> {
     let pages: Vec<Page> = THEME_LOOKS.iter().filter(|(look, suffix)| follows_accent(*look, suffix)).map(|&(look, suffix)| Page { look, bare: false, out: look_dir(&out, suffix) }).collect();
     let steps = theme_size_steps();
     for (k, sizes) in steps.into_iter().enumerate() {
-        for_each_doc(&docs, GlassTune::load(), true, Some(sizes), cancel, &|_, _| {}, |renderer, doc| {
+        for_each_doc(&docs, GlassTune::load(), true, Some(sizes), false, cancel, &|_, _| {}, |renderer, doc| {
             write_pages(renderer, doc, &pages)
         })?;
         for (look, suffix) in THEME_LOOKS {
@@ -2912,18 +3049,19 @@ fn retint(accent: [f32; 3], cancel: &dyn Fn() -> bool) -> Result<(), String> {
         }
         // (the last step tells the shell below, once the stamp is written)
         if k + 1 < steps.len() {
-            touch_marker();
+            announce();
         }
     }
     prune(&out, &all, &aliases);
     stamp_tint(&out, accent);
-    touch_marker();
+    announce();
     Ok(())
 }
 
 /// Remove from the themes of every look (and their live versions) the pictures of icons that no longer have a document:
 /// left behind, they would stay in the colours and the accent they were drawn in, instead of the pack's own icon.
-fn prune(out: &std::path::Path, docs: &[IconDoc], aliases: &[Alias]) {
+fn prune(out: &std::path::Path, docs: &[IconDoc], aliases: &[Alias]) -> usize {
+    let mut removed = 0;
     let mut names: std::collections::HashSet<(&str, &str)> = docs.iter().map(|d| (d.context.dir(), d.name.as_str())).collect();
     names.extend(aliases.iter().map(|a| (a.2.dir(), a.0.as_str())));
     for (look, suffix) in THEME_LOOKS {
@@ -2937,13 +3075,17 @@ fn prune(out: &std::path::Path, docs: &[IconDoc], aliases: &[Alias]) {
                 let Ok(rd) = std::fs::read_dir(d.join(format!("{size}x{size}/{}", c.dir()))) else { continue };
                 for e in rd.flatten() {
                     let p = e.path();
-                    if p.extension().is_some_and(|x| x == "png") && p.file_stem().is_some_and(|n| !names.contains(&(c.dir(), n.to_string_lossy().as_ref()))) {
-                        let _ = std::fs::remove_file(&p);
+                    let gone = p.extension().is_some_and(|x| x == "png") && p.file_stem().is_some_and(|n| !names.contains(&(c.dir(), n.to_string_lossy().as_ref())));
+                    // (and what a build that was killed left half written: the lock is held, so nobody is writing it now)
+                    let left = p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(PART));
+                    if (gone || left) && std::fs::remove_file(&p).is_ok() {
+                        removed += gone as usize;
                     }
                 }
             }
         }
     }
+    removed
 }
 
 // ----------------------------------------------------------------------------------------------- turning a layer
@@ -3073,11 +3215,27 @@ mod tests {
         let link = dir.join("64x64/apps/other.png");
         assert_eq!(std::fs::read_link(&link).unwrap(), std::path::PathBuf::from("one.png"));
         assert_eq!(std::fs::read(&link).unwrap(), b"one");
+        // (one that is right already is not touched)
+        assert_eq!(link_aliases(&aliases, &dir), 0);
         let mut r = bare();
         let page = [Page { look: Appearance::Default, bare: false, out: dir.clone() }];
         write_pages(&mut r, &docs[1], &page).unwrap();
         assert_eq!(std::fs::read(dir.join("64x64/apps/one.png")).unwrap(), b"one", "the picture it was a link to is untouched");
         assert!(!link.symlink_metadata().unwrap().file_type().is_symlink(), "and it is a picture of its own now");
+        // one of another icon the renderer trips over does not stop the rest
+        let pages = || [Page { look: Appearance::Default, bare: false, out: dir.clone() }];
+        let built = for_each_doc(&docs, r.tune, true, None, true, &|| false, &|_, _| {}, |r, d| {
+            assert!(d.name != "different", "tripped");
+            write_pages(r, d, &pages())
+        })
+        .unwrap();
+        assert_eq!((built.drawn, built.failed), (2 * THEME_SIZES.len(), vec![("different".to_string(), "tripped".to_string())]));
+        // nothing half written is left, and a second builder waits for the first
+        assert!(std::fs::read_dir(dir.join("64x64/apps")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(PART)));
+        let held = lock_themes(&dir, &|| false).unwrap();
+        assert!(lock_themes(&dir, &|| true).is_err());
+        drop(held);
+        assert!(lock_themes(&dir, &|| true).is_ok());
         // drawn from the same again it is left alone; from something else, or cut short, it is drawn anew
         let whole = std::fs::read(&link).unwrap();
         assert!(marked(&link).is_some() && image::load_from_memory(&whole).is_ok());
