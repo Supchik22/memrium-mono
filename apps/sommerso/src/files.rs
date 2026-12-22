@@ -4,7 +4,7 @@
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, RgbaImage};
 use memrium_core::icondoc::{self, Appearance, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
-use memrium_core::iconrender::{self, load_tune, GlassTune, Renderer};
+use memrium_core::iconrender::{self, load_tune, Renderer};
 use std::path::{Path, PathBuf};
 
 /// A picture is kept in a document with at most this many pixels a side.
@@ -318,7 +318,7 @@ mod tests {
         let svg = picture_svg(&png(&photo).unwrap()).unwrap();
         place(&mut doc, vec![Node { id: 1, name: "photo".into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }]);
         let mut r = Renderer::new();
-        r.tune = GlassTune::default();
+        r.tune = iconrender::GlassTune::default();
         let img = r.render_cpu(&doc, Appearance::Default, 256);
         assert_eq!(img.get_pixel(128, 10)[3], 0, "above the photo there is nothing");
         let (a, b) = (img.get_pixel(60, 128), img.get_pixel(200, 128));

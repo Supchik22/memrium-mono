@@ -298,7 +298,7 @@ fn rotation(about: P, a: f32) -> M {
 
 // -------------------------------------------------------------------------------------------------- shape methods
 
-const KAPPA: f32 = 0.552_284_75;
+const KAPPA: f32 = 0.552_284_8;
 
 impl Geom {
     /// The geometry as paths (a rectangle or ellipse is turned into one).
@@ -531,10 +531,6 @@ impl Drawing {
         id
     }
 
-    fn index(&self, id: u32) -> Option<usize> {
-        self.shapes.iter().position(|s| s.id == id)
-    }
-
     fn get(&self, id: u32) -> Option<&Shape> {
         self.shapes.iter().find(|s| s.id == id)
     }
@@ -735,7 +731,7 @@ fn nearest(feats: &[f32], ts: &[Tgt], reach: f32) -> Option<f32> {
     for f in feats {
         for t in ts {
             let e = t.pos - f;
-            if e.abs() < reach && best.map_or(true, |b| e.abs() < b.abs()) {
+            if e.abs() < reach && best.is_none_or(|b| e.abs() < b.abs()) {
                 best = Some(e);
             }
         }
@@ -752,6 +748,7 @@ pub enum Target {
     Blob(usize),
 }
 
+#[allow(clippy::large_enum_variant)] // (there is one at a time)
 enum Drag {
     Move { from: P, orig: Vec<Shape> },
     Scale { handle: usize, bbox: [f32; 4], orig: Vec<Shape> },
@@ -893,10 +890,6 @@ impl Editor {
 
     pub fn touch(&mut self) {
         self.dirty = true;
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.drawing.shapes.is_empty()
     }
 
     // ------------------------------------------------------------------------------------------- the view
@@ -1049,20 +1042,6 @@ impl Editor {
         });
     }
 
-    /// The colour of a target of the selection (or of the style new shapes get).
-    pub fn colour_of(&self, t: Target) -> C {
-        let st = self.selected().first().map(|s| s.style).unwrap_or(self.cur);
-        match t {
-            Target::Fill => st.fill.first().unwrap_or([0.5; 3]),
-            Target::Fill2 => st.fill.second(),
-            Target::Stroke => st.stroke.unwrap_or([0.0; 3]),
-            Target::Blob(i) => match st.fill {
-                Fill::Blobs(_, k) => k.spots.get(i).map_or([0.5; 3], |b| b.colour),
-                _ => [0.5; 3],
-            },
-        }
-    }
-
     fn delete_selected(&mut self) {
         let sel = self.sel.clone();
         self.drawing.shapes.retain(|s| !sel.contains(&s.id));
@@ -1171,7 +1150,7 @@ impl Editor {
         self.touch();
     }
 
-    pub fn to_paths(&mut self) {
+    pub fn turn_into_paths(&mut self) {
         for id in self.sel.clone() {
             if let Some(s) = self.drawing.get_mut(id) {
                 if !matches!(s.geom, Geom::Path(_)) {
@@ -1280,10 +1259,8 @@ impl Editor {
         let nsel = self.nsel.clone();
         let Some(Geom::Path(subs)) = self.drawing.get_mut(id).map(|s| &mut s.geom) else { return };
         for (si, sub) in subs.iter_mut().enumerate() {
-            if nsel.is_empty() || nsel.iter().any(|(s, _)| *s == si) {
-                if sub.nodes.len() > 2 {
-                    sub.closed = !sub.closed;
-                }
+            if (nsel.is_empty() || nsel.iter().any(|(s, _)| *s == si)) && sub.nodes.len() > 2 {
+                sub.closed = !sub.closed;
             }
         }
         self.touch();
@@ -1478,7 +1455,7 @@ impl Editor {
             1036 => self.flip(true),
             1037 => self.flip(false),
             1038 => self.rotate_by(90.0),
-            1039 => self.to_paths(),
+            1039 => self.turn_into_paths(),
             1040 => self.set_tool(Tool::Node),
             1050 => self.want_paste = true,
             1051 => self.sel = self.drawing.shapes.iter().map(|s| s.id).collect(),
@@ -1643,7 +1620,7 @@ impl Editor {
             if ui.held {
                 self.drag_step(ui, m, tol);
             } else {
-                self.drag_end(ui, m);
+                self.drag_end(m);
             }
         } else if press {
             self.press(ui, m, tol);
@@ -1969,7 +1946,7 @@ impl Editor {
                                 let mut at = [0.0; 2];
                                 at[k] = f;
                                 let e = self.grid_pt(at)[k] - f;
-                                if e.abs() < reach && best.map_or(true, |v| e.abs() < v.abs()) {
+                                if e.abs() < reach && best.is_none_or(|v| e.abs() < v.abs()) {
                                     best = Some(e);
                                 }
                             }
@@ -2061,7 +2038,7 @@ impl Editor {
             }
             Drag::Pencil { pts } => {
                 let mut pts = pts.clone();
-                if pts.last().map_or(true, |l| dist(*l, m) > 1.0 / self.zoom) {
+                if pts.last().is_none_or(|l| dist(*l, m) > 1.0 / self.zoom) {
                     pts.push(m);
                 }
                 self.drag = Some(Drag::Pencil { pts });
@@ -2126,11 +2103,11 @@ impl Editor {
         self.drag = Some(drag);
     }
 
-    fn drag_end(&mut self, ui: &mut Ui<'_>, m: P) {
+    fn drag_end(&mut self, m: P) {
         let Some(drag) = self.drag.take() else { return };
         match drag {
             Drag::Create { id, .. } => {
-                let tiny = self.drawing.get(id).map_or(true, |s| {
+                let tiny = self.drawing.get(id).is_none_or(|s| {
                     let b = s.geom.bbox();
                     (b[2] - b[0]).max(b[3] - b[1]) * self.zoom < 3.0
                 });
@@ -2569,7 +2546,7 @@ impl Editor {
                         4 => self.rotate_by(if ui.mods.shift { -90.0 } else { 90.0 }),
                         5 => self.duplicate(),
                         6 => self.delete_selected(),
-                        _ => self.to_paths(),
+                        _ => self.turn_into_paths(),
                     }
                 }
                 if ui.hit(r) {
@@ -2678,19 +2655,6 @@ pub fn tool_button(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, on: bool) -> bool 
     let k = ui.ease(key, if on { 1.0 } else if hov { 0.5 } else { 0.0 }, 22.0);
     ui.fill(r, 10.0, if on { accent } else { ink }, if on { 0.9 } else { 0.1 * k });
     ui.glyph(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, 17.0, glyph, if on { [1.0; 3] } else { ink }, 0.9);
-    if hov {
-        ui.want_cursor(Cursor::Pointer);
-    }
-    hov && ui.click
-}
-
-fn colour_swatch(ui: &mut Ui<'_>, r: [f32; 4], c: C) -> bool {
-    let hov = ui.hit(r);
-    let ink = ui.ink;
-    ui.fill(r, 9.0, ink, if hov { 0.35 } else { 0.2 });
-    ui.fill([r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], 8.0, c, 1.0);
-    let light = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.6;
-    ui.text_raw(r[0] + 12.0, r[1] + 20.0, &to_hex(c), 12.5, true, if light { [0.08; 3] } else { [1.0; 3] }, 0.9, Align::Left);
     if hov {
         ui.want_cursor(Cursor::Pointer);
     }
