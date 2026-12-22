@@ -74,6 +74,8 @@ pub mod kernel {
         pub nb: V3,
         pub nc: V3,
         pub colour: V3,
+        /// 1 for a drop of water on the object; `colour` is then the way the surface under it faces
+        pub wet: f32,
     }
 
     /// One object of the scene: the first node of its tree (`u32::MAX` when it has none), and what the shading needs.
@@ -97,6 +99,8 @@ pub mod kernel {
         pub rough: f32,
         pub density: f32,
         pub haze: f32,
+        /// 1 when there are drops of water on it (its surfaces then overlap, and all face outwards)
+        pub wet: u32,
     }
 
     /// A soft box: a lit rectangle seen from the object, brightest in its middle. `w` and `h` are its half sides as
@@ -360,7 +364,7 @@ pub mod kernel {
 
     /// The nearest object along a ray (in the object's space). Each object is looked into only nearer than the nearest
     /// hit on the others so far.
-    fn nearest(nodes: &[Node], tris: &[Tri], objects: &[Object], count: u32, o: V3, d: V3) -> Option<Hit> {
+    pub fn nearest(nodes: &[Node], tris: &[Tri], objects: &[Object], count: u32, o: V3, d: V3) -> Option<Hit> {
         let inv = v3(inverse(d.x), inverse(d.y), inverse(d.z));
         let mut best = Hit { t: f32::MAX, tri: 0, u: 0.0, v: 0.0, obj: u32::MAX };
         for k in 0..count {
@@ -514,7 +518,10 @@ pub mod kernel {
         let ob = objects[h.obj as usize];
         let tri = tris[h.tri as usize];
         let m = shades[h.tri as usize];
-        let n = tri.normal(m, h.u, h.v, d);
+        // (a drop is drawn as the surface under it, with the light in the drop put on at the end)
+        let wet = m.wet > 0.5;
+        let dome = tri.normal(m, h.u, h.v, d);
+        let n = if wet { m.colour } else { dome };
         let at = o + d * h.t;
         let facing = (-n.dot(d)).clamp(0.0, 1.0);
         // the light, the normal and the eye in the world, where "up" and "towards the light" mean what they look like
@@ -524,7 +531,7 @@ pub mod kernel {
         let key = unit(v3(la.cos(), la.sin() * 0.55 + 0.15, 0.4));
         let eye = s.to_world(d * -1.0);
         let half = unit(key + eye);
-        let col = m.colour;
+        let col = if wet { ob.colour } else { m.colour };
         let white = V3::splat(1.0);
         // how a face turns to the light, wrapped round so that the side away from it is shaded, not black; faces
         // looking up are a little lighter, as the boxes and records of the icons have their tops lit
@@ -541,6 +548,9 @@ pub mod kernel {
         kc = kc.max(bend(m.na, m.nb, tri.a, tri.b));
         kc = kc.max(bend(m.nb, m.nc, tri.b, tri.c));
         kc = kc.max(bend(m.nc, m.na, tri.c, tri.a));
+        if wet {
+            kc = 0.0;
+        }
         let crease = smooth(5.0, 14.0, kc);
         let line = crease * smooth(-0.1, 0.6, nw.dot(unit(key + v3(0.0, 1.2, 0.6))));
         let edge = smooth(0.45, 0.97, 1.0 - facing);
@@ -633,6 +643,17 @@ pub mod kernel {
                 blend(c, white, rim * 0.75)
             }
         };
+        if wet {
+            // water on what is not clear: a small lens. The light it gathers falls on its far side, the near side is
+            // deeper, its rim is dark, and the lamp is a small bright spot in it
+            let dw = s.to_world(dome);
+            let lean = (dw - nw).dot(key);
+            let rim = smooth(0.12, 0.45, 1.0 - dome.dot(n));
+            let c = srgb * (1.0 - 0.38 * smooth(0.0, 0.7, lean) - 0.12 * rim);
+            let c = blend(c, white, 0.42 * smooth(0.05, 0.8, -lean));
+            let c = blend(c, white, smooth(0.93, 0.975, dw.dot(unit(key + nw * 0.8))) * 0.95);
+            return linear3(c.clamp(V3::splat(0.0), V3::splat(1.0)));
+        }
         linear3(srgb.clamp(V3::splat(0.0), V3::splat(1.0)))
     }
 
@@ -671,7 +692,8 @@ pub mod kernel {
         // how many times the ray was mirrored whole inside (in a corner of a cube it goes round three faces and brings
         // back the held thing in many small broken copies, a kaleidoscope: true, and ugly in an icon)
         let mut mirrored: u32 = 0;
-        let bounces = if s.samples == 0 { BOUNCES / 2 } else { BOUNCES };
+        // (a drop is gone into and out of on top of the glass under it)
+        let bounces = if s.samples == 0 { BOUNCES / 2 } else { BOUNCES } + objects[first.obj as usize].wet * 8;
         for bounce in 0..bounces {
             let Some(h) = cur else {
                 let g = beyond(ground, lamps, s, o, d, rough, true);
@@ -700,9 +722,46 @@ pub mod kernel {
                 return acc + thr * c;
             }
             let at = o + d * h.t;
-            rough = rough.max(ob.rough);
-            let mut n0 = tris[h.tri as usize].normal(shades[h.tri as usize], h.u, h.v, d);
-            if ob.haze > 0.0 {
+            let shade = shades[h.tri as usize];
+            let tri = tris[h.tri as usize];
+            let mut going_in = !holds(within, inside, h.obj);
+            if ob.wet != 0 {
+                // a drop and the glass it lies on are one body: only the outermost surface of the two bends the light, and
+                // where one lies in the other the ray goes straight on
+                let flat = (tri.b - tri.a).cross(tri.c - tri.a);
+                let out = if flat.dot(shade.na + shade.nb + shade.nc) < 0.0 { -1.0 } else { 1.0 };
+                going_in = flat.dot(d) * out < 0.0;
+                let mut deep: u32 = 0;
+                let mut last: u32 = 0;
+                for j in 0..inside {
+                    if within[j as usize] == h.obj {
+                        deep += 1;
+                        last = j;
+                    }
+                }
+                let skip = if going_in { deep > 0 } else { deep != 1 };
+                if skip {
+                    if going_in {
+                        if inside < NESTED as u32 {
+                            within[inside as usize] = h.obj;
+                            inside += 1;
+                        }
+                    } else if deep > 1 {
+                        for j in last + 1..inside {
+                            within[(j - 1) as usize] = within[j as usize];
+                        }
+                        inside -= 1;
+                    }
+                    o = at;
+                    cur = nearest(nodes, tris, objects, s.objects, o, d);
+                    continue;
+                }
+            }
+            // (water is smooth, whatever it lies on: a clear window in frosted ice)
+            let grain = if shade.wet > 0.5 { 0.0 } else { ob.rough };
+            rough = rough.max(grain);
+            let mut n0 = tri.normal(shade, h.u, h.v, d);
+            if ob.haze > 0.0 && shade.wet < 0.5 {
                 // a cloudy glass is ice: its faces are not flat but a little melted, in slow waves, so the lamps run
                 // over them in long soft streaks instead of lighting a whole face at once
                 let bump = v3(
@@ -716,15 +775,14 @@ pub mod kernel {
                 }
             }
             let mut n = n0;
-            if ob.rough > 0.01 {
+            if grain > 0.01 {
                 let jitter = v3(noise(salt, bounce, 21) - 0.5, noise(salt, bounce, 22) - 0.5, noise(salt, bounce, 23) - 0.5);
-                let tipped = unit(n + jitter * (ob.rough.min(1.0) * 1.2));
+                let tipped = unit(n + jitter * (grain.min(1.0) * 1.2));
                 if tipped.dot(d) < -0.05 {
                     n = tipped;
                 }
             }
             let cosi = (-n.dot(d)).clamp(0.0, 1.0);
-            let going_in = !holds(within, inside, h.obj);
             let eta = if going_in { 1.0 / ior.max(1.0) } else { ior.max(1.0) };
             let f0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
             let fresnel = f0 + (1.0 - f0) * (1.0 - cosi).powi(5);
@@ -737,8 +795,15 @@ pub mod kernel {
                 let c0 = (-n0.dot(d)).clamp(0.0, 1.0);
                 let f0c = f0.max(0.04);
                 let coat = ((f0c + (1.0 - f0c) * (1.0 - c0).powi(5)) * (1.0 + 2.5 * ob.haze.clamp(0.0, 1.0))).min(1.0);
-                let room = room_for_glass(lamps, s, s.to_world(d + n0 * (2.0 * c0)), ob.rough * 0.3);
+                let room = room_for_glass(lamps, s, s.to_world(d + n0 * (2.0 * c0)), grain * 0.3);
                 acc = acc + thr * coat * room;
+                if shade.wet > 0.5 {
+                    // a drop is told by its dark rim, where it bends the light away, and by the lamp in it, small and sharp
+                    let nw = s.to_world(n0);
+                    let spot = smooth(0.955, 0.985, nw.dot(unit(s.key + v3(0.0, 0.0, 0.9))));
+                    acc = acc + thr * (spot * 0.9);
+                    thr = thr * (1.0 - 0.42 * smooth(0.45, 0.85, 1.0 - c0) - 0.1 * smooth(0.3, -0.4, nw.dot(s.key)));
+                }
                 if ob.haze > 0.0 {
                     // a cloudy glass is lit as a drawn face is: lighter where it faces the light and above, deeper away
                     let nw = s.to_world(n);

@@ -148,12 +148,14 @@ struct Tree {
     mesh: Mesh,
     nodes: Vec<Node>,
     order: Vec<u32>,
+    /// which triangles have their normals facing into the object (`inward`)
+    inward: std::sync::OnceLock<Vec<bool>>,
 }
 
 
 impl Tree {
     fn new(mesh: Mesh) -> Tree {
-        let mut tree = Tree { order: (0..mesh.corners.len() as u32).collect(), nodes: Vec::new(), mesh };
+        let mut tree = Tree { order: (0..mesh.corners.len() as u32).collect(), nodes: Vec::new(), mesh, inward: Default::default() };
         if !tree.order.is_empty() {
             let centres: Vec<V> = tree.mesh.corners.iter().map(|t| mul(add(add(t[0], t[1]), t[2]), 1.0 / 3.0)).collect();
             let n = tree.order.len();
@@ -165,6 +167,9 @@ impl Tree {
             m.normals = order.iter().map(|&i| m.normals[i as usize]).collect();
             if !m.part.is_empty() {
                 m.part = order.iter().map(|&i| m.part[i as usize]).collect();
+            }
+            if !m.under.is_empty() {
+                m.under = order.iter().map(|&i| m.under[i as usize]).collect();
             }
         }
         tree
@@ -501,6 +506,7 @@ fn flatten(objects: &[Obj]) -> (Vec<super::kernel::kernel::Object>, Arc<Flat>) {
             rough: s.rough,
             density: s.density,
             haze: s.haze,
+            wet: !s.drops.is_empty() as u32,
         });
         starts.push((first_node, first_tri));
         first_node += ob.tree.nodes.len() as u32;
@@ -526,11 +532,13 @@ fn flatten(objects: &[Obj]) -> (Vec<super::kernel::kernel::Object>, Arc<Flat>) {
         flat.tris.extend(m.corners.iter().map(|c| Tri { a: v(c[0]), b: v(c[1]), c: v(c[2]) }));
         flat.shades.extend(m.normals.iter().enumerate().map(|(i, nm)| {
             // the colour of the part the triangle belongs to
+            // (a drop's is the glass's; what it needs to know is how the surface under it faces)
             let colour = match m.part.get(i) {
+                Some(&mesh::WET) => m.under[i],
                 Some(&k) if k > 0 => s.parts.get(k as usize - 1).map_or(s.colour, |p| p.colour),
                 _ => s.colour,
             };
-            Shade { na: v(nm[0]), nb: v(nm[1]), nc: v(nm[2]), colour: v(colour) }
+            Shade { na: v(nm[0]), nb: v(nm[1]), nc: v(nm[2]), colour: v(colour), wet: (m.part.get(i) == Some(&mesh::WET)) as u32 as f32 }
         }));
     }
     let flat = Arc::new(flat);
@@ -552,9 +560,124 @@ struct Packed {
 }
 
 
-/// The triangles of an object and the tree over them, kept for the objects drawn last (turning and lighting them does not
-/// change their shape).
+impl Tree {
+    /// Which triangles have their normals facing into the object: a form or a model may be built either way, face by face.
+    /// From just over a face that looks outwards, a ray along its normal goes through the surface an even number of times.
+    fn inward(&self) -> &[bool] {
+        self.inward.get_or_init(|| {
+            let m = &self.mesh;
+            m.corners.iter().zip(&m.normals).map(|(c, n)| {
+                let flat = unit(cross(sub(c[1], c[0]), sub(c[2], c[0])));
+                let d = if mesh::dot(flat, add(add(n[0], n[1]), n[2])) < 0.0 { mul(flat, -1.0) } else { flat };
+                // (a little off the normal, so as not to run along the edges of a regular form)
+                let aim = unit(add(d, [0.0131, 0.0077, -0.0103]));
+                let o = add(mul(add(add(c[0], c[1]), c[2]), 1.0 / 3.0), mul(d, 1e-4));
+                self.crossings(o, aim) % 2 == 1
+            }).collect()
+        })
+    }
+
+    /// How many times the ray goes through the surface.
+    fn crossings(&self, o: V, d: V) -> usize {
+        let (mut kept, mut times) = (vec![0usize], 0);
+        while let Some(i) = kept.pop() {
+            let Some(node) = self.nodes.get(i) else { continue };
+            let (mut near, mut far) = (0.0f32, f32::MAX);
+            for k in 0..3 {
+                let inv = 1.0 / if d[k].abs() < 1e-9 { 1e-9 } else { d[k] };
+                let (a, b) = ((node.lo[k] - 1e-6 - o[k]) * inv, (node.hi[k] + 1e-6 - o[k]) * inv);
+                (near, far) = (near.max(a.min(b)), far.min(a.max(b)));
+            }
+            if near > far {
+                continue;
+            }
+            if node.count == 0 {
+                kept.extend([i + 1, node.at as usize]);
+                continue;
+            }
+            for c in &self.mesh.corners[node.at as usize..(node.at + node.count) as usize] {
+                let (e1, e2) = (sub(c[1], c[0]), sub(c[2], c[0]));
+                let p = cross(d, e2);
+                let det = mesh::dot(e1, p);
+                if det.abs() < 1e-14 {
+                    continue;
+                }
+                let s = sub(o, c[0]);
+                let q = cross(s, e1);
+                let (u, v, t) = (mesh::dot(s, p) / det, mesh::dot(d, q) / det, mesh::dot(e2, q) / det);
+                times += (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0) as usize;
+            }
+        }
+        times
+    }
+
+    /// This tree and `b`'s under one new box, both meshes facing outwards: what `self` is built for stays (the object under
+    /// the drops, while more are sprayed on it).
+    fn with(&self, b: Tree) -> Tree {
+        let (Some(ra), Some(rb)) = (self.nodes.first(), b.nodes.first()) else { return b };
+        let (tris, first_b) = (self.mesh.corners.len(), 1 + self.nodes.len() as u32);
+        let mut nodes = vec![Node { lo: [0, 1, 2].map(|k| ra.lo[k].min(rb.lo[k])), hi: [0, 1, 2].map(|k| ra.hi[k].max(rb.hi[k])), at: first_b, count: 0 }];
+        nodes.extend(self.nodes.iter().map(|n| Node { lo: n.lo, hi: n.hi, at: if n.count == 0 { n.at + 1 } else { n.at }, count: n.count }));
+        nodes.extend(b.nodes.iter().map(|n| Node { lo: n.lo, hi: n.hi, at: if n.count == 0 { n.at + first_b } else { n.at + tris as u32 }, count: n.count }));
+        let m = &self.mesh;
+        let mut part = if m.part.is_empty() { vec![0; tris] } else { m.part.clone() };
+        part.extend(&b.mesh.part);
+        let mesh = Mesh {
+            corners: m.corners.iter().chain(&b.mesh.corners).copied().collect(),
+            normals: m.normals.iter().zip(self.inward()).map(|(n, flip)| if *flip { n.map(|v| mul(v, -1.0)) } else { *n }).chain(b.mesh.normals.iter().copied()).collect(),
+            part,
+            under: vec![[0.0; 3]; tris].into_iter().chain(b.mesh.under.iter().copied()).collect(),
+        };
+        Tree { mesh, nodes, order: Vec::new(), inward: Default::default() }
+    }
+}
+
+/// The object with the drops of water on it. (The last few only: each touch of the spray makes another.)
 fn tree_of(s: &Solid) -> Arc<Tree> {
+    let base = dry_tree(s);
+    if s.drops.is_empty() {
+        return base;
+    }
+    type Kept = (usize, Vec<[f32; 7]>, Arc<Tree>, Arc<Tree>);
+    static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap();
+    if let Some(k) = kept.iter().find(|k| k.0 == Arc::as_ptr(&base) as usize && k.1 == s.drops) {
+        return k.3.clone();
+    }
+    let tree = Arc::new(base.with(Tree::new(mesh::drops(&s.drops))));
+    if kept.len() >= 6 {
+        kept.remove(0);
+    }
+    kept.push((Arc::as_ptr(&base) as usize, s.drops.clone(), base, tree.clone()));
+    tree
+}
+
+/// Where the object (without what lies on it) is under pixels of the picture `view` is of: the place on its surface and the
+/// way that faces, both in the object's own space.
+pub fn touch(solid: &Solid, view: &View, pixels: &[[f32; 2]]) -> Vec<Option<[V; 2]>> {
+    use super::kernel::kernel::nearest;
+    use biformis::v3;
+    let dry = Solid { drops: Vec::new(), inside: Vec::new(), ..solid.clone() };
+    let turn = rotation(&dry);
+    let list = [Obj { tree: dry_tree(&dry), solid: &dry, ext: [0.0; 4] }];
+    let (objects, flat) = flatten(&list);
+    let own = |v: V| { let d = |r: V| mesh::dot(r, v); [d(turn[0]), d(turn[1]), d(turn[2])] };
+    let eye = own([0.0, 0.0, EYE]);
+    pixels
+        .iter()
+        .map(|p| {
+            let d = own(unit([(p[0] - view.centre[0]) / view.unit, (view.centre[1] - p[1]) / view.unit, -EYE]));
+            let h = nearest(&flat.nodes, &flat.tris, &objects, 1, v3(eye[0], eye[1], eye[2]), v3(d[0], d[1], d[2]))?;
+            let n = list[0].tree.mesh.normals[h.tri as usize];
+            let n = unit(add(add(mul(n[0], 1.0 - h.u - h.v), mul(n[1], h.u)), mul(n[2], h.v)));
+            Some([add(eye, mul(d, h.t)), if mesh::dot(n, d) > 0.0 { mul(n, -1.0) } else { n }])
+        })
+        .collect()
+}
+
+/// The triangles of an object and the tree over them, kept for the objects drawn last (turning and lighting them does not
+/// change their shape). Without its drops of water.
+fn dry_tree(s: &Solid) -> Arc<Tree> {
     static KEPT: Mutex<Vec<(u64, Arc<Tree>)>> = Mutex::new(Vec::new());
     let mut h = DefaultHasher::new();
     (s.form as u8, s.depth.to_bits(), s.bevel.to_bits(), s.count, s.merge.to_bits(), s.seed).hash(&mut h);
@@ -1048,6 +1171,33 @@ mod tests {
             scene.shadow(&packed, &mut got, area, step, rays, Some(&d));
             let off = want.iter().zip(&got).filter(|(a, b)| (0..3).any(|c| (a[c] - b[c]).abs() > 0.02)).count();
             assert!(off * 1000 < n * n, "{}: {off} pixels differ", d.name());
+        }
+    }
+
+    /// Glass under drops is one body with them: all of it must face outwards, whichever way a form was built, and a dry
+    /// spot of a wet object looks as it did dry.
+    #[test]
+    fn a_wet_object_faces_outwards_and_stays_itself_between_the_drops() {
+        for form in Form::BUILT_IN {
+            let dry = Solid { material: Material::Crystal, rough: 0.0, dispersion: 0.0, ..Solid::of(form) };
+            let view = View { centre: [64.0; 2], unit: 55.0, samples: 1, plate: [0.0, 128.0], card: false, shadow: false };
+            let spots = touch(&dry, &view, &[[64.0, 90.0], [100.0, 64.0], [64.0, 64.0]]);
+            let mut wet = dry.clone();
+            for [at, up] in spots.into_iter().flatten() {
+                assert!(wet.wet(at, up, 0.03));
+            }
+            assert!(!wet.drops.is_empty(), "{form:?} is touched");
+            let tree = tree_of(&wet);
+            let wrong = tree.inward().iter().filter(|i| **i).count();
+            // (a drop's underside is in the glass, and is not counted out of it)
+            let under = tree.mesh.part.iter().filter(|p| **p == mesh::WET).count();
+            assert!(wrong <= under + tree.mesh.corners.len() / 200, "{form:?}: {wrong} of {} face in", tree.mesh.corners.len());
+            let mut img = Image::new(128);
+            img.pixels.fill([0.5, 0.6, 0.7, 1.0]);
+            let shot = |s: &Solid| render(s, &Ground::new(&img), &view).image.pixels;
+            let (a, b) = (shot(&dry), shot(&wet));
+            let changed = a.iter().zip(&b).filter(|(a, b)| (0..4).any(|c| (a[c] - b[c]).abs() > 0.06)).count();
+            assert!(changed < 128 * 128 / 6, "{form:?}: {changed} pixels are not as they were");
         }
     }
 }

@@ -224,6 +224,33 @@ fn front_to_back(nodes: &[icondoc::Node], out: &mut Vec<u32>) {
     }
 }
 
+/// The spray of water: how wide it is (a part of the icon), how large its drops are and how many a second. `on` while it
+/// is in hand.
+#[derive(Clone, Copy)]
+struct Spray {
+    on: bool,
+    wide: f32,
+    size: f32,
+    flow: f32,
+    seed: u32,
+    /// drops due that are not whole yet, and where the pointer was a frame ago
+    due: f32,
+    last: Option<[f32; 2]>,
+}
+
+impl Default for Spray {
+    fn default() -> Spray {
+        Spray { on: false, wide: 0.16, size: 0.45, flow: 0.4, seed: 0x9e37_79b9, due: 0.0, last: None }
+    }
+}
+
+impl Spray {
+    fn next(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.seed >> 8) as f32 / (1 << 24) as f32
+    }
+}
+
 /// Moving or scaling the selected layer on the icon.
 struct CanvasDrag {
     id: u32,
@@ -366,6 +393,7 @@ struct Composer {
     /// physical pixels per logical pixel of the screen
     px_scale: f32,
     cdrag: Option<CanvasDrag>,
+    spray: Spray,
     /// the box round the selection on the icon, relative to the icon's top left
     sel_box: Option<[f32; 4]>,
     save_due: bool,
@@ -775,6 +803,7 @@ impl Composer {
             grid_rects: Vec::new(),
             px_scale: 1.0,
             cdrag: None,
+            spray: Spray::default(),
             sel_box: None,
             save_due: false,
             spinning: std::env::var_os("MEMRIUM_ICONS_SPIN").map(|_| (std::time::Instant::now(), 0, 0)),
@@ -2331,9 +2360,11 @@ impl Composer {
             ui.picture(rect, &s.big, [0.0, 0.0, s.img.width() as f32, s.img.height() as f32], 1.0);
         }
         self.vec.status.clear();
-        let toolbox_h = self.vec.toolbox(ui, stage[0] + 14.0, stage[1] + 56.0);
-        let _ = toolbox_h;
-        if self.drawing() {
+        self.vec.toolbox(ui, stage[0] + 14.0, stage[1] + 56.0);
+        self.spray_button(ui, [stage[0] + 70.0, stage[1] + 80.0, 48.0, 44.0]);
+        if self.spraying().is_some() {
+            self.spray_stage(ui, rect);
+        } else if self.drawing() {
             self.vec_stage(ui, stage, rect);
         } else {
             self.draw_outline(ui, rect);
@@ -2606,6 +2637,90 @@ impl Composer {
             self.by_icon = l.1;
             self.view = 0;
             self.outline = None;
+        }
+    }
+
+    /// The 3D object the spray is used on: the picked layer, while the spray is in hand and no drawing tool is.
+    fn spraying(&self) -> Option<(u32, Solid)> {
+        let Some(Sel::Node(id)) = self.sel.filter(|_| self.spray.on && !self.drawing()) else { return None };
+        Some((id, self.solid_of(id)?))
+    }
+
+    /// The spray's button beside the toolbox, there while a 3D object is picked.
+    fn spray_button(&mut self, ui: &mut Ui<'_>, panel: [f32; 4]) {
+        let solid = matches!(self.sel, Some(Sel::Node(id)) if self.solid_of(id).is_some());
+        if !solid || self.drawing() {
+            return;
+        }
+        let ink = ui.ink;
+        ui.fill(panel, 16.0, ink, 0.09);
+        let r = [panel[0] + 4.0, panel[1] + 4.0, 40.0, 36.0];
+        if vector::tool_button(ui, r, "droplets", self.spray.on) {
+            self.spray.on = !self.spray.on;
+        }
+        if ui.hit(r) || self.spray.on {
+            self.vec.status = "Hold to spray water. Alt wipes it off, Esc ends.".into();
+        }
+    }
+
+    /// The spray over the icon: while the button is down, drops land on the object under the pointer (with Alt they are
+    /// wiped off). One press is one step of Undo.
+    fn spray_stage(&mut self, ui: &mut Ui<'_>, rect: [f32; 4]) {
+        let Some((id, mut s)) = self.spraying() else { return };
+        let Some(doc) = &self.doc else { return };
+        let reach = self.spray.wide * rect[2] / 2.0;
+        let m = ui.mouse;
+        let over = inside(m, rect);
+        if over {
+            ui.want_cursor(Cursor::Crosshair);
+            for (grow, c) in [(1.0, [0.0; 3]), (0.0, [1.0; 3])] {
+                ui.ring([m[0] - reach - grow, m[1] - reach - grow, (reach + grow) * 2.0, (reach + grow) * 2.0], reach + grow, 1.0, c, 0.7);
+            }
+        }
+        if !ui.held || !(over || self.spray.last.is_some()) || self.picker.is_some() {
+            (self.spray.last, self.spray.due) = (None, 0.0);
+            return;
+        }
+        let from = match self.spray.last {
+            Some(p) => p,
+            // (only a press that began on the icon)
+            None if ui.click => m,
+            None => return,
+        };
+        let Some((scale, off, true)) = Renderer::placement(doc, self.look, id) else { return };
+        // (the picture's pixels here are the screen's: only the ratio matters)
+        let view = solid::View { centre: [rect[2] * (0.5 + off[0]), rect[3] * (0.5 + off[1])], unit: rect[2] * scale * 0.43, samples: 1, plate: [0.0, rect[2]], card: false, shadow: false };
+        let was = s.drops.len();
+        let mut changed = false;
+        if ui.mods.alt {
+            for k in 0..=4 {
+                let t = k as f32 / 4.0;
+                let p = [from[0] + (m[0] - from[0]) * t - rect[0], from[1] + (m[1] - from[1]) * t - rect[1]];
+                if let Some([at, _]) = solid::touch(&s, &view, &[p])[0] {
+                    s.wipe(at, reach / view.unit);
+                }
+            }
+            changed = s.drops.len() != was;
+        } else {
+            self.spray.due += (20.0 + 380.0 * self.spray.flow * self.spray.flow) * ui.dt().min(0.05) + if self.spray.last.is_none() { 4.0 } else { 0.0 };
+            let many = self.spray.due as usize;
+            self.spray.due -= many as f32;
+            let spots: Vec<[f32; 2]> = (0..many)
+                .map(|_| {
+                    // (all along the way since the last frame; thicker in the middle)
+                    let (t, a, r) = (self.spray.next(), self.spray.next() * std::f32::consts::TAU, self.spray.next().powf(0.75) * reach);
+                    [from[0] + (m[0] - from[0]) * t - rect[0] + r * a.cos(), from[1] + (m[1] - from[1]) * t - rect[1] + r * a.sin()]
+                })
+                .collect();
+            for [at, up] in solid::touch(&s, &view, &spots).into_iter().flatten() {
+                // (many small ones, a large one now and then)
+                let r = 0.006 + 0.012 * self.spray.size + 0.09 * self.spray.size * self.spray.next().powi(5);
+                changed |= s.wet(at, up, r);
+            }
+        }
+        self.spray.last = Some(m);
+        if changed {
+            self.set_solid(id, s);
         }
     }
 
@@ -2895,6 +3010,27 @@ impl Composer {
                     if let Some(s) = &solid_now {
                         let mut s = s.clone();
                         let was = s.clone();
+                        // the water on it
+                        ui.row(f.x, f.y, "Water drops");
+                        let clear = !s.drops.is_empty();
+                        let bw = (f.cw - 110.0 - 8.0) / if clear { 2.0 } else { 1.0 } + if clear { 0.0 } else { 8.0 };
+                        if ui.icon_button([f.x + 110.0, f.y - 14.0, bw, 28.0], "droplets", "Spray", self.spray.on) {
+                            self.spray.on = !self.spray.on;
+                            if self.drawing() {
+                                self.vec.set_tool(vector::Tool::Layer);
+                            }
+                        }
+                        if clear && ui.icon_button([f.x + 118.0 + bw, f.y - 14.0, bw, 28.0], "eraser", "Dry", false) {
+                            s.drops.clear();
+                        }
+                        f.skip(40.0);
+                        if self.spray.on {
+                            percent(ui, &mut f, "Drop size", &mut self.spray.size);
+                            percent(ui, &mut f, "Flow", &mut self.spray.flow);
+                            let mut wide = self.spray.wide * 100.0;
+                            f.slider(ui, "Spray width", &mut wide, 3.0, 60.0, "%");
+                            self.spray.wide = wide / 100.0;
+                        }
                         if let Some(at) = solid_rows(ui, &mut f, x, &mut s) {
                             open = Some((PickTarget::SolidColour, s.colour, at));
                         }
@@ -4099,6 +4235,10 @@ impl App for Composer {
     /// The picker takes the keyboard while it is open: typing in its hex field, Ctrl+C / Ctrl+V / Ctrl+A, Enter and Esc.
     /// Without it Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) go through the history.
     fn raw_key(&mut self, event: &KeyEvent, mods: &Modifiers, _serial: u32, host: &mut Host) -> bool {
+        if self.menu_open.is_none() && self.vec_menu.is_none() && self.spraying().is_some() && event.keysym == Keysym::Escape {
+            self.spray.on = false;
+            return true;
+        }
         if self.vec_menu.is_some() && event.keysym == Keysym::Escape {
             self.vec_menu = None;
             self.menu_sub.clear();
@@ -5046,6 +5186,8 @@ mod tests {
         let frames: usize = std::env::var("RECORD_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(360);
         let mut r = Rig::new();
         r.app.backdrop = 3;
+        // (the user's own glass, not the plain one the tests are made with)
+        r.app.tune = GlassTune::load();
         let (tx, _rx) = std::sync::mpsc::channel();
         r.app.jobs = Some(tx);
         memrium_core::iconrender::wait_for_card(std::time::Duration::from_secs(60));
@@ -5140,6 +5282,50 @@ mod tests {
                 eprintln!("{n} px, {samples} rays a side: {:?} ms", times.iter().skip(1).map(|t| t.round() as i32).collect::<Vec<_>>());
             }
         }
+    }
+
+    /// The spray wets the object under it as long as the button is down; Undo takes the whole press back, Alt wipes, and the
+    /// object is not turned meanwhile.
+    #[test]
+    fn the_spray_leaves_drops_on_the_object() {
+        let mut r = Rig::new();
+        let mut host = Host::default();
+        r.app.bar_action(700, &mut host);
+        let Some(Sel::Node(cube)) = r.app.sel else { panic!("the new object is picked") };
+        r.frame();
+        let dry = r.app.solid_of(cube).unwrap();
+        r.app.spray.on = true;
+        r.frame();
+        let b = r.app.big_rect;
+        let spot = |x: f32, y: f32| [b[0] + b[2] * x, b[1] + b[3] * y];
+        let stroke = |r: &mut Rig| {
+            r.state.pointer_move(spot(0.45, 0.5));
+            r.frame();
+            r.state.pointer_down(spot(0.45, 0.5));
+            for k in 0..8 {
+                r.state.pointer_move(spot(0.45 + k as f32 * 0.02, 0.5));
+                r.frame();
+            }
+            r.state.pointer_up();
+            r.frame();
+        };
+        stroke(&mut r);
+        let wet = r.app.solid_of(cube).unwrap();
+        assert!(wet.drops.len() > 5, "{} drops", wet.drops.len());
+        assert_eq!((wet.turn, wet.tilt), (dry.turn, dry.tilt), "it is sprayed, not turned");
+        // (every drop lies on the surface: a cube of 0.62, seen from the front)
+        assert!(wet.drops.iter().all(|d| d[..3].iter().any(|v| (v.abs() - 0.62).abs() < 0.12)));
+        r.app.undo_step();
+        assert_eq!(r.app.solid_of(cube).unwrap().drops.len(), 0, "one press is one step");
+        r.app.redo_step();
+        assert_eq!(r.app.solid_of(cube).unwrap().drops, wet.drops);
+        r.state.mods.alt = true;
+        r.app.spray.wide = 0.6;
+        stroke(&mut r);
+        assert!(r.app.solid_of(cube).unwrap().drops.len() < wet.drops.len() / 2, "wiped off");
+        r.state.mods.alt = false;
+        assert!(r.key(Keysym::Escape, "", false));
+        assert!(!r.app.spray.on);
     }
 
     #[test]

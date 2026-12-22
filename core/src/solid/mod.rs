@@ -11,7 +11,7 @@ pub use mesh::{import, outlines};
 pub use kernel::on_card;
 pub(crate) use kernel::{kernel as kernels, ready_on};
 pub(crate) use trace::{plan, soft_radius, Flat, Plan, Points};
-pub use trace::{render, stop, stoppable, stops, Ground, Image, Shot, View};
+pub use trace::{render, touch, stop, stoppable, stops, Ground, Image, Shot, View};
 
 use serde::{Deserialize, Serialize};
 
@@ -162,11 +162,18 @@ pub struct Solid {
     /// and colour, in this object's space: they turn with it and are traced with it in one scene, so that glass shows them
     /// bent and one hides what it covers of another. (Their own turn, tilt and roll are not used; nor their `inside`.)
     pub inside: Vec<Solid>,
+    /// drops of water on the surface: the place (x, y, z), the way the surface faces there (x, y, z) and the radius
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drops: Vec<[f32; 7]>,
 }
+
+/// The most drops on an object, and the largest.
+const DROPS: usize = 600;
+const DROP_MOST: f32 = 0.13;
 
 impl Default for Solid {
     fn default() -> Solid {
-        Solid { form: Form::Cube, material: Material::Glass, colour: [0.82, 0.9, 1.0], turn: 28.0, tilt: 24.0, roll: 0.0, size: [0.62; 3], parts: Vec::new(), depth: 0.35, bevel: 0.3, ior: 1.5, dispersion: 0.4, rough: 0.1, density: 0.35, light: 125.0, fringe: 0.6, count: 4, merge: 0.4, seed: 1, rings: Vec::new(), points: Vec::new(), faces: Vec::new(), haze: 0.0, name: String::new(), at: [0.0; 3], scale: 1.0, spin: [0.0; 3], inside: Vec::new() }
+        Solid { form: Form::Cube, material: Material::Glass, colour: [0.82, 0.9, 1.0], turn: 28.0, tilt: 24.0, roll: 0.0, size: [0.62; 3], parts: Vec::new(), depth: 0.35, bevel: 0.3, ior: 1.5, dispersion: 0.4, rough: 0.1, density: 0.35, light: 125.0, fringe: 0.6, count: 4, merge: 0.4, seed: 1, rings: Vec::new(), points: Vec::new(), faces: Vec::new(), haze: 0.0, name: String::new(), at: [0.0; 3], scale: 1.0, spin: [0.0; 3], inside: Vec::new(), drops: Vec::new() }
     }
 }
 
@@ -215,6 +222,33 @@ impl Solid {
         }
         kept.push((json.to_string(), s.clone()));
         Some(s)
+    }
+
+    /// A drop of water of radius `r` lands at `at`, where the surface faces `up`. On another drop it runs into it, as water
+    /// does. False when there is no more room.
+    pub fn wet(&mut self, at: [f32; 3], up: [f32; 3], r: f32) -> bool {
+        let r = r.clamp(0.004, DROP_MOST);
+        let near = |d: &[f32; 7]| (0..3).map(|k| (d[k] - at[k]).powi(2)).sum::<f32>().sqrt();
+        if let Some(d) = self.drops.iter_mut().find(|d| near(d) < d[6].max(r) * 1.05) {
+            // (the larger one stays where it is, and takes the water of both)
+            let both = (d[6].powi(3) + r.powi(3)).cbrt().min(DROP_MOST);
+            if r > d[6] {
+                *d = [at[0], at[1], at[2], up[0], up[1], up[2], both];
+            } else {
+                d[6] = both;
+            }
+            return true;
+        }
+        if self.drops.len() >= DROPS {
+            return false;
+        }
+        self.drops.push([at[0], at[1], at[2], up[0], up[1], up[2], r].map(|v| (v * 1e4).round() / 1e4));
+        true
+    }
+
+    /// The drops within `reach` of `at` wiped off.
+    pub fn wipe(&mut self, at: [f32; 3], reach: f32) {
+        self.drops.retain(|d| (0..3).map(|k| (d[k] - at[k]).powi(2)).sum::<f32>().sqrt() > reach);
     }
 
     /// What it is called in the list of what a glass holds.

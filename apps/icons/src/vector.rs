@@ -2671,7 +2671,7 @@ impl Editor {
 }
 
 /// A square for the panel with an icon: true when pressed.
-fn tool_button(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, on: bool) -> bool {
+pub fn tool_button(ui: &mut Ui<'_>, r: [f32; 4], glyph: &str, on: bool) -> bool {
     let (ink, accent) = (ui.ink, ui.accent);
     let hov = ui.hit(r);
     let key = 0x7ec1_0000_0000 + ((r[0] as u64) << 16) + r[1] as u64;
