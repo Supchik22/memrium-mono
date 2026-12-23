@@ -130,7 +130,7 @@ fn stack(top: f32, foot: f32, pipe: &str, steel: &str) -> String {
 }
 
 /// Shadow of Chornobyl: the yellow sign, fire between the blades and the dead town in them.
-fn shadow() -> IconDoc {
+fn first_sign() -> Vec<(&'static str, String)> {
     let dark = blades(0.0, 118.0, 488.0);
     let disc = radial("g", 540.0, &[(0.0, "#F0702A", 1.0), (0.3, "#EE8A22", 1.0), (0.62, "#F6C41E", 1.0), (0.9, "#FFE51C", 1.0), (1.0, "#E8B60C", 1.0)]) + &clouds("n", 0.02, 2, [0.72, 0.42, 0.04], 2.6, 0.58) + &format!("<path d=\"{0}\" fill=\"url(#g)\"/><path d=\"{0}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.8\"/>", rough(&(0..72).map(|i| at(i as f32 * 5.0, 532.0)).collect::<Vec<_>>(), 1.6, 3));
     // left: yellow smoke that turns to fire; right: fire; below: a glare on the ground
@@ -165,33 +165,21 @@ fn shadow() -> IconDoc {
         + &clip("k", &(blade(0.0, 118.0, 480.0) + &blade(120.0, 118.0, 480.0))) + &clouds("n", 0.018, 21, [0.03, 0.06, 0.1], 4.0, 0.53)
         + "<g clip-path=\"url(#k)\"><rect x=\"100\" y=\"600\" width=\"1000\" height=\"440\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.75\"/></g>"
         + "<circle cx=\"600\" cy=\"600\" r=\"98\" fill=\"#0A0D15\" stroke=\"#FFDF45\" stroke-width=\"38\"/><circle cx=\"600\" cy=\"600\" r=\"80\" fill=\"none\" stroke=\"#FFF6B8\" stroke-width=\"5\"/><path d=\"M604 640 Q650 630 640 580\" fill=\"none\" stroke=\"#1F4560\" stroke-width=\"16\" stroke-linecap=\"round\"/>";
-    sign("steam_icon_2427410", vec![("sign", disc), ("fire", fire), ("night", night), ("town", town)], 0.434)
+    vec![("sign", disc), ("fire", fire), ("night", night), ("town", town)]
 }
 
-/// Clear Sky: blades of bleached white with the marsh in them, a storm between them.
+fn shadow() -> IconDoc {
+    sign("steam_icon_2427410", first_sign(), 0.434)
+}
+
+/// Clear Sky: the sign of the first game turned inside out, light for dark, as its makers did it, in colder and duller colours.
 fn sky() -> IconDoc {
-    let d = blades(0.0, 158.0, 500.0);
-    let disc = linear("g", [250.0, 150.0, 950.0, 1050.0], &[(0.0, "#1B2150", 1.0), (0.5, "#131638", 1.0), (1.0, "#0C0D24", 1.0)]) + "<circle cx=\"600\" cy=\"600\" r=\"548\" fill=\"url(#g)\"/>";
-    let storm = clip("k", &blades(60.0, 60.0, 530.0)) + &blur("b", 26.0)
-        + &linear("a", [600.0, 600.0, 1010.0, 280.0], &[(0.0, "#16244A", 1.0), (0.4, "#41688C", 1.0), (0.75, "#7FA6BC", 1.0), (1.0, "#C4DCE2", 1.0)])
-        + &linear("c", [0.0, 300.0, 0.0, 600.0], &[(0.0, "#1C1F55", 1.0), (0.6, "#23356B", 1.0), (0.86, "#6F93BE", 1.0), (0.93, "#B8D2E6", 1.0), (1.0, "#1A2450", 1.0)])
-        + &clouds("n", 0.009, 14, [0.78, 0.88, 0.97], 3.0, 0.54) + &clouds("m", 0.013, 23, [0.02, 0.02, 0.1], 3.2, 0.5)
-        + &format!("<g clip-path=\"url(#k)\"><path d=\"{0}\" fill=\"url(#a)\"/><path d=\"{1}\" fill=\"url(#c)\"/><ellipse cx=\"890\" cy=\"420\" rx=\"120\" ry=\"46\" transform=\"rotate(-34 890 420)\" fill=\"#EAF6FA\" fill-opacity=\"0.75\" filter=\"url(#b)\"/><path d=\"{0}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.8\"/><path d=\"{1}{2}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.35\"/><path d=\"{0}{1}{2}\" fill=\"#fff\" filter=\"url(#m)\" opacity=\"0.5\"/>", blade(300.0, 60.0, 535.0), blade(180.0, 60.0, 535.0), blade(60.0, 60.0, 535.0))
-        // lightning over the marsh, its light on the horizon
-        + "<path d=\"M322 330 L366 408 L346 416 L398 500 L384 506 L416 560\" fill=\"none\" stroke=\"#A9C6FF\" stroke-width=\"16\" stroke-opacity=\"0.6\" filter=\"url(#b)\"/><path d=\"M322 330 L366 408 L346 416 L398 500 L384 506 L416 560 M366 408 L402 430\" fill=\"none\" stroke=\"#F2F7FF\" stroke-width=\"10\" stroke-linejoin=\"round\"/></g>";
-    let edge = rough_blades(0.0, 158.0, 500.0, 3.0);
-    let white = clip("k", &d) + &blur("b", 12.0) + &blur("s", 3.0)
-        + &radial("g", 500.0, &[(0.3, "#FFFFFF", 1.0), (0.6, "#F4F3EA", 1.0), (1.0, "#E6E4D6", 1.0)])
-        + &clouds("n", 0.014, 5, [0.62, 0.6, 0.5], 2.8, 0.56)
-        + &format!("<path d=\"{edge}\" fill=\"#05060F\" stroke=\"#05060F\" stroke-width=\"34\" stroke-linejoin=\"round\" filter=\"url(#b)\"/><path d=\"{edge}\" fill=\"url(#g)\"/><g clip-path=\"url(#k)\"><path d=\"{d}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.65\"/>")
-        // the marsh: reeds, a leaning hut on the left, a pylon and dead trees on the right, birds above
-        + "<g fill=\"#6B5C48\" stroke=\"#6B5C48\" stroke-linecap=\"round\" filter=\"url(#s)\"><path d=\"M286 748 L300 690 L372 668 L420 712 L414 790 L292 800 Z\" fill-opacity=\"0.85\" stroke=\"none\"/><path d=\"M276 700 L372 652 L434 716\" fill=\"none\" stroke-width=\"14\"/><path d=\"M322 730 h30 v34 h-30 Z M376 722 h22 v68 h-22 Z\" fill=\"#E9E5D6\" stroke=\"none\"/><path d=\"M200 800 Q320 776 470 806\" fill=\"none\" stroke-width=\"9\" stroke-opacity=\"0.7\"/><path d=\"M232 796 l-8 -58 M250 794 l4 -72 M452 800 l8 -60 M438 800 l-2 -44\" fill=\"none\" stroke-width=\"7\"/></g>"
-        + "<g fill=\"none\" stroke=\"#5F4F3C\" stroke-linecap=\"round\" filter=\"url(#s)\"><path d=\"M826 800 L856 640 L886 800 M838 738 H874 M844 700 H868 M826 662 H886 M834 798 L874 738 M878 798 L838 738\" stroke-width=\"9\"/><path d=\"M968 808 L964 744 L972 690\" stroke-width=\"11\"/><path d=\"M964 746 L996 704 L1024 692 M984 720 L990 682 M965 738 L934 706 L908 700 M944 716 L940 680 M971 696 L954 660 M971 694 L992 652 M983 670 L1004 664 M962 676 L944 668\" stroke-width=\"6\"/><path d=\"M744 810 Q880 784 1040 812\" stroke-width=\"9\" stroke-opacity=\"0.7\"/><path d=\"M764 804 l-6 -52 M782 802 l6 -66 M1010 804 l8 -52\" stroke-width=\"7\"/></g></g>"
-        + &bird(540.0, 200.0, 26.0, "#5B5142") + &bird(640.0, 166.0, 20.0, "#5B5142") + &bird(676.0, 250.0, 24.0, "#6B604F") + &bird(590.0, 290.0, 16.0, "#7A6F5C");
-    let light = blur("b", 10.0) + &linear("g", [250.0, 200.0, 900.0, 1050.0], &[(0.0, "#FFFFFF", 1.0), (0.55, "#DCE6EE", 1.0), (0.8, "#AEBBD0", 0.8), (1.0, "#5A6390", 0.55)])
-        + &format!("<path d=\"{}\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"24\"/><circle cx=\"600\" cy=\"600\" r=\"536\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"14\"/>", rough(&(0..72).map(|i| at(i as f32 * 5.0, 536.0)).collect::<Vec<_>>(), 2.5, 12))
-        + "<circle cx=\"600\" cy=\"600\" r=\"136\" fill=\"#07081A\"/><circle cx=\"600\" cy=\"600\" r=\"96\" fill=\"#C9DCFF\" fill-opacity=\"0.8\" filter=\"url(#b)\"/><circle cx=\"600\" cy=\"600\" r=\"86\" fill=\"#FBFBF6\"/><circle cx=\"600\" cy=\"600\" r=\"30\" fill=\"none\" stroke=\"#C9CCD2\" stroke-width=\"9\"/>";
-    sign("steam_icon_2427420", vec![("sign", disc), ("storm", storm), ("blades", white), ("light", light)], 0.428)
+    let turned = format!("<filter id=\"inverse\" {ALL} color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0\"/><feColorMatrix type=\"saturate\" values=\"0.36\"/><feComponentTransfer><feFuncR type=\"gamma\" exponent=\"1.25\"/><feFuncG type=\"gamma\" exponent=\"1.25\"/><feFuncB type=\"gamma\" exponent=\"1.3\"/></feComponentTransfer></filter>");
+    // (the black rim of the first sign, which our dark plate stands for there, is the white ring here)
+    let ring = linear("g", [250.0, 200.0, 900.0, 1050.0], &[(0.0, "#FFFFFF", 1.0), (0.55, "#DCE6EE", 1.0), (0.8, "#AEBBD0", 1.0), (1.0, "#6F7AA6", 1.0)]) + "<circle cx=\"600\" cy=\"600\" r=\"566\" fill=\"url(#g)\"/>";
+    let mut layers = vec![("ring", ring)];
+    layers.extend(first_sign().into_iter().map(|(name, body)| (name, format!("{turned}<g filter=\"url(#inverse)\">{body}</g>"))));
+    sign("steam_icon_2427420", layers, 0.414)
 }
 
 /// Call of Prypiat: a disc of worn steel, the gratings of the sign glowing round the middle.
