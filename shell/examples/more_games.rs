@@ -1,5 +1,5 @@
-//! Icons of more games, by the pictures Steam gives them: Sven Co-op, The Forest, Besiege, Left 4 Dead, Portal, shapez, The Lab, Undertale, the first
-//! Binding of Isaac, every Wolfenstein; and the Heroic launcher. The marks in `assets/games` are traced from the games' own logos (the faces of 32 px
+//! Icons of more games, by the pictures Steam gives them: Sven Co-op, The Forest, Besiege, Left 4 Dead, Portal, shapez, The Lab, Undertale, both
+//! Bindings of Isaac, every Wolfenstein; and the Heroic launcher. The marks in `assets/games` are traced from the games' own logos (the faces of 32 px
 //! are the pixels themselves). `more_games <out.png> [save]`.
 #[path = "game_icons.rs"]
 #[allow(dead_code)]
@@ -98,7 +98,7 @@ fn others() -> Vec<IconDoc> {
     let specks: String = [(1, 4, 2, 2), (3, 6, 1, 1), (29, 4, 2, 2), (28, 6, 1, 1), (1, 18, 2, 2), (3, 17, 1, 1), (29, 18, 2, 2), (28, 17, 1, 1), (2, 23, 2, 3), (28, 23, 2, 3)].iter().map(|(x, y, w, h)| format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#CFCDB4\" opacity=\"0.7\"/>", x * 16, y * 16, w * 16, h * 16)).collect();
     let heroic = include_str!("assets/games/heroic.svg");
     let (from, cut) = (heroic.find('>').unwrap() + 1, heroic.match_indices("<path").nth(1).unwrap().0);
-    let place = |body: &str| format!("<g transform=\"translate(256 256) scale(1.04) translate(-146 -196.5)\">{body}</g>");
+    let place = |body: &str| format!("<g transform=\"translate(256 256) scale(1.1) translate(-146 -196.5)\">{body}</g>");
     vec![
         icon("steam_icon_242760", ["#1C1D16", "#040403"], vec![
             ("skull", "<radialGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" cx=\"226\" cy=\"170\" r=\"330\"><stop offset=\"0\" stop-color=\"#B7A878\"/><stop offset=\"0.5\" stop-color=\"#8A7B50\"/><stop offset=\"1\" stop-color=\"#3E3620\"/></radialGradient>".to_string() + &clouds("a", 0.028, 7, [0.16, 0.13, 0.06], 5.0, 0.5) + &clouds("b", 0.05, 3, [0.86, 0.8, 0.6], 5.0, 0.6) + &format!("<path d=\"{skull}\" fill=\"url(#g)\"/><path d=\"{skull}\" fill=\"#fff\" filter=\"url(#a)\" opacity=\"0.75\"/><path d=\"{skull}\" fill=\"#fff\" filter=\"url(#b)\" opacity=\"0.5\"/>"), Piece),
@@ -122,11 +122,12 @@ fn others() -> Vec<IconDoc> {
             ("floor", ground(["#8A6A50", "#54402F"]) + &clouds("a", 0.02, 4, [0.3, 0.32, 0.14], 4.0, 0.5) + &clouds("b", 0.03, 9, [0.24, 0.14, 0.1], 4.0, 0.52) + &full("fill=\"#fff\" filter=\"url(#a)\"", 0.5) + &full("fill=\"#fff\" filter=\"url(#b)\"", 0.6) + &specks, Paint),
             ("isaac", format!("<g shape-rendering=\"crispEdges\">{boy}</g>"), Bare),
         ]),
-        icon("com.heroicgameslauncher.hgl", ["#33405C", "#141A2A"], vec![
-            // (blue, as the released program has it; the picture in its repository is yellow by now)
-            ("rim", place(&heroic[from..cut].replace("#FFBF00\"", "#05070C\" stroke=\"#05070C\" stroke-width=\"26\" stroke-linejoin=\"round\"")), Piece),
-            ("shield", down("g", [0.0, 393.0], &["#4B93FF", "#35B4F2", "#16E0EA"]) + &place(&heroic[from..cut].replace("#FFBF00", "url(#g)")), Piece),
-            ("sword", place(&heroic[cut..heroic.rfind("</svg>").unwrap()].replace("#020619", "#05070C")), Paint),
+        // (the pixels of the icon the game installs)
+        icon("steam_icon_250900", ["#A87650", "#6E4527"], vec![("isaac", mark(include_str!("assets/games/isaac-rebirth.svg"), [256.0, 256.0, 448.0], "#000"), Bare)]),
+        // the launcher's icon since 2026: a dark shield with a golden sword (the blue one is older)
+        icon("com.heroicgameslauncher.hgl", ["#FFD35A", "#E8920F"], vec![
+            ("shield", down("g", [0.0, 393.0], &["#2A2212", "#0D0A03"]) + &place(&heroic[from..cut].replace("#FFBF00", "url(#g)")), Piece),
+            ("sword", down("g", [30.0, 370.0], &["#FFD04A", "#F0AE2C", "#DC860C"]) + &place(&heroic[cut..heroic.rfind("</svg>").unwrap()].replace("#020619", "url(#g)")), Piece),
         ]),
     ]
 }
