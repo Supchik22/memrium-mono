@@ -377,7 +377,7 @@ fn rest() -> Vec<IconDoc> {
 
 /// The pictures the user picked, under the names Files asks for.
 pub fn chosen() -> Vec<IconDoc> {
-    let all: Vec<IconDoc> = [music(), printing(), code(), languages(), rest(), again()].concat();
+    let all: Vec<IconDoc> = [music(), printing(), code(), languages(), rest(), again(), third()].concat();
     [
         ("mmpz 2", "application-x-lmms-project"),
         ("mid 1", "audio-midi"),
@@ -408,6 +408,9 @@ pub fn chosen() -> Vec<IconDoc> {
         ("torrent 1", "application-x-bittorrent"),
         ("sommerso 1", "application-x-sommerso"),
         ("pxo 2", "application-x-pixelorama"),
+        ("audio 11", "audio-x-generic"),
+        ("scad 9", "application-x-openscad"),
+        ("xcf 3", "image-x-xcf"),
         ("json 3", "application-json"),
         ("java 4", "text-x-java"),
         ("odt 3", "application-vnd.oasis.opendocument.text"),

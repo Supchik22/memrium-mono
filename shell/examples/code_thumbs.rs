@@ -31,7 +31,8 @@ fn main() {
         let base = fsops::icon_names(&entry).into_iter().find_map(|nm| index.load(nm, n)).expect("an icon");
         // (as Files: only text and code get the minimap)
         let written = matches!(entry.kind, Kind::Text | Kind::Code);
-        let img = written.then(|| memrium_de::thumbs::code_preview(&base, path, entry.kind == Kind::Text)).flatten().unwrap_or(base);
+        let img = written.then(|| memrium_de::thumbs::code_preview(&base, path, entry.kind == Kind::Text)).flatten();
+        let img = if entry.kind == Kind::Audio { memrium_de::thumbs::audio_preview(Some(&base), path) } else { img }.unwrap_or(base);
         for half in 0..2 {
             image::imageops::overlay(&mut out, &img, (gap + i as u32 * (n + gap)) as i64, (gap + half * (n + 2 * gap)) as i64);
         }

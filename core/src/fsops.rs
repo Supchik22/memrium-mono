@@ -323,6 +323,7 @@ pub fn icon_names(e: &Entry) -> Vec<&'static str> {
         // models: what a printer takes, what a scene is made of
         "stl" | "3mf" | "gcode" => vec!["model-stl"],
         "obj" | "glb" | "gltf" | "ply" | "fbx" => vec!["model-obj", "model-x-generic"],
+        "scad" => vec!["application-x-openscad"],
         "ino" => vec!["text-x-arduino", "text-x-c++src"],
         "pt" | "pth" => vec!["application-x-pytorch"],
         "npy" | "npz" => vec!["application-x-numpy"],
@@ -2088,6 +2089,9 @@ mod tests {
         assert_eq!(first("song.mmpz"), "application-x-lmms-project");
         assert_eq!(first("lead.mid"), "audio-midi");
         assert_eq!(first("part.3mf"), "model-stl");
+        assert_eq!(first("box.scad"), "application-x-openscad");
+        assert_eq!(first("song.wav"), "audio-x-generic");
+        assert_eq!(first("photo.xcf"), "image-x-xcf");
         assert_eq!(first("blink.ino"), "text-x-arduino");
         assert_eq!(first("icon.sommerso"), "application-x-sommerso");
         assert_eq!(first("project.godot"), "application-x-godot-project");

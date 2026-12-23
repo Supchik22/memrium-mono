@@ -570,7 +570,6 @@ fn files() -> Vec<IconDoc> {
         ),
     ];
     for (name, colour, mark) in [
-        ("audio-x-generic", "#FF3B6B", lu("music")),
         ("video-x-generic", "#7B5CF0", lu("clapperboard")),
         ("text-x-script", "#3F7FF0", lu("code")),
         ("text-markdown", "#5B6573", lg("markdown")),
@@ -634,7 +633,6 @@ fn files() -> Vec<IconDoc> {
     v.push(plate_page("application-x-kdenlive", "kdenlive", ("#2A2D33", "#0B0C0E", "#000000", "#5A606A")));
     // files of a program carry the program's own icon
     for (name, app) in [
-        ("image-x-xcf", "gimp"),
     ] {
         v.push(app_page(name, app));
     }
