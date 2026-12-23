@@ -181,6 +181,7 @@ impl Composer {
         (self.view, self.picker, self.cdrag, self.sel) = (0, None, None, None);
         self.also.clear();
         self.insp_scroll = 0.0;
+        (self.zoom, self.at.pan) = (1.0, [0.0; 2]);
         // (the stage shows all of the square now)
         self.redraw_stage();
     }
@@ -188,6 +189,7 @@ impl Composer {
     /// The choosing is over; `keep`: with the frame there is now.
     pub(super) fn end_crop(&mut self, keep: bool) {
         let Some(c) = self.crop.take() else { return };
+        (self.zoom, self.at.pan) = (1.0, [0.0; 2]);
         self.redraw_stage();
         let Some(d) = self.doc.as_mut().filter(|_| keep) else { return };
         let canvas = Canvas::framed(c.frame, c.side);

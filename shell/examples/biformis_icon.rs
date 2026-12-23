@@ -241,7 +241,7 @@ fn new_doc(name: &str, (top, bottom): (u32, u32)) -> IconDoc {
 
 fn put(d: &mut IconDoc, name: &str, s: Solid) {
     let id = d.fresh_id();
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props::default()) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props::default()) }) });
 }
 
 const WHITE: (u32, u32) = (0xFDFDFD, 0xE2E4E6);

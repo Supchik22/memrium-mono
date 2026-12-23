@@ -15,17 +15,21 @@ pub(super) fn outline_of(mask: &image::RgbaImage, colour: [f32; 3]) -> image::Rg
     let (w, h) = (mask.width() as usize, mask.height() as usize);
     let a: Vec<f32> = mask.pixels().map(|p| p[3] as f32 / 255.0).collect();
     // grey-scale dilation and erosion by 2 pixels, one direction at a time; their difference is the edge
+    // (whole rows at a time, as quick as the processor can: the shape can be as big as the stage)
     let pass = |src: &[f32], horizontal: bool, grow: bool| -> Vec<f32> {
-        let mut out = vec![0.0f32; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                let mut v = if grow { 0.0f32 } else { 1.0 };
-                for d in -2i32..=2 {
-                    let (xx, yy) = if horizontal { ((x as i32 + d).clamp(0, w as i32 - 1) as usize, y) } else { (x, (y as i32 + d).clamp(0, h as i32 - 1) as usize) };
-                    let s = src[yy * w + xx];
-                    v = if grow { v.max(s) } else { v.min(s) };
-                }
-                out[y * w + x] = v;
+        let mut out = src.to_vec();
+        let mut wide = vec![0.0f32; w + 4];
+        let join = |to: &mut [f32], from: &[f32]| to.iter_mut().zip(from).for_each(|(o, s)| *o = if grow { o.max(*s) } else { o.min(*s) });
+        for (y, row) in out.chunks_exact_mut(w.max(1)).enumerate() {
+            if horizontal {
+                wide[2..w + 2].copy_from_slice(row);
+                (wide[0], wide[1], wide[w + 2], wide[w + 3]) = (row[0], row[0], row[w - 1], row[w - 1]);
+                [0, 1, 3, 4].iter().for_each(|&d| join(row, &wide[d..d + w]));
+            } else {
+                [-2i32, -1, 1, 2].iter().for_each(|d| {
+                    let from = (y as i32 + d).clamp(0, h as i32 - 1) as usize * w;
+                    join(row, &src[from..from + w]);
+                });
             }
         }
         out
@@ -83,14 +87,32 @@ impl Composer {
         let light = self.backdrop == 1;
         let sc = if light { [0.1, 0.1, 0.12] } else { [1.0, 1.0, 1.0] };
 
+        // a picture lies under all the rest, and may be bigger than its room
+        let picture = self.is_picture() && self.view == 0;
+        let moving = self.move_view(ui);
+        if picture {
+            self.place_picture();
+            self.update_backdrop(self.big_rect);
+            self.request_render();
+            self.paint_picture(ui);
+        }
+        self.over = picture && self.overflows();
+
         // the looks (the system's styles, each light or dark), history and the backdrop
         let (mut style, dark) = self.look.parts();
         let mut mode = if dark { 1 } else { 0 };
         // (what lies on the photo has a bed: the looks, the light, the ground, the wallpaper's name and the row at the bottom)
+        let mut covered = moving;
         let (left, right, low) = (stage[0] + 14.0, stage[0] + stage[2] - 14.0, stage[1] + stage[3] - 42.0);
         for r in [[left, stage[1] + 14.0, 204.0, 28.0], [stage[0] + 226.0, stage[1] + 14.0, 116.0, 28.0], [stage[0] + 354.0, stage[1] + 14.0, 76.0, 28.0], [right - 78.0, stage[1] + 14.0, 78.0, 28.0], [right - 226.0, stage[1] + 48.0, 226.0, 24.0], [left, low, 130.0, 28.0], [stage[0] + stage[2] / 2.0 - 100.0, low, 200.0, 28.0], [right - 136.0, low, 136.0, 28.0]] {
+            // (the wallpaper's name is there with the photo only)
+            if r[3] == 24.0 && self.backdrop != 3 {
+                continue;
+            }
             let round = ui.corner(r[3] / 2.0);
             self.stage_bed(ui, r, round);
+            // (what lies over the picture has the pointer to itself)
+            covered |= inside(ui.mouse, r);
         }
         let mut changed = ui.segmented([stage[0] + 14.0, stage[1] + 14.0, 204.0, 28.0], &["Default", "Clear", "Tinted"], &mut style);
         changed |= ui.segmented([stage[0] + 226.0, stage[1] + 14.0, 116.0, 28.0], &["Light", "Dark"], &mut mode);
@@ -177,80 +199,80 @@ impl Composer {
             let y = stage[1] + stage[3] - 42.0;
             let r = [stage[0] + stage[2] - 150.0, y, 136.0, 28.0];
             ui.fill(r, 14.0, sc, 0.1);
-            let mut z = self.zoom;
-            for (label, dx, step) in [("−", 0.0, -0.1), ("+", 108.0, 0.1)] {
+            for (label, dx, nearer) in [("−", 0.0, false), ("+", 108.0, true)] {
                 let b = [r[0] + dx, r[1], 28.0, 28.0];
                 if ui.hit(b) {
                     ui.want_cursor(Cursor::Pointer);
                     if ui.click {
-                        z += step;
+                        self.zoom_step(nearer);
                     }
                 }
                 ui.text(b[0] + 14.0, b[1] + 19.0, label, 16.0, true, sc, 0.9, Align::Center);
             }
             let mid = [r[0] + 28.0, r[1], 80.0, 28.0];
             if ui.hit(mid) && ui.click {
-                z = 1.0;
+                self.toggle_actual();
             }
-            ui.text(mid[0] + 40.0, mid[1] + 18.5, &format!("{}%", (self.zoom * 100.0).round()), 12.5, false, sc, 0.85, Align::Center);
-            if ui.scroll != 0.0 && ui.mods.ctrl && inside(ui.mouse, stage) {
-                z += if ui.scroll > 0.0 { -0.1 } else { 0.1 };
-            }
-            self.set_zoom(z);
+            ui.text(mid[0] + 40.0, mid[1] + 18.5, &format!("{}%", self.percent().round()), 12.5, false, sc, 0.85, Align::Center);
         }
         if self.view == 1 {
             self.draw_grid(ui, stage, sc);
             return;
         }
 
-        // the icon, under the controls; a picture in the middle of all the room between the toolbox, the hint and the looks
+        // the icon, under the controls
         let canvas = self.canvas();
-        if self.is_picture() {
-            let (side, top, low) = (76.0, 96.0, if self.crop.is_some() { 64.0 } else { 72.0 + STRIP_H + 10.0 });
-            let room = [(stage[2] - 2.0 * side).max(80.0), (stage[3] - top - low).max(80.0)];
-            if room != self.room {
-                self.room = room;
-                self.version += 1;
-            }
-            let big = self.n() as f32;
-            let middle = [stage[0] + side + room[0] / 2.0, stage[1] + top + room[1] / 2.0];
-            let half = |k: usize| (canvas.frame[k] + canvas.frame[k + 2] / 2.0) * big;
-            self.big_rect = [(middle[0] - half(0)).round(), (middle[1] - half(1)).round(), big, big];
-        } else {
+        if !picture {
             let big = self.n() as f32;
             let top = if self.backdrop == 3 { 78.0 } else { 58.0 };
             self.big_rect = [stage[0] + stage[2] / 2.0 - big / 2.0, stage[1] + top, big, big];
+            self.update_backdrop(self.big_rect);
         }
         let rect = self.big_rect;
         let seen = canvas.within(rect);
-        self.update_backdrop(rect);
-        if let Some(s) = &self.shown {
+        if let Some(s) = self.shown.as_ref().filter(|_| !picture) {
             let side = s.img.width() as f32;
             ui.push_clip(stage);
             ui.picture(seen, &s.big, canvas.within([0.0, 0.0, side, side]), 1.0);
             ui.pop_clip();
         }
+        // what is done on the picture hears nothing of a press on the controls over it, nor while the hand moves it
+        let tools = [stage[0] + 14.0, stage[1] + 56.0, 48.0, vector::Tool::ALL.len() as f32 * 40.0 + 26.0];
+        covered |= self.over && inside(ui.mouse, tools);
+        let (mouse, click) = (ui.mouse, ui.click);
+        let busy = self.cdrag.is_some() || self.vec.busy() || self.spray.last.is_some() || self.crop.is_some_and(|c| c.drag.is_some());
+        let deaf = picture && covered && !busy;
+        let hush = |ui: &mut Ui<'_>, on: bool| (ui.mouse, ui.click) = if on && deaf { ([-1000.0; 2], false) } else { (mouse, click) };
         if self.crop.is_some() {
+            hush(ui, true);
             self.draw_crop(ui, rect);
+            hush(ui, false);
             return;
         }
         if !canvas.is_whole() {
             // where the picture ends, though it may be empty there
+            ui.push_clip(stage);
             for e in [[seen[0] - 1.0, seen[1] - 1.0, seen[2] + 2.0, 1.0], [seen[0] - 1.0, seen[1] + seen[3], seen[2] + 2.0, 1.0], [seen[0] - 1.0, seen[1], 1.0, seen[3]], [seen[0] + seen[2], seen[1], 1.0, seen[3]]] {
                 ui.fill(e, 0.0, sc, 0.25);
             }
+            ui.pop_clip();
         }
         self.vec.status.clear();
-        self.stage_bed(ui, [stage[0] + 14.0, stage[1] + 56.0, 48.0, vector::Tool::ALL.len() as f32 * 40.0 + 26.0], 16.0);
+        self.stage_bed(ui, tools, 16.0);
         self.vec.toolbox(ui, stage[0] + 14.0, stage[1] + 56.0);
         self.spray_button(ui, [stage[0] + 70.0, stage[1] + 80.0, 48.0, 44.0]);
+        hush(ui, true);
         if self.spraying().is_some() {
             self.spray_stage(ui, rect);
         } else if self.drawing() {
             self.vec_stage(ui, stage, rect);
         } else {
+            ui.push_clip(stage);
             self.draw_outline(ui, rect);
+            ui.pop_clip();
         }
+        self.inking = self.drawing();
+        hush(ui, false);
         if !self.vec.status.is_empty() || self.drawing() {
             let status = if self.vec.status.is_empty() { self.vec.hint() } else { self.vec.status.clone() };
             let status = fit(ui, &status, 12.0, false, stage[2] - 250.0);
@@ -338,14 +360,16 @@ impl Composer {
     /// glass has nothing to show.
     pub(super) fn update_backdrop(&mut self, rect: [f32; 4]) {
         let key = (self.backdrop_img_wall(), Self::rect_key(self.stage), Self::rect_key(rect));
-        if !self.photo() || self.view != 0 {
+        // (one with no glass is drawn on nothing)
+        if !self.photo() || self.view != 0 || (self.is_picture() && self.at.part.is_some()) {
             if self.behind.take().is_some() {
                 self.version += 1;
             }
             self.backdrop_key = None;
             return;
         }
-        if self.backdrop_key == Some(key) {
+        // (a picture that is being moved keeps what it had behind it until it is let go)
+        if self.backdrop_key == Some(key) || (self.at.hand.is_some() && self.behind.is_some()) {
             return;
         }
         self.backdrop_key = Some(key);
@@ -403,8 +427,8 @@ impl Composer {
 
     /// A solid dark bed for controls that lie on the photo (on a plain stage they are read without one).
     pub(super) fn stage_bed(&self, ui: &mut Ui<'_>, r: [f32; 4], radius: f32) {
-        if self.photo() {
-            ui.fill(r, radius, [0.10, 0.10, 0.11], 0.86);
+        if self.photo() || self.over {
+            ui.fill(r, radius, if ui.dark { [0.10, 0.10, 0.11] } else { [0.96, 0.96, 0.97] }, 0.86);
         }
     }
 
@@ -672,26 +696,47 @@ impl Composer {
         }
 
         if let Some(Sel::Node(id)) = self.sel {
-            let stale = self.outline.as_ref().is_none_or(|(i, v, l, _)| *i != id || *v != self.version || *l != self.look);
+            let part = self.at.part.filter(|_| doc.canvas != Canvas::WHOLE);
+            // (its shape is not drawn anew for every step of a picture on the move)
+            let stale = self.outline.as_ref().is_none_or(|(i, v, l, p, _)| *i != id || *v != self.version || *l != self.look || (*p != part && self.at.hand.is_none()));
             if stale {
-                let n = self.n();
-                let mask = self.drawer.silhouette(&doc, self.look, id, n);
-                self.sel_box = mask.as_ref().and_then(|m| {
-                    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
-                    for (x, y, p) in m.enumerate_pixels() {
-                        if p[3] > 40 {
-                            x0 = x0.min(x);
-                            y0 = y0.min(y);
-                            x1 = x1.max(x);
-                            y1 = y1.max(y);
+                // (as big as a picture is shown it can be huge: the box is found on a smaller one, once for every zoom)
+                let mut mask = None;
+                let key = (id, self.version, self.look);
+                if part.is_none() || self.boxed.as_ref().is_none_or(|b| b.0 != key) {
+                    let n = self.n().min(1600);
+                    let whole = iconrender::Part { side: n, at: [0, 0], size: [n, n] };
+                    let small = part.and_then(|_| self.drawer.silhouette_part(&doc, self.look, id, whole));
+                    mask = small.or_else(|| self.drawer.silhouette(&doc, self.look, id, n));
+                    let found = mask.as_ref().and_then(|m| {
+                        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+                        for (x, y, p) in m.enumerate_pixels() {
+                            if p[3] > 40 {
+                                x0 = x0.min(x);
+                                y0 = y0.min(y);
+                                x1 = x1.max(x);
+                                y1 = y1.max(y);
+                            }
                         }
-                    }
-                    (x0 <= x1).then(|| [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32])
+                        (x0 <= x1).then(|| [x0, y0, x1 - x0, y1 - y0].map(|v| v as f32 / n as f32))
+                    });
+                    self.boxed = Some((key, found));
+                }
+                self.sel_box = self.boxed.and_then(|b| b.1).map(|b| b.map(|v| v * rect[2]));
+                // (and the shape only where it is seen, at the window's own pixels)
+                let near = part.and_then(|p| {
+                    let less = |v: f32| (v / self.px_scale).round();
+                    let p = iconrender::Part { side: less(p.side as f32) as u32, at: p.at.map(|v| less(v as f32) as i32), size: p.size.map(|v| (less(v as f32) as u32).max(1)) };
+                    self.drawer.silhouette_part(&doc, self.look, id, p)
                 });
-                self.outline = mask.map(|m| (id, self.version, self.look, Arc::new(Pic::from_rgba(self.n(), self.n(), outline_of(&m, accent).as_raw()))));
+                self.outline = near.or(mask).map(|m| (id, self.version, self.look, part, Arc::new(Pic::from_rgba(m.width(), m.height(), outline_of(&m, accent).as_raw()))));
             }
-            if let Some((_, _, _, pic)) = &self.outline {
-                ui.picture(rect, pic, [0.0, 0.0, rect[2], rect[3]], 1.0);
+            if let Some((_, _, _, part, pic)) = &self.outline {
+                let to = part.map_or(rect, |p| {
+                    let k = rect[2] / p.side as f32;
+                    [rect[0] + p.at[0] as f32 * k, rect[1] + p.at[1] as f32 * k, p.size[0] as f32 * k, p.size[1] as f32 * k]
+                });
+                ui.picture(to, pic, [0.0, 0.0, pic.w as f32, pic.h as f32], 1.0);
             }
         } else {
             self.sel_box = None;
@@ -730,8 +775,9 @@ impl Composer {
                 return;
             }
             let (x, y) = (ui.mouse[0] - rect[0], ui.mouse[1] - rect[1]);
-            let n = self.n();
-            match self.drawer.hit(&doc, self.look, n, x, y) {
+            let n = self.n().min(1024);
+            let k = n as f32 / rect[2];
+            match self.drawer.hit(&doc, self.look, n, x * k, y * k) {
                 Some(id) => {
                     // a layer that is already picked keeps the company; Shift or Ctrl adds or takes out
                     let in_company = self.picked().contains(&id);
@@ -782,9 +828,12 @@ impl Composer {
             if !inside(m, self.canvas().within(rect)) {
                 return None;
             }
-            let x = (((m[0] - rect[0]) / rect[2]) * s.img.width() as f32) as u32;
-            let y = (((m[1] - rect[1]) / rect[3]) * s.img.height() as f32) as u32;
-            let p = s.img.get_pixel(x.min(s.img.width() - 1), y.min(s.img.height() - 1)).0;
+            let at = |k: usize, long: u32| ((m[k] - rect[k]) / rect[2 + k] - s.covers[k]) / s.covers[2 + k] * long as f32;
+            let (x, y) = (at(0, s.img.width()), at(1, s.img.height()));
+            if x < 0.0 || y < 0.0 || x >= s.img.width() as f32 || y >= s.img.height() as f32 {
+                return None;
+            }
+            let p = s.img.get_pixel(x as u32, y as u32).0;
             (p[3] > 24).then(|| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0])
         });
         if let Some(c) = found {

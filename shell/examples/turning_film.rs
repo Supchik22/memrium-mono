@@ -48,7 +48,7 @@ fn main() {
                 now.drops = s.drops.clone();
             }
             if let Some(Kind::Layer(l)) = doc.find_mut(*id).map(|n| &mut n.kind) {
-                l.svg = now.to_svg();
+                l.svg = now.to_svg().into();
             }
         }
         let img = r.render(&doc, Appearance::Default, side as u32 * 2);

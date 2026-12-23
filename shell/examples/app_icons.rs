@@ -41,7 +41,7 @@ fn add(doc: &mut IconDoc, name: &str, body: &str, g: Glass, opacity: f32, scale:
     let id = doc.next_id;
     doc.next_id += 1;
     let props = Props { glass: g, opacity, scale, offset, ..Props::default() };
-    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(body), props: Variants::new(props) }) });
+    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(body)).into(), props: Variants::new(props) }) });
 }
 
 /// The dark look: the icon's own colours on a black plate.
@@ -155,7 +155,7 @@ fn krita() -> IconDoc {
         let id = d.next_id;
         d.next_id += 1;
         let props = Props { glass: g, scale: 1.0, offset: [0.01, 0.01], ..Props::default() };
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg_text.to_string(), props: Variants::new(props) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg_text.to_string()).into(), props: Variants::new(props) }) });
     }
     // on the black plate the dark brush would vanish: lighter greys
     darken(&mut d, &[("brush handle", "#A9B1C2", 1.0), ("bristles", "#D8DCE6", 1.0)]);
@@ -252,7 +252,7 @@ fn cs2() -> IconDoc {
         let id = d.next_id;
         d.next_id += 1;
         let props = Props { glass: g, ..Props::default() };
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg_text.to_string(), props: Variants::new(props) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg_text.to_string()).into(), props: Variants::new(props) }) });
     }
     plain_tinted(&mut d);
     d
@@ -278,7 +278,7 @@ fn mindustry() -> IconDoc {
     for (name, svg_text, g) in parts {
         let id = d.next_id;
         d.next_id += 1;
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg_text.to_string(), props: Variants::new(Props { glass: g, ..Props::default() }) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg_text.to_string()).into(), props: Variants::new(Props { glass: g, ..Props::default() }) }) });
     }
     plain_tinted(&mut d);
     d

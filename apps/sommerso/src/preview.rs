@@ -47,9 +47,7 @@ impl Composer {
         // (of a picture with a frame it is the square the frame is cut of: that is what is drawn, and what the tools reach)
         let f = self.canvas().frame;
         if self.is_picture() {
-            // (as big as the stage has room for)
-            let side = (self.room[0] / f[2]).min(self.room[1] / f[3]) * self.zoom;
-            return side.clamp(80.0, 1600.0).round() as u32;
+            return self.square().round() as u32;
         }
         let shown = (BIG as f32 * self.zoom).clamp(160.0, 640.0);
         (shown / f[2].max(f[3])).min(1600.0).round() as u32
@@ -57,6 +55,9 @@ impl Composer {
 
     /// The pixels of the picture on the stage: the icon is drawn as big as the screen shows it, never stretched
     pub(super) fn n_px(&self) -> u32 {
+        if self.is_picture() {
+            return self.whole_px();
+        }
         ((self.n() as f32 * self.px_scale).round() as u32).clamp(self.n(), 1600)
     }
 
@@ -64,15 +65,16 @@ impl Composer {
     pub(super) fn request_render(&mut self) {
         let Some(doc) = self.doc.clone() else { return };
         let by_icon = self.by_icon && self.look == Appearance::TintedLight;
-        if self.sent != Some((self.version, self.look, by_icon)) {
-            self.sent = Some((self.version, self.look, by_icon));
+        let part = self.at.part.filter(|_| self.is_picture());
+        if self.sent != Some((self.version, self.look, by_icon, part)) {
+            self.sent = Some((self.version, self.look, by_icon, part));
             match &self.jobs {
                 Some(tx) => {
                     // (an object taken again: the careful picture of how it was is given up, not waited for)
                     if self.drafting {
                         self.stop.now();
                     }
-                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting && !self.is_picture(), draft: self.drafting });
+                    let _ = tx.send(Job { version: self.version, look: self.look, doc: doc.clone(), flat: self.flat, n: self.n_px(), px: self.px_scale, tune: self.tune, backdrop: self.behind.clone(), behind: Vec::new(), by_icon, grid: false, small: !self.drafting && !self.is_picture(), draft: self.drafting, part });
                 }
                 None => {
                     let mut r = Renderer::new();
@@ -81,10 +83,12 @@ impl Composer {
                     r.backdrop = self.behind.clone();
                     r.tint_by_icon = by_icon;
                     r.draft = self.drafting;
-                    let img = r.render(&doc, self.look, self.n_px());
+                    let img = part.and_then(|p| r.render_part(&doc, self.look, p));
+                    let part = part.filter(|_| img.is_some());
+                    let img = img.unwrap_or_else(|| r.render(&doc, self.look, self.n_px()));
                     r.backdrop = None;
                     let small = if self.drafting || self.is_picture() { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
-                    self.accept(Done::One { version: self.version, look: self.look, big: pic_of(&img), img, small });
+                    self.accept(Done::One { version: self.version, look: self.look, part, big: pic_of(&img), img, small });
                 }
             }
         }
@@ -94,7 +98,7 @@ impl Composer {
             self.grid_sent = Some(self.version);
             match &self.jobs {
                 Some(tx) => {
-                    let _ = tx.send(Job { version: self.version, look: self.look, doc, flat: self.flat, n: GRID_N, px: 1.0, tune: self.tune, backdrop: None, behind: self.grid_behind.clone().unwrap_or_default(), by_icon: false, grid: true, small: false, draft: false });
+                    let _ = tx.send(Job { version: self.version, look: self.look, doc, flat: self.flat, n: GRID_N, px: 1.0, tune: self.tune, backdrop: None, behind: self.grid_behind.clone().unwrap_or_default(), by_icon: false, grid: true, small: false, draft: false, part: None });
                 }
                 None => {
                     let mut r = Renderer::new();
@@ -114,18 +118,19 @@ impl Composer {
 
     pub(super) fn accept(&mut self, d: Done) {
         match d {
-            Done::One { version, look, img, big, small } => {
+            Done::One { version, look, part, img, big, small } => {
                 // a picture of an older document is shown until the newer one arrives, but not after a newer one has been shown
                 if self.shown.as_ref().is_some_and(|s| s.version > version) {
                     return;
                 }
+                let covers = part.map_or([0.0, 0.0, 1.0, 1.0], |p| [p.at[0] as f32, p.at[1] as f32, p.size[0] as f32, p.size[1] as f32].map(|v| v / p.side as f32));
                 // (a rough picture, drawn while an object turns, comes without the small copies: the last ones stay)
                 let small = if small.is_empty() && self.shown.as_ref().is_some_and(|s| s.look == look) {
                     self.shown.take().map(|s| s.small).unwrap_or_default()
                 } else {
                     small.iter().map(|(n, img)| (*n, pic_of(img))).collect()
                 };
-                self.shown = Some(Shown { version, look, big, img, small });
+                self.shown = Some(Shown { version, look, big, img, small, part, covers });
             }
             Done::Grid { version, imgs } => {
                 if self.grid.as_ref().is_some_and(|g| g.0 > version) {

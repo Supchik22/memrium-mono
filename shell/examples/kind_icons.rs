@@ -55,7 +55,7 @@ impl Doc {
     fn layer(&mut self, name: &str, body: String, props: Props) -> &mut Doc {
         let id = self.0.next_id;
         self.0.next_id += 1;
-        self.0.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(props) }) });
+        self.0.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(props) }) });
         self
     }
     /// the Dark look of a layer: painted in one colour

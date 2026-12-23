@@ -11,7 +11,7 @@ fn doc(g: Glass, opacity: f32) -> IconDoc {
     let mut add = |name: &str, svg: String, props: Props| {
         let id = d.next_id;
         d.next_id += 1;
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg, props: Variants::new(props) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(props) }) });
     };
     let none = Glass { enabled: false, ..Glass::default() };
     add("behind", rect(220, 220, 220, "#BBBBBB"), Props { glass: none, opacity: 0.8, ..Props::default() });

@@ -240,9 +240,10 @@ impl Composer {
                 v
             }),
             Menu::new("View", vec![
-                Item::new(30, "Zoom in").enabled(self.zoom < 2.0),
-                Item::new(31, "Zoom out").enabled(self.zoom > 0.5),
-                Item::new(32, "Actual size").enabled((self.zoom - 1.0).abs() > 1e-3),
+                Item::new(30, "Zoom in").enabled(self.zoom < self.zoom_range()[1]),
+                Item::new(31, "Zoom out").enabled(self.zoom > self.zoom_range()[0]),
+                Item::new(32, if self.is_picture() { "Fit in the window" } else { "Actual size" }).enabled((self.zoom - 1.0).abs() > 1e-3),
+                Item::new(36, "Pixel for pixel").enabled(self.is_picture()),
                 Item::sep(),
                 Item::new(33, "All looks").checked(self.view == 1),
                 Item::new(34, "Flat glass").checked(self.flat),
@@ -304,9 +305,10 @@ impl Composer {
             19 => self.centre_picked(),
             20 => self.reset_current(),
             21 => self.confirm_reset_all = true,
-            30 => self.set_zoom(self.zoom + 0.1),
-            31 => self.set_zoom(self.zoom - 0.1),
-            32 => self.set_zoom(1.0),
+            30 => self.zoom_step(true),
+            31 => self.zoom_step(false),
+            32 => self.fit_view(),
+            36 => self.zoom_at(self.actual(), self.middle()),
             33 => {
                 self.view = 1 - self.view;
                 self.cdrag = None;

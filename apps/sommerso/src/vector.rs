@@ -1355,6 +1355,11 @@ impl Editor {
         self.touch();
     }
 
+    /// Something is being dragged.
+    pub fn busy(&self) -> bool {
+        self.drag.is_some() || self.guide_drag.is_some()
+    }
+
     pub fn contains(&self, screen: P) -> bool {
         inside(screen, self.view)
     }

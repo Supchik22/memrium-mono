@@ -40,7 +40,7 @@ fn add(doc: &mut IconDoc, name: &str, body: &str, g: Glass, opacity: f32, scale:
     let id = doc.next_id;
     doc.next_id += 1;
     let props = Props { glass: g, opacity, scale, offset, ..Props::default() };
-    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(body), props: Variants::new(props) }) });
+    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(body)).into(), props: Variants::new(props) }) });
 }
 
 /// The dark look: the icon's own colours on a black plate.

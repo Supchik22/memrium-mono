@@ -21,7 +21,7 @@ impl Composer {
         let id = doc.fresh_id();
         let svg = vector::Drawing::default().to_svg();
         let count = doc.nodes.len() + 1;
-        doc.nodes.push(icondoc::Node { id, name: format!("Drawing {count}"), kind: Kind::Layer(icondoc::Layer { svg, props: icondoc::Variants::new(Props::default()) }) });
+        doc.nodes.push(icondoc::Node { id, name: format!("Drawing {count}"), kind: Kind::Layer(icondoc::Layer { svg: svg.into(), props: icondoc::Variants::new(Props::default()) }) });
         self.sel = Some(Sel::Node(id));
         self.also.clear();
         self.touch();
@@ -38,6 +38,16 @@ impl Composer {
             (Some(Sel::Node(id)), Some(d)) => layer_svg(d, id).map(|s| (id, s)),
             _ => None,
         };
+        // (a photo is no drawing: what is drawn over one is a layer of its own, and one picked meanwhile ends the drawing)
+        if picked.as_ref().is_some_and(|(_, svg)| !Solid::is(svg) && svg.contains("<image")) {
+            self.vec_layer = None;
+            if self.inking {
+                self.vec.set_tool(vector::Tool::Layer);
+                return;
+            }
+            self.new_drawing();
+            return self.vec_sync();
+        }
         match picked {
             Some((id, svg)) if self.vec_layer != Some(id) => {
                 self.vec.open(&svg);
@@ -74,7 +84,7 @@ impl Composer {
         let svg = self.vec.commit();
         if let (Some(id), Some(d)) = (self.vec_layer, self.doc.as_mut()) {
             if let Some(Kind::Layer(l)) = d.find_mut(id).map(|n| &mut n.kind) {
-                l.svg = svg;
+                l.svg = svg.into();
                 self.touch();
             }
         }

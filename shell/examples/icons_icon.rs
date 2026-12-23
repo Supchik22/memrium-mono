@@ -53,7 +53,7 @@ fn main() {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     darken(&mut doc, &[("shape","#5B45D6",1.0),("circle","#FF6FA8",1.0),("triangle","#FFD23F",1.0),("star","#4FE0E6",1.0),("pencil body","#B7A6FF",1.0),("pencil tip","#8C78FF",1.0),("eraser","#FF6FA8",1.0)]);
     if args.get(2).is_some_and(|a| a == "save") {

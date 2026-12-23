@@ -27,7 +27,7 @@ fn main() {
                     if let Some(Kind::Layer(l)) = d.find_mut(id).map(|l| &mut l.kind) {
                         let mut s = Solid::from_svg(&l.svg).unwrap();
                         s.turn += k as f32 * 3.0;
-                        l.svg = s.to_svg();
+                        l.svg = s.to_svg().into();
                     }
                     let a = card.render(&d, Appearance::Default, n);
                     let want = || iconrender::Want { look: Appearance::Default, bare: false, tint: None, n };

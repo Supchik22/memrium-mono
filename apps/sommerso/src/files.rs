@@ -2,13 +2,14 @@
 //! layers, and the pictures written out.
 
 use image::codecs::ico::{IcoEncoder, IcoFrame};
+use image::metadata::Orientation as Turn;
 use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, RgbaImage};
 use memrium_core::icondoc::{self, Appearance, Canvas, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
 use memrium_core::iconrender::{self, load_tune, Renderer};
 use std::path::{Path, PathBuf};
 
-/// A picture is kept in a document with at most this many pixels a side.
-const PICTURE_SIDE: u32 = 2048;
+/// A picture is kept in a document with at most this many pixels a side: as many as a canvas can have.
+const PICTURE_SIDE: u32 = Canvas::MOST;
 /// Nothing bigger is read.
 const MOST: u64 = 256 << 20;
 
@@ -84,7 +85,7 @@ fn picture(path: &Path) -> Result<(Vec<Node>, Canvas), String> {
         return iconrender::import_svg(&stem(path), &text).map(|d| (d.nodes, Canvas::WHOLE)).map_err(String::from);
     }
     let (svg, canvas) = picture_svg(&bytes)?;
-    Ok((vec![Node { id: 1, name: stem(path), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }], canvas))
+    Ok((vec![Node { id: 1, name: stem(path), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props::default()) }) }], canvas))
 }
 
 /// A layer that is a picture: the whole picture inside the canvas, the right way up. A file that can be kept as it is is
@@ -94,35 +95,54 @@ fn picture_svg(bytes: &[u8]) -> Result<(String, Canvas), String> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format();
     let mut dec = reader.into_decoder().map_err(err)?;
-    let turn = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let turn = dec.orientation().unwrap_or(Turn::NoTransforms);
     let (w, h) = dec.dimensions();
-    let mime = match format {
+    let kept = match format {
         Some(ImageFormat::Png) => Some("image/png"),
         Some(ImageFormat::Jpeg) => Some("image/jpeg"),
         Some(ImageFormat::WebP) => Some("image/webp"),
         _ => None,
     };
-    let (mime, data, w, h) = match mime {
-        Some(m) if turn == image::metadata::Orientation::NoTransforms && w.max(h) <= PICTURE_SIDE => {
+    // (a file kept as it is may lie on its side: the drawing turns it)
+    let (mime, data, w, h, turn) = match kept.filter(|_| w.max(h) <= PICTURE_SIDE) {
+        Some(m) => {
             // (read through once: a damaged file is refused here, not drawn as nothing later)
             DynamicImage::from_decoder(dec).map_err(err)?;
-            (m, bytes.to_vec(), w, h)
+            (m, bytes.to_vec(), w, h, turn)
         }
-        _ => {
+        None => {
             let mut img = DynamicImage::from_decoder(dec).map_err(err)?;
             img.apply_orientation(turn);
             if img.width().max(img.height()) > PICTURE_SIDE {
                 img = img.resize(PICTURE_SIDE, PICTURE_SIDE, image::imageops::FilterType::Lanczos3);
             }
+            let img = img.to_rgba8();
             let mut out = Vec::new();
-            img.to_rgba8().write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png).map_err(err)?;
-            ("image/png", out, img.width(), img.height())
+            image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(&img, img.width(), img.height(), ExtendedColorType::Rgba8).map_err(err)?;
+            ("image/webp", out, img.width(), img.height(), Turn::NoTransforms)
         }
     };
-    let canvas = Canvas::of(w, h);
+    let on_side = matches!(turn, Turn::Rotate90 | Turn::Rotate270 | Turn::Rotate90FlipH | Turn::Rotate270FlipH);
+    let canvas = if on_side { Canvas::of(h, w) } else { Canvas::of(w, h) };
     let [x, y, dw, dh] = canvas.frame.map(|v| v * 512.0);
+    // (how the file's own left to right and top to bottom go in the picture, and where its corner comes to be)
+    let (iw, ih) = if on_side { (dh, dw) } else { (dw, dh) };
+    let turned = match turn {
+        Turn::NoTransforms => None,
+        Turn::FlipHorizontal => Some(([-1, 0, 0, 1], [x + dw, y])),
+        Turn::Rotate180 => Some(([-1, 0, 0, -1], [x + dw, y + dh])),
+        Turn::FlipVertical => Some(([1, 0, 0, -1], [x, y + dh])),
+        Turn::Rotate90 => Some(([0, 1, -1, 0], [x + dw, y])),
+        Turn::Rotate270 => Some(([0, -1, 1, 0], [x, y + dh])),
+        Turn::Rotate90FlipH => Some(([0, 1, 1, 0], [x, y])),
+        Turn::Rotate270FlipH => Some(([0, -1, -1, 0], [x + dw, y + dh])),
+    };
+    let place = match turned {
+        None => format!("x=\"{x}\" y=\"{y}\""),
+        Some(([a, b, c, d], [e, f])) => format!("transform=\"matrix({a} {b} {c} {d} {e} {f})\""),
+    };
     let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 512 512\"><image x=\"{x}\" y=\"{y}\" width=\"{dw}\" height=\"{dh}\" xlink:href=\"data:{mime};base64,{}\"/></svg>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 512 512\"><image {place} width=\"{iw}\" height=\"{ih}\" xlink:href=\"data:{mime};base64,{}\"/></svg>",
         memrium_core::sommerso::to_base64(&data)
     );
     Ok((svg, canvas))
@@ -338,7 +358,7 @@ mod tests {
         doc.margin = 0.0;
         doc.context = IconContext::Picture;
         let (svg, _) = picture_svg(&png(&photo).unwrap()).unwrap();
-        place(&mut doc, vec![Node { id: 1, name: "photo".into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props::default()) }) }]);
+        place(&mut doc, vec![Node { id: 1, name: "photo".into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props::default()) }) }]);
         let mut r = Renderer::new();
         r.tune = iconrender::GlassTune::default();
         let img = r.render_cpu(&doc, Appearance::Default, 256);
@@ -395,6 +415,34 @@ mod tests {
         // an icon file is square whatever the picture is
         let ico = encode(&mut r, &doc, Appearance::Default, &Export { format: Format::Ico, size: 0, all_looks: false }).unwrap();
         assert_eq!(image::load_from_memory(&ico).unwrap().to_rgba8().dimensions(), (256, 256));
+    }
+
+    #[test]
+    fn a_big_photo_lying_on_its_side_is_kept_as_it_is_and_shown_upright() {
+        // (four colours in the corners, wider than the old limit; the tag says how to turn it)
+        let photo = image::RgbImage::from_fn(2600, 1300, |x, y| image::Rgb(match (x < 1300, y < 650) { (true, true) => [220, 30, 30], (false, true) => [30, 220, 30], (true, false) => [30, 30, 220], _ => [220, 220, 30] }));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&photo).unwrap();
+        for tag in 1..=8u8 {
+            let mut exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+            exif.extend([tag, 0, 0, 0, 0, 0, 0]);
+            let bytes = [&jpeg[..2], &exif, &jpeg[2..]].concat();
+            let mut want = DynamicImage::ImageRgb8(photo.clone());
+            want.apply_orientation(Turn::from_exif(tag).unwrap());
+            let want = want.to_rgba8();
+            let (svg, canvas) = picture_svg(&bytes).unwrap();
+            assert!(svg.contains(&memrium_core::sommerso::to_base64(&bytes)), "the file itself is kept");
+            assert_eq!((canvas.size[0], canvas.size[1]), want.dimensions(), "{tag}");
+            let mut doc = IconDoc::new("photo");
+            (doc.margin, doc.context, doc.canvas) = (0.0, IconContext::Picture, canvas);
+            place(&mut doc, vec![Node { id: 1, name: "photo".into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props::default()) }) }]);
+            let out = Renderer::new().render_canvas(&doc, Appearance::Default, 2600);
+            assert_eq!(out.dimensions(), want.dimensions());
+            for (x, y) in [(300, 300), (out.width() - 300, 300), (300, out.height() - 300), (out.width() - 300, out.height() - 300)] {
+                let (p, q) = (out.get_pixel(x, y), want.get_pixel(x, y));
+                assert!((0..4).all(|k| p[k].abs_diff(q[k]) < 8), "{tag} at {x} {y}: {p:?} {q:?}");
+            }
+        }
     }
 
     #[test]

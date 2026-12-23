@@ -50,7 +50,7 @@ fn main() {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     darken(&mut doc, &[]);
     if args.get(2).is_some_and(|a| a == "save") {

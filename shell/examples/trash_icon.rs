@@ -50,7 +50,7 @@ fn build(full: bool) -> IconDoc {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name, kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name, kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     darken(&mut doc, &[("body", "#8FA3C4", 1.0), ("slats", "#0C0F18", 1.0), ("lid", "#D4DEF0", 1.0), ("handle", "#B4C2DC", 1.0), ("paper 1", "#E8EEFA", 0.95), ("paper 2", "#FFD866", 1.0)]);
     doc

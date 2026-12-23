@@ -147,7 +147,7 @@ fn build(v: char) -> IconDoc {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name, kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name, kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     if matches!(v, 'H' | 'I') { solid_variant(&mut doc, v); }
     darken(&mut doc, &dark);
@@ -167,7 +167,7 @@ fn solid_variant(doc: &mut IconDoc, v: char) {
     let s = Solid { form: Form::Extrude, material, colour: hex(colour), rings, depth: 0.30, bevel: 0.6, turn: 0.0, tilt: 8.0, rough: 0.0, fringe: 0.0, ..Solid::default() };
     let id = doc.next_id;
     doc.next_id += 1;
-    doc.nodes.push(Node { id, name: "shape".into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props { scale: 1.05, ..Props::default() }) }) });
+    doc.nodes.push(Node { id, name: "shape".into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props { scale: 1.05, ..Props::default() }) }) });
 }
 
 fn main() {

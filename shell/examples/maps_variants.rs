@@ -31,7 +31,7 @@ fn doc(name: &str, top: [f32; 3], bottom: [f32; 3]) -> IconDoc {
 fn add(d: &mut IconDoc, name: &str, body: String, g: Glass, opacity: f32, scale: f32) {
     let id = d.next_id;
     d.next_id += 1;
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(Props { glass: g, opacity, scale, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(Props { glass: g, opacity, scale, ..Props::default() }) }) });
 }
 
 /// a grid of keys: (column, row) -> colour

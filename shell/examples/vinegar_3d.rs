@@ -90,7 +90,7 @@ fn build(v: char, turn: f32, tilt: f32) -> IconDoc {
     d.background = Variants::new(bg);
     let mut put = |name: &str, s: Solid| {
         let id = d.fresh_id();
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props { scale: 1.12, offset: [0.0, 0.02], ..Props::default() }) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props { scale: 1.12, offset: [0.0, 0.02], ..Props::default() }) }) });
     };
     put("stem and foot", solid(&foot(), mf.0, mf.1, turn, tilt));
     put("bowl", solid(&bowl(), mb.0, mb.1, turn, tilt));

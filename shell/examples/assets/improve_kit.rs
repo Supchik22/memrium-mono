@@ -42,7 +42,7 @@ fn add(doc: &mut IconDoc, name: &str, body: &str, g: Glass, opacity: f32) {
     let id = doc.next_id;
     doc.next_id += 1;
     let props = Props { glass: g, opacity, ..Props::default() };
-    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(body), props: Variants::new(props) }) });
+    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(body)).into(), props: Variants::new(props) }) });
 }
 
 /// Moves a drawing made in its own units so that its middle (`cx`, `cy`) is the plate's middle and one unit is `s` pixels of the 512 box.

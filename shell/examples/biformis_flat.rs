@@ -27,7 +27,7 @@ fn glass(translucency: f32) -> Glass {
 fn add(d: &mut IconDoc, name: &str, body: String, translucency: f32) {
     let id = d.fresh_id();
     let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>");
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props { glass: glass(translucency), ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props { glass: glass(translucency), ..Props::default() }) }) });
 }
 
 fn stroke(d: &str, colour: &str, w: f32) -> String {
@@ -550,7 +550,7 @@ fn pack(part: usize) -> Vec<IconDoc> {
 fn add_g(d: &mut IconDoc, name: &str, body: String, g: Glass) {
     let id = d.fresh_id();
     let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>");
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props { glass: g, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props { glass: g, ..Props::default() }) }) });
 }
 
 /// the left half of a round of radius `r` as square cells of `cell` with `gap` between, corners `rx`; `fade`: paler away

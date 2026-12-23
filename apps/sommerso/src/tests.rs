@@ -606,7 +606,7 @@ fn record_turning() {
             for (id, s) in ids.iter().zip(&first) {
                 r.app.set_solid(*id, Solid { turn: s.turn + a.to_degrees(), tilt: s.tilt + 14.0 * a.sin(), ..s.clone() });
             }
-            r.app.sent = Some((r.app.version, r.app.look, false));
+            r.app.sent = Some((r.app.version, r.app.look, false, None));
             let t = std::time::Instant::now();
             draw.backdrop = r.app.behind.clone();
             let img = draw.render(r.app.doc.as_ref().unwrap(), r.app.look, if still { 640 } else { 560 });
@@ -614,7 +614,7 @@ fn record_turning() {
                 times.push(t.elapsed().as_secs_f32() * 1e3);
             }
             let big = pic_of(&img);
-            r.app.accept(Done::One { version: r.app.version, look: r.app.look, img, big, small: Vec::new() });
+            r.app.accept(Done::One { version: r.app.version, look: r.app.look, part: None, img, big, small: Vec::new() });
             buf.fill(0);
             let mut canvas = Canvas::new(&mut buf, FW, FH);
             let mut painter = SoftDraw::new(&mut canvas, &mut r.gfx);
@@ -654,7 +654,7 @@ fn bench_draft() {
                 let Some(Kind::Layer(l)) = doc.find_mut(id).map(|l| &mut l.kind) else { unreachable!() };
                 let mut s = Solid::from_svg(&l.svg).unwrap();
                 s.turn += 1.0 + k as f32;
-                l.svg = s.to_svg();
+                l.svg = s.to_svg().into();
                 let t = std::time::Instant::now();
                 let _ = r.render(&doc, Appearance::Default, n);
                 times.push(t.elapsed().as_secs_f32() * 1000.0);
@@ -912,7 +912,7 @@ fn drawing_tools_work_on_the_icon_and_undo_takes_a_shape_back() {
     r.frame();
     let layer = r.app.vec_layer.expect("a drawing layer");
     let svg_of = |r: &Rig| match r.app.doc.as_ref().and_then(|d| d.find(layer)).map(|n| &n.kind) {
-        Some(Kind::Layer(l)) => l.svg.clone(),
+        Some(Kind::Layer(l)) => l.svg.to_string(),
         _ => String::new(),
     };
     let (a, b) = (on_icon(&r, 0.25, 0.25), on_icon(&r, 0.55, 0.45));
@@ -1332,4 +1332,187 @@ fn a_photo_is_cropped_with_the_mouse_and_can_be_made_whole_again() {
     let out = draw.render_canvas(r.app.doc.as_ref().unwrap(), Appearance::Default, 1500);
     assert_eq!(out.dimensions(), (1500, 500));
     assert!(out.get_pixel(560, 250)[3] > 200 && out.get_pixel(350, 250)[3] == 0 && out.get_pixel(780, 250)[3] == 0 && out.get_pixel(560, 80)[3] == 0);
+}
+
+#[test]
+fn a_big_photo_is_seen_pixel_for_pixel_and_moved_about() {
+    let mut r = Rig::new();
+    let path = std::env::temp_dir().join(format!("sommerso-big-{}.png", std::process::id()));
+    // (every pixel says where it is)
+    let photo = image::RgbaImage::from_fn(5000, 3000, |x, y| image::Rgba([(x % 251) as u8, (y % 241) as u8, (x / 251 * 12 + y / 241) as u8, 255]));
+    photo.save(&path).unwrap();
+    r.app.open_file(&path);
+    std::fs::remove_file(&path).unwrap();
+    (0..3).for_each(|_| r.frame());
+    assert_eq!(r.app.doc.as_ref().unwrap().canvas.size, [5000, 3000]);
+    let shot = |r: &mut Rig, name: &str| {
+        if let Ok(dir) = std::env::var("BIG") {
+            std::env::set_var("TMP_SHOT", format!("{dir}/{name}.png"));
+            r.frame();
+            std::env::remove_var("TMP_SHOT");
+        }
+    };
+    shot(&mut r, "fitted");
+    let mid = |r: &Rig| [r.app.stage[0] + r.app.stage[2] / 2.0, r.app.stage[1] + r.app.stage[3] / 2.0];
+    // the pixel of the photo under a point of the window, and what is shown there
+    let under = |r: &Rig, p: [f32; 2]| {
+        let (b, c) = (r.app.big_rect, r.app.canvas());
+        let side = c.side();
+        [0, 1].map(|k| ((p[k] - b[k]) / b[2] - c.frame[k]) * side)
+    };
+    assert!(!r.app.overflows(), "fitted, there is nothing to move");
+
+    // Ctrl and the wheel: what is under the pointer stays there
+    let p = [mid(&r)[0] + 130.0, mid(&r)[1] - 60.0];
+    r.state.pointer_move(p);
+    r.frame();
+    // (in the first turn it is still lower than its room, and stays in the middle of that)
+    for both in [false, true] {
+        let was = under(&r, p);
+        for _ in 0..6 {
+            r.state.mods.ctrl = true;
+            r.state.pointer_scroll(-40.0);
+            r.frame();
+        }
+        r.state.mods.ctrl = false;
+        let is = under(&r, p);
+        assert!(r.app.overflows() && (was[0] - is[0]).abs() < 12.0 && (!both || (was[1] - is[1]).abs() < 12.0), "{was:?} {is:?}");
+    }
+
+    // pixel for pixel: what is drawn is the photo itself
+    r.app.bar_action(36, &mut Host::default());
+    (0..2).for_each(|_| r.frame());
+    assert_eq!(r.app.percent().round(), 100.0);
+    let same = |r: &Rig| {
+        let s = r.app.shown.as_ref().unwrap();
+        let part = s.part.expect("only a part is drawn");
+        assert!(part.side == 5000 && part.size[0] < 2500 && part.size[1] < 2000, "{part:?}");
+        let top = 1000;
+        for (x, y) in [(0, 0), (part.size[0] / 2, part.size[1] / 2), (part.size[0] - 1, part.size[1] - 1)] {
+            let (px, py) = (part.at[0] as u32 + x, part.at[1] as u32 + y - top);
+            assert_eq!(s.img.get_pixel(x, y), photo.get_pixel(px, py), "at {px} {py}");
+        }
+    };
+    same(&r);
+    shot(&mut r, "pixels");
+
+    // the middle button carries it; so does the space bar with the left one
+    let mods = Modifiers::default();
+    let from = mid(&r);
+    let was = under(&r, from);
+    r.state.pointer_move(from);
+    r.frame();
+    assert!(r.app.raw_pointer(&PointerEvt { pos: from, kind: PointerKind::Press { button: 274, serial: 0 } }, &mods, &mut Host::default()));
+    r.state.pointer_move([from[0] - 200.0, from[1] - 90.0]);
+    r.frame();
+    assert!(r.app.raw_pointer(&PointerEvt { pos: from, kind: PointerKind::Release { button: 274 } }, &mods, &mut Host::default()));
+    r.frame();
+    let is = under(&r, from);
+    assert!((is[0] - was[0] - 200.0).abs() < 2.0 && (is[1] - was[1] - 90.0).abs() < 2.0, "{was:?} {is:?}");
+    same(&r);
+    let undone = r.app.undo.len();
+    r.state.pointer_move(from);
+    assert!(r.key(Keysym::space, " ", false));
+    r.state.pointer_down(from);
+    r.frame();
+    r.state.pointer_move([from[0] + 300.0, from[1]]);
+    r.frame();
+    r.state.pointer_up();
+    r.frame();
+    r.app.raw_key_release(&KeyEvent { time: 0, raw_code: 57, keysym: Keysym::space, utf8: None }, &mods);
+    assert!((under(&r, from)[0] - is[0] + 300.0).abs() < 2.0);
+    assert_eq!(r.app.undo.len(), undone, "the picture itself is not changed");
+
+    // the wheel goes to its end and no further
+    for _ in 0..200 {
+        r.state.pointer_scroll(40.0);
+        r.frame();
+    }
+    let seen = r.app.canvas().within(r.app.big_rect);
+    assert!((seen[1] + seen[3] - (r.app.stage[1] + STAGE_TOP + r.app.room[1])).abs() < 2.0, "the lower edge is at the end of the room");
+    same(&r);
+
+    // a click on a control over the picture is the control's; one beside it picks the layer
+    r.app.sel = None;
+    let light = [r.app.stage[0] + 240.0, r.app.stage[1] + 28.0];
+    r.click(light);
+    assert!(r.app.sel.is_none());
+    r.click(from);
+    assert!(matches!(r.app.sel, Some(Sel::Node(_))));
+    r.frame();
+    shot(&mut r, "picked");
+
+    // something drawn on it is a layer of its own: the photo stays
+    let photo_layer = r.app.doc.as_ref().unwrap().nodes[0].clone();
+    r.app.start_drawing(vector::Tool::Rect);
+    r.frame();
+    r.state.pointer_move(from);
+    r.frame();
+    r.state.pointer_down(from);
+    r.frame();
+    r.state.pointer_move([from[0] + 120.0, from[1] + 80.0]);
+    r.frame();
+    r.state.pointer_up();
+    (0..2).for_each(|_| r.frame());
+    let doc = r.app.doc.as_ref().unwrap();
+    assert_eq!((doc.nodes.len(), &doc.nodes[0]), (2, &photo_layer));
+    shot(&mut r, "drawn");
+    // and fitted again, all of it is there
+    r.app.vec.set_tool(vector::Tool::Layer);
+    r.app.bar_action(32, &mut Host::default());
+    (0..2).for_each(|_| r.frame());
+    assert!(!r.app.overflows());
+    let covers = r.app.shown.as_ref().unwrap().covers;
+    assert!(covers[2] > 0.999 && (covers[3] - 0.6).abs() < 1e-3, "{covers:?}");
+}
+
+/// The times of a photo as big as a canvas can be: `cargo test --release big_photo_times -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn big_photo_times() {
+    let mut r = Rig::new();
+    let path = std::env::temp_dir().join(format!("sommerso-times-{}.jpg", std::process::id()));
+    // (some noise, so that the file is as long as a camera's)
+    let mut seed = 1u32;
+    image::RgbImage::from_fn(8192, 6144, |x, y| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let n = (seed >> 27) as u8;
+        image::Rgb([(x / 40) as u8 / 2 + n, (y / 30) as u8 / 2 + n, ((x + y) / 64) as u8 / 2 + n])
+    })
+    .save(&path)
+    .unwrap();
+    eprintln!("the file: {} MB", std::fs::metadata(&path).unwrap().len() >> 20);
+    let time = |name: &str, f: &mut dyn FnMut()| {
+        let t = std::time::Instant::now();
+        f();
+        eprintln!("{name}: {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
+    };
+    time("opened", &mut || r.app.open_file(&path));
+    std::fs::remove_file(&path).unwrap();
+    // (here everything is drawn at once and waited for; in the window only `on this thread` is)
+    time("first frame", &mut || r.frame());
+    time("a frame with nothing new", &mut || r.frame());
+    let doc = r.app.doc.clone().unwrap();
+    let mut draw = Renderer::new();
+    for (side, at) in [(2000, [0, 250]), (4100, [900, 900]), (8192, [3000, 3000]), (30000, [9000, 9000])] {
+        for k in 0..2 {
+            let part = Part { side, at: [at[0] + k * 50, at[1]], size: [2000, 1500] };
+            time(&format!("a part of 2000 x 1500 at {side}"), &mut || drop(draw.render_part(&doc, Appearance::Default, part)));
+        }
+    }
+    r.app.bar_action(36, &mut Host::default());
+    time("pixel for pixel", &mut || r.frame());
+    for _ in 0..3 {
+        r.app.at.pan[0] -= 400.0;
+        time("moved", &mut || r.frame());
+    }
+    r.app.sel = Some(Sel::Node(doc.nodes[0].id));
+    time("picked", &mut || r.frame());
+    r.app.at.pan[0] -= 900.0;
+    time("moved with it picked", &mut || r.frame());
+    r.app.touch();
+    time("saved", &mut || r.app.flush());
+    time("drawn whole", &mut || drop(draw.render_canvas(&doc, Appearance::Default, 8192)));
+    let rss = std::fs::read_to_string("/proc/self/status").unwrap();
+    eprintln!("{}", rss.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).collect::<Vec<_>>().join(", "));
 }

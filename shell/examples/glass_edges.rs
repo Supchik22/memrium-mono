@@ -20,7 +20,7 @@ fn plate(name: &str, top: [f32; 3], bottom: [f32; 3]) -> IconDoc {
 fn add(d: &mut IconDoc, name: &str, body: String, props: Props) {
     let id = d.next_id;
     d.next_id += 1;
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(props) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(props) }) });
 }
 
 fn checks(n: u32, fill: &str) -> String {

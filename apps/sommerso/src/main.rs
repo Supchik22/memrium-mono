@@ -22,6 +22,7 @@ mod rows;
 mod sidebar;
 mod stage;
 mod vector;
+mod view;
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +31,7 @@ use inspector::*;
 use preview::*;
 use stage::*;
 
-use memrium_core::iconrender::Stop;
+use memrium_core::iconrender::{Part, Stop};
 use chebrium::app::{self, App, Config, Decorations, DialogSpec, Host, KeyEvent, Keysym, Modifiers, PointerEvt, PointerKind};
 use chebrium::appmenu::{Item, Menu};
 use chebrium::chrome;
@@ -147,10 +148,12 @@ struct Job {
     draft: bool,
     /// the small copies under the icon are wanted (not in the vector editor, which shows none)
     small: bool,
+    /// only this part of a picture that has parts (then `n` and what is behind mean nothing)
+    part: Option<Part>,
 }
 
 enum Done {
-    One { version: u64, look: Appearance, img: image::RgbaImage, big: Arc<Pic>, small: Vec<(u32, image::RgbaImage)> },
+    One { version: u64, look: Appearance, part: Option<Part>, img: image::RgbaImage, big: Arc<Pic>, small: Vec<(u32, image::RgbaImage)> },
     Grid { version: u64, imgs: Vec<(GridLook, image::RgbaImage)> },
 }
 
@@ -175,6 +178,10 @@ const GRID_N: u32 = 180;
 const STRIP_N: f32 = 64.0;
 const STRIP_H: f32 = STRIP_N + 30.0;
 
+/// The room beside a picture on the stage that the toolbox takes, and above it the looks and the hint.
+const STAGE_SIDE: f32 = 76.0;
+const STAGE_TOP: f32 = 96.0;
+
 /// The picture of the icon on the stage and its smaller copies.
 struct Shown {
     version: u64,
@@ -182,6 +189,9 @@ struct Shown {
     img: image::RgbaImage,
     big: Arc<Pic>,
     small: Vec<(u32, Arc<Pic>)>,
+    /// the part that was asked for, and the part of the square (its side is 1) this is
+    part: Option<Part>,
+    covers: [f32; 4],
 }
 
 enum Msg {
@@ -318,9 +328,9 @@ struct Composer {
     results: Option<Receiver<Done>>,
     /// grows with every change of the document
     version: u64,
-    sent: Option<(u64, Appearance, bool)>,
+    sent: Option<(u64, Appearance, bool, Option<Part>)>,
     shown: Option<Shown>,
-    outline: Option<(u32, u64, Appearance, Arc<Pic>)>,
+    outline: Option<(u32, u64, Appearance, Option<Part>, Arc<Pic>)>,
     thumbs: HashMap<u32, (u64, Arc<Pic>)>,
     picker: Option<Picker>,
     /// the blob of a gradient the inspector edits
@@ -365,6 +375,12 @@ struct Composer {
     apple_icons: Vec<std::path::PathBuf>,
     /// how big the icon is on the stage (1 is `BIG` pixels)
     zoom: f32,
+    /// where a picture is moved to, and the part of it that is drawn
+    at: view::View,
+    /// a drawing tool was in hand in the last frame
+    inking: bool,
+    /// the picture is bigger than its room: it lies under the controls of the stage
+    over: bool,
     /// every change is written into the icon theme at once, and the shell shows it
     live: bool,
     live_busy: Arc<AtomicBool>,
@@ -385,6 +401,8 @@ struct Composer {
     spray: Spray,
     /// the box round the selection on the icon, relative to the icon's top left
     sel_box: Option<[f32; 4]>,
+    /// ... as parts of the square, and of which layer, version and look it is
+    boxed: Option<((u32, u64, Appearance), Option<[f32; 4]>)>,
     save_due: bool,
     /// `MEMRIUM_ICONS_SPIN` (see `spin`): since when, the frames and the pictures of the icon in them
     spinning: Option<(std::time::Instant, u32, u32)>,
@@ -489,6 +507,9 @@ impl Composer {
             wall: 0,
             wall_pic: None,
             zoom: 1.0,
+            at: Default::default(),
+            inking: false,
+            over: false,
             apple_icons,
             glass_panel: false,
             glass_pos: [-1.0, 70.0],
@@ -518,6 +539,7 @@ impl Composer {
             cdrag: None,
             spray: Spray::default(),
             sel_box: None,
+            boxed: None,
             save_due: false,
             spinning: std::env::var_os("MEMRIUM_ICONS_SPIN").map(|_| (std::time::Instant::now(), 0, 0)),
             spun: 0,
@@ -620,6 +642,12 @@ impl App for Composer {
                     renderer.backdrop = job.backdrop;
                     renderer.tint_by_icon = job.by_icon;
                     renderer.draft = job.draft;
+                    if let Some(img) = job.part.and_then(|p| renderer.render_part(&job.doc, job.look, p)) {
+                        if done_tx.send(Done::One { version: job.version, look: job.look, part: job.part, big: pic_of(&img), img, small: Vec::new() }).is_err() {
+                            break;
+                        }
+                        wake.wake();
+                    } else {
                     let begun = stop.count();
                     // a careful picture of 3D objects takes a while: a quick one (a ray a pixel) is shown first
                     let traced = job.doc.layers().iter().any(|l| matches!(&l.kind, Kind::Layer(l) if Solid::is(&l.svg)));
@@ -630,7 +658,7 @@ impl App for Composer {
                         if stop.count() != begun {
                             continue;
                         }
-                        if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small: Vec::new() }).is_err() {
+                        if done_tx.send(Done::One { version: job.version, look: job.look, part: None, big: pic_of(&img), img, small: Vec::new() }).is_err() {
                             break;
                         }
                         wake.wake();
@@ -701,10 +729,11 @@ impl App for Composer {
                     if !job.draft && stop.count() != begun {
                         continue;
                     }
-                    if done_tx.send(Done::One { version: job.version, look: job.look, big: pic_of(&img), img, small }).is_err() {
+                    if done_tx.send(Done::One { version: job.version, look: job.look, part: None, big: pic_of(&img), img, small }).is_err() {
                         break;
                     }
                     wake.wake();
+                    }
                 }
                 if let Some(job) = grid {
                     renderer.flat = job.flat;
@@ -787,6 +816,12 @@ impl App for Composer {
             host.redraw = true;
             return true;
         }
+        // the space bar is the hand that moves the picture, while it is down
+        if event.keysym == Keysym::space && !mods.ctrl && !self.at.typing && self.picker.is_none() && self.overflows() {
+            self.at.space = true;
+            host.redraw = true;
+            return true;
+        }
         // the shortcut letters are the keys, whatever the layout is (Ctrl+Z is the same key on a Ukrainian layout)
         let letter = match event.raw_code {
             44 => Some('z'),
@@ -802,6 +837,18 @@ impl App for Composer {
             _ => event.keysym.key_char().map(|c| c.to_ascii_lowercase()),
         };
         if mods.ctrl {
+            let zoom = match event.raw_code {
+                13 | 78 => Some(30),
+                12 | 74 => Some(31),
+                11 | 82 => Some(32),
+                2 | 79 if self.is_picture() => Some(36),
+                _ => None,
+            };
+            if let Some(id) = zoom {
+                self.bar_action(id, host);
+                host.redraw = true;
+                return true;
+            }
             let id = match (letter, mods.shift) {
                 (Some('o'), false) => Some(5),
                 // (a file is saved as it is worked on: what is left to choose is where)
@@ -935,7 +982,17 @@ impl App for Composer {
         true
     }
 
+    fn raw_key_release(&mut self, event: &KeyEvent, _mods: &Modifiers) {
+        if event.keysym == Keysym::space {
+            self.at.space = false;
+        }
+    }
+
     fn raw_pointer(&mut self, event: &PointerEvt, _mods: &Modifiers, host: &mut Host) -> bool {
+        if self.vec_menu.is_none() && !self.confirm_reset_all && self.hand_pointer(event) {
+            host.redraw = true;
+            return true;
+        }
         if !self.drawing() {
             return false;
         }
@@ -1085,7 +1142,7 @@ impl App for Composer {
             };
         }
         // a picture is on its way: look again when it has arrived
-        let waiting = self.sent.is_some_and(|(v, l, _)| self.shown.as_ref().is_none_or(|s| s.version != v || s.look != l))
+        let waiting = self.sent.is_some_and(|(v, l, _, p)| self.shown.as_ref().is_none_or(|s| s.version != v || s.look != l || s.part != p))
             || self.grid_sent.is_some_and(|v| self.grid.as_ref().is_none_or(|g| g.0 != v));
         if waiting && self.results.is_some() {
             host.redraw = true;

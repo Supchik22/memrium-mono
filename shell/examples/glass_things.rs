@@ -240,7 +240,7 @@ fn new_doc(name: &str, (top, bottom): (u32, u32)) -> IconDoc {
 
 fn put(d: &mut IconDoc, name: &str, s: Solid) {
     let id = d.fresh_id();
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props::default()) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props::default()) }) });
 }
 
 const WHITE: (u32, u32) = (0xFDFDFD, 0xE2E4E6);
@@ -694,7 +694,7 @@ fn main() {
                 held.name = "Heart".into();
                 glass.inside = std::iter::once(held).chain(rest).collect();
                 node.name = glass.label();
-                l.svg = glass.to_svg();
+                l.svg = glass.to_svg().into();
             }
             save(&path, &doc).unwrap();
             eprintln!("{name}: the glass holds the heart now");
@@ -725,7 +725,7 @@ fn main() {
                         for h in s.inside.iter_mut().filter(|h| h.name.is_empty()) {
                             h.name = if h.haze > 0.0 { "Ice cube".into() } else if h.material == Material::Crystal && h.ior < 1.05 { bubble += 1; format!("Bubble {bubble}") } else if h.material == Material::Crystal { "Glass".into() } else { h.label() };
                         }
-                        l.svg = s.to_svg();
+                        l.svg = s.to_svg().into();
                     }
                 }
             }
@@ -757,7 +757,7 @@ fn main() {
                 if let Kind::Layer(l) = &mut node.kind {
                     if let Some(mut s) = Solid::from_svg(&l.svg) {
                         s.turn += 3.0 * (k + 1) as f32;
-                        l.svg = s.to_svg();
+                        l.svg = s.to_svg().into();
                     }
                 }
             }

@@ -222,13 +222,13 @@ const TEAL: (u32, u32) = (0x34C7B8, 0x0C7F84);
 
 fn put(d: &mut IconDoc, name: &str, s: Solid, scale: f32, offset: [f32; 2]) {
     let id = d.fresh_id();
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props { scale, offset, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props { scale, offset, ..Props::default() }) }) });
 }
 
 fn flat(d: &mut IconDoc, name: &str, body: String) {
     let id = d.fresh_id();
     let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>");
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props { glass: Glass { enabled: false, ..Glass::default() }, blend: Blend::Normal, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props { glass: Glass { enabled: false, ..Glass::default() }, blend: Blend::Normal, ..Props::default() }) }) });
 }
 
 fn rainbow_arc(d: &mut IconDoc, material: Material, look: &Look, cy: f32, outer: f32, step: f32, r: f32) {

@@ -141,7 +141,7 @@ fn doc_of(layers: &[L]) -> IconDoc {
         let id = doc.next_id;
         doc.next_id += 1;
         let props = Props { glass: *g, opacity: *op, ..Props::default() };
-        doc.nodes.push(Node { id, name: (*name).into(), kind: Kind::Layer(Layer { svg: svg(body), props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name: (*name).into(), kind: Kind::Layer(Layer { svg: (svg(body)).into(), props: Variants::new(props) }) });
     }
     let plate = Background { top: [0.12, 0.12, 0.14], bottom: [0.02, 0.02, 0.03], ..doc.background.default };
     doc.background.set(Appearance::Dark, plate, &|_, d| *d);

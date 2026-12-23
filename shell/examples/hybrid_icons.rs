@@ -26,7 +26,7 @@ fn plain() -> Glass {
 
 fn add(doc: &mut IconDoc, name: &str, svg: String, glass: Glass, scale: f32, offset: [f32; 2]) {
     let id = doc.fresh_id();
-    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props { scale, offset, glass, ..Props::default() }) }) });
+    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props { scale, offset, glass, ..Props::default() }) }) });
 }
 
 /// A 3D object as a layer: `radius` is how far it reaches from the middle of the icon, in the 512 units of the drawings.

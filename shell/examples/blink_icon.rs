@@ -48,7 +48,7 @@ fn main() {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     darken(&mut doc, &[("outer ring","#2F4BD6",0.95),("middle ring","#5C7CFF",1.0),("lens","#1B2A8C",1.0)]);
     if args.get(2).is_some_and(|a| a == "save") {

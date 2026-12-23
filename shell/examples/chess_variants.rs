@@ -31,7 +31,7 @@ fn doc(name: &str, top: [f32; 3], bottom: [f32; 3]) -> IconDoc {
 fn add(d: &mut IconDoc, name: &str, body: String, g: Glass, opacity: f32, scale: f32) {
     let id = d.next_id;
     d.next_id += 1;
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(Props { glass: g, opacity, scale, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(Props { glass: g, opacity, scale, ..Props::default() }) }) });
 }
 
 /// a grid of keys: (column, row) -> colour
@@ -628,7 +628,7 @@ fn print(d: &mut IconDoc, name: &str, body: String, blend: icondoc::Blend, opaci
     let id = d.next_id;
     d.next_id += 1;
     let props = Props { glass: Glass { enabled: false, ..Glass::default() }, blend, opacity, ..Props::default() };
-    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(props) }) });
+    d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(props) }) });
 }
 
 /// The rook on a board plate: as it was, then printed on the plate in several ways.

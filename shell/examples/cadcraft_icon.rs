@@ -85,7 +85,7 @@ fn main() {
     for (name, body, props) in layers {
         let id = doc.next_id;
         doc.next_id += 1;
-        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: body, props: Variants::new(props) }) });
+        doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (body).into(), props: Variants::new(props) }) });
     }
     // dark look: the original's own colours (cream square, blue lines) on black
     darken(&mut doc, &[("grid", "#1F9CC4", 0.45), ("set-square", "#F0E8D8", 1.0), ("ticks", "#3A3528", 0.8), ("arc", "#38BDE6", 1.0), ("pivot", "#38BDE6", 1.0)]);

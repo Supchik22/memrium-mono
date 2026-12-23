@@ -309,7 +309,7 @@ impl Composer {
         for id in all {
             if let Some(Kind::Layer(l)) = d.find_mut(id).map(|n| &mut n.kind) {
                 if let Some(t) = iconrender::transform_svg(&l.svg, op) {
-                    l.svg = t;
+                    l.svg = t.into();
                     changed = true;
                 }
             }
@@ -335,7 +335,7 @@ impl Composer {
     /// Change the 3D object of layer `id`. It is drawn roughly until the pointer is up.
     pub(super) fn set_solid(&mut self, id: u32, s: Solid) {
         if let Some(Kind::Layer(l)) = self.doc.as_mut().and_then(|d| d.find_mut(id)).map(|n| &mut n.kind) {
-            l.svg = s.to_svg();
+            l.svg = s.to_svg().into();
             self.drafting = true;
             self.touch();
         }
@@ -348,7 +348,7 @@ impl Composer {
         let id = d.next_id;
         d.next_id += 1;
         let props = Props { scale: 0.85, glass: solid_glass(), ..Props::default() };
-        d.nodes.push(icondoc::Node { id, name: name.to_string(), kind: Kind::Layer(icondoc::Layer { svg: s.to_svg(), props: icondoc::Variants::new(props) }) });
+        d.nodes.push(icondoc::Node { id, name: name.to_string(), kind: Kind::Layer(icondoc::Layer { svg: s.to_svg().into(), props: icondoc::Variants::new(props) }) });
         self.undo.push(before);
         self.redo.clear();
         self.pending = None;
@@ -375,7 +375,7 @@ impl Composer {
             let s = Solid { rings, colour, ..Solid::of(Shape3::Extrude) };
             // the same place and size as the flat drawing had (the object fills 0.77 of its layer)
             let props = Props { scale: p.scale * wide / 0.77, offset: [p.offset[0] + centre[0] * p.scale, p.offset[1] + centre[1] * p.scale], fill: None, gradient: None, glass: solid_glass(), ..p };
-            node.kind = Kind::Layer(icondoc::Layer { svg: s.to_svg(), props: icondoc::Variants::new(props) });
+            node.kind = Kind::Layer(icondoc::Layer { svg: s.to_svg().into(), props: icondoc::Variants::new(props) });
             changed = true;
         }
         if changed {

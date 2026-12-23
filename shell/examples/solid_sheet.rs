@@ -6,7 +6,7 @@ use memrium_de::solid::{Form, Material, Solid};
 fn layer(doc: &mut IconDoc, svg: String, offset: [f32; 2], scale: f32) {
     let id = doc.next_id;
     doc.next_id += 1;
-    doc.nodes.push(Node { id, name: "l".into(), kind: Kind::Layer(Layer { svg, props: Variants::new(Props { offset, scale, ..Props::default() }) }) });
+    doc.nodes.push(Node { id, name: "l".into(), kind: Kind::Layer(Layer { svg: svg.into(), props: Variants::new(Props { offset, scale, ..Props::default() }) }) });
 }
 
 fn main() {

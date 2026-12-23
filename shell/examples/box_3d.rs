@@ -38,7 +38,7 @@ fn main() {
     let mut d = IconDoc::new("parcel");
     d.background = Variants::new(Background { shape: Shape::Squircle, fill: FillKind::Gradient, top: hex(0xfdfdfd), bottom: hex(0xe4e6ea), ..Background::default() });
     let id = d.fresh_id();
-    d.nodes.push(Node { id, name: "box".into(), kind: Kind::Layer(Layer { svg: s.to_svg(), props: Variants::new(Props { scale: 1.08, ..Props::default() }) }) });
+    d.nodes.push(Node { id, name: "box".into(), kind: Kind::Layer(Layer { svg: (s.to_svg()).into(), props: Variants::new(Props { scale: 1.08, ..Props::default() }) }) });
     let mut r = Renderer::new();
     r.tune = load_tune();
     r.cpu = true;

@@ -57,7 +57,7 @@ fn main() {
     mine.nodes.clear();
     let id = mine.fresh_id();
     let glass = Glass { enabled: true, specular: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow: ShadowKind::Neutral, shadow_amount: env("SHADOW", 0.5), ..Glass::default() };
-    mine.nodes.push(Node { id, name: "parcel".into(), kind: Kind::Layer(Layer { svg: solid.to_svg(), props: Variants::new(Props { scale: env("SCALE", 1.08), offset: [env("OX", 0.0077), env("OY", 0.0125)], glass, ..Props::default() }) }) });
+    mine.nodes.push(Node { id, name: "parcel".into(), kind: Kind::Layer(Layer { svg: (solid.to_svg()).into(), props: Variants::new(Props { scale: env("SCALE", 1.08), offset: [env("OX", 0.0077), env("OY", 0.0125)], glass, ..Props::default() }) }) });
     let mut plate = doc.clone();
     plate.nodes.clear();
     let mut r = Renderer::new();

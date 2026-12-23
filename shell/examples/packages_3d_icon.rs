@@ -41,7 +41,7 @@ fn add(doc: &mut IconDoc, name: &str, body: &str, g: Glass, opacity: f32, scale:
     let id = doc.next_id;
     doc.next_id += 1;
     let props = Props { glass: g, opacity, scale, offset, ..Props::default() };
-    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(body), props: Variants::new(props) }) });
+    doc.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(body)).into(), props: Variants::new(props) }) });
 }
 
 /// The dark look: the icon's own colours on a black plate.
@@ -128,7 +128,7 @@ fn packages_3d() -> IconDoc {
     let mut add = |d: &mut IconDoc, name: &str, body: String, g: Glass, scale: f32, off: [f32; 2]| {
         let id = d.next_id;
         d.next_id += 1;
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: svg(&body), props: Variants::new(Props { glass: g, scale, offset: off, ..Props::default() }) }) });
+        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg(&body)).into(), props: Variants::new(Props { glass: g, scale, offset: off, ..Props::default() }) }) });
     };
     let off = [-0.03, -0.04];
     add(&mut d, "box shadow", "<polygon points=\"256,114 384,188 384,330 256,404 128,330 128,188\" fill=\"#6B4318\" stroke=\"#6B4318\" stroke-width=\"16\" stroke-linejoin=\"round\"/>".into(), shadowed, k, off);

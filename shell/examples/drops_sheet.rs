@@ -25,7 +25,7 @@ fn main() {
         if let Some(Kind::Layer(l)) = d.find_mut(id).map(|l| &mut l.kind) {
             let mut s = s.unwrap_or_else(|| Solid::from_svg(&l.svg).unwrap());
             if wet { spray(&mut s, many) }
-            l.svg = s.to_svg();
+            l.svg = s.to_svg().into();
         }
         d
     };

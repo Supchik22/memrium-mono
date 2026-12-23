@@ -176,7 +176,7 @@ fn vibe(name: &str, svg: &str, sp: Spec) -> Option<(IconDoc, &'static str)> {
         }
     }
     plain_tinted(&mut doc);
-    let _ = (Layer { svg: String::new(), props: Variants::new(Props::default()) }, set_node_props as fn(&mut Node, Appearance, Props));
+    let _ = (Layer { svg: (String::new()).into(), props: Variants::new(Props::default()) }, set_node_props as fn(&mut Node, Appearance, Props));
     Some((doc, kind))
 }
 

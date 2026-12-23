@@ -9,7 +9,7 @@ It was called Memrium Icons until then. Icons stay one of the things it does wel
 - **Files of their own.** A document lives in the icon library (`Home::Library`, as before), in a file the user chose
   (`Home::File`), or is a draft (`Home::Draft`, kept in `icons-drafts/` until Save As). Only library documents reach the icon theme.
 - **In:** `.sommerso`, `.memicon`, Apple `.icon` folders, SVG (as its shapes), PNG, JPEG, WebP, GIF, BMP, TIFF, ICO (as a picture layer, turned
-  as the camera says, at most 2048 pixels a side). Open, Place, drop onto the window, a path on the command line.
+  as the camera says, at most 8192 pixels a side). Open, Place, drop onto the window, a path on the command line.
 - **Out:** PNG, WebP (lossless), JPEG, ICO, ICNS; 64 to 2048 pixels or the picture's own size;
   one look or all; `--export <in> <out> [pixels]` without a window (up to 8192).
 - **Dialogs without the desktop:** `chebrium::filedialog` asks Memrium Files, else the XDG portal.
@@ -69,8 +69,13 @@ Steps 1 to 3 of the engine come before the canvas and the adjustments, which cha
 2. A canvas of any size, crop, rulers in pixels: done 2026-12-22. The engine still draws a square; `Canvas` says which part of it is
    the picture (`frame`) and how many pixels that has (`size`), so a crop loses nothing. A photo opens at its own size and goes out
    pixel for pixel (it used to get an icon's border and was blurred). Icons of the library stay squares. A file that is no plain
-   square is version 2 of the format. Left: panning over a picture zoomed in, guides kept in the file, photos of more than 2048
-   pixels a side (now made smaller when they are opened), and a drawn square of more than 4096 is stretched.
+   square is version 2 of the format. Since 2026-12-23 a photo of up to 8192 pixels a side is kept as the file it was (also one lying
+   on its side: the drawing turns it), and the picture is zoomed up to 800 % and moved: Ctrl and the wheel, the wheel, the middle
+   button, or the space bar held (`apps/sommerso/src/view.rs`). A document with no glass, plate, gradient of a layer or 3D object is
+   drawn in parts, `Renderer::render_part`: only what is seen, at any size, and written out whole at any size. A photo is read once
+   an engine and kept with smaller copies of it (`photo.rs`). 8192 x 6144: a part of 2000 x 1500 in 5 to 80 ms, about 0.7 GB in all.
+   Left: guides kept in the file; a picture with glass is still drawn whole, at most 2048 pixels on the stage and 4096 written out,
+   and stretched beyond; photos of more than 8192; opening and saving wait on the window's thread (0.9 s and 0.14 s for that one).
 3. Adjustments as layers, nothing overwritten: exposure, contrast, highlights and shadows, white balance, saturation, curves,
    sharpness, blur, grain, with a histogram. On the card, through Biformis, with the same code on the processor.
 4. Masks: painted, gradient, from a shape; selections; cutting out an object (`memrium-vision` has it).

@@ -339,6 +339,7 @@ impl Composer {
     /// Another document is open: nothing of the last one stays.
     pub(super) fn fresh(&mut self) {
         self.crop = None;
+        (self.zoom, self.at) = (1.0, Default::default());
         self.sel = None;
         self.also.clear();
         self.collapsed.clear();
