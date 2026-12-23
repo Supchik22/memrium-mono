@@ -520,6 +520,22 @@ fn app_page(name: &str, app: &str) -> IconDoc {
     page(name, PAPER, vec![("app", body, Props { ..glass(0.0, 0.3) })])
 }
 
+/// The page of a program whose own icon is a mark on a plate: the page is the plate, the mark of our icon lies on it.
+fn plate_page(name: &str, program: &str, colours: (&str, &str, &str, &str)) -> IconDoc {
+    let mut d = page_with(name, colours, None, vec![]);
+    let icon = icondoc::load(&icondoc::doc_path(program)).unwrap_or_else(|e| panic!("no icon of {program}: {e:?}"));
+    for mut n in icon.nodes {
+        let mut p = n.props().default;
+        p.scale *= 0.62;
+        p.offset = [p.offset[0] * 0.62, p.offset[1] * 0.62 + 0.06];
+        *n.props_mut() = Variants::new(p);
+        n.id = d.next_id;
+        d.next_id += 1;
+        d.nodes.push(n);
+    }
+    d
+}
+
 fn lines(n: usize, top: f32, gap: f32, colour: &str) -> String {
     let mut s = String::new();
     for i in 0..n {
@@ -627,15 +643,12 @@ fn files() -> Vec<IconDoc> {
     v.extend(file_objects::chosen());
     v.extend(godot_icons::chosen_files());
     v.extend(app_files::chosen());
+    v.push(plate_page("application-x-kdenlive", "kdenlive", ("#2A2D33", "#0B0C0E", "#000000", "#5A606A")));
     // files of a program carry the program's own icon
     for (name, app) in [
         ("application-vnd.oasis.opendocument.text", "libreoffice-writer"),
         ("application-vnd.oasis.opendocument.spreadsheet", "libreoffice-calc"),
-        ("application-vnd.oasis.opendocument.presentation", "libreoffice-impress"),
-        ("image-vnd.adobe.photoshop", "AdobePhotoshop"),
-        ("application-illustrator", "AdobeIllustrator"),
         ("image-x-xcf", "gimp"),
-        ("application-x-kdenlive", "kdenlive"),
     ] {
         v.push(app_page(name, app));
     }
@@ -972,6 +985,9 @@ fn main() {
     }
 
     if !variants && args.get(2).is_some_and(|a| a == "save") {
+        // (`ONLY=a,b,c` keeps just these)
+        let only = std::env::var("ONLY").ok();
+        docs.retain(|d| only.as_ref().is_none_or(|o| o.split(',').any(|n| n == d.name)));
         for d in &docs {
             if !icondoc::save_generated(d).unwrap() {
                 eprintln!("{}: edited since, not overwritten", d.name);

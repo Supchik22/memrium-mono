@@ -69,7 +69,15 @@ fn bare(name: &str, program: &str, larger: f32) -> IconDoc {
 
 /// The pictures that became the icons of their types.
 pub fn chosen() -> Vec<IconDoc> {
-    vec![bare("application-x-krita", "krita", 1.12), thing("application-x-blender", blender(500.0))]
+    let named = |d: &IconDoc, name: &str| IconDoc { name: name.into(), ..d.clone() };
+    let (office, drawing) = (office(), drawing());
+    vec![
+        bare("application-x-krita", "krita", 1.12),
+        thing("application-x-blender", blender(500.0)),
+        named(&office[5], "application-vnd.oasis.opendocument.presentation"),
+        named(&drawing[1], "image-vnd.adobe.photoshop"),
+        named(&drawing[3], "application-illustrator"),
+    ]
 }
 
 /// A thing drawn upright about (0, 0), its point down, put at (x, y) and turned.
