@@ -9,6 +9,9 @@ use memrium_de::iconrender::{load_tune, Renderer};
 #[path = "file_objects.rs"]
 #[allow(dead_code)]
 mod file_objects;
+#[path = "godot_icons.rs"]
+#[allow(dead_code)]
+mod godot_icons;
 
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
@@ -619,6 +622,7 @@ fn files() -> Vec<IconDoc> {
         v.push(hued_page(name, colour, mark));
     }
     v.extend(file_objects::chosen());
+    v.extend(godot_icons::chosen_files());
     // files of a program carry the program's own icon
     for (name, app) in [
         ("application-vnd.oasis.opendocument.text", "libreoffice-writer"),

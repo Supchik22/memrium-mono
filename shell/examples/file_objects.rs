@@ -279,6 +279,33 @@ fn envs() -> Vec<IconDoc> {
     vec![key, lock, sliders, envelope]
 }
 
+/// A sheet of `rows`: the Default look on a light window at the left, the Dark one on a dark window at the right; under each picture
+/// the same one at 48, 32, 24 and 16 pixels.
+pub fn sheet(r: &mut Renderer, rows: &[Vec<IconDoc>], path: &str) {
+    let (cell, big, pad) = (230u32, 200u32, 40u32);
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0) as u32;
+    let (half, h) = (cell * columns + pad * 2, (cell + 60) * rows.len() as u32 + pad);
+    let mut out = image::RgbaImage::new(half * 2, h);
+    for (side, (look, bg)) in [(Appearance::Default, [248u8, 248, 250]), (Appearance::Dark, [28, 28, 31])].into_iter().enumerate() {
+        let left = side as u32 * half;
+        for (x, y) in (left..left + half).flat_map(|x| (0..h).map(move |y| (x, y))) {
+            out.put_pixel(x, y, image::Rgba([bg[0], bg[1], bg[2], 255]));
+        }
+        for (j, row) in rows.iter().enumerate() {
+            for (i, d) in row.iter().enumerate() {
+                let (x, y) = (left + pad + i as u32 * cell, pad + j as u32 * (cell + 60));
+                image::imageops::overlay(&mut out, &r.render(d, look, big), (x + 15) as i64, y as i64);
+                let mut at = x + 34;
+                for n in [48u32, 32, 24, 16] {
+                    image::imageops::overlay(&mut out, &r.render(d, look, n), at as i64, (y + big + 8 + (48 - n) / 2) as i64);
+                    at += n + 14;
+                }
+            }
+        }
+    }
+    out.save(path).unwrap();
+}
+
 /// The ideas that became the icons of their types, under the names Files asks for.
 pub fn chosen() -> Vec<IconDoc> {
     let pick = |row: Vec<IconDoc>, i: usize, name: &str| IconDoc { name: name.into(), ..row[i].clone() };
@@ -298,30 +325,7 @@ fn main() {
     let out_path = std::env::args().nth(1).expect("file_objects <sheet.png>");
     let mut r = Renderer::new();
     r.tune = load_tune();
-    let (cell, big, pad) = (260u32, 200u32, 40u32);
-    let rows = [logs(), shells(), pythons(), archives(), envs()];
-    let (half, h) = (cell * 4 + pad * 2, (cell + 40) * 5 + pad * 2);
-    let mut out = image::RgbaImage::new(half * 2, h);
-    for (side, (look, bg)) in [(Appearance::Default, [248u8, 248, 250]), (Appearance::Dark, [28, 28, 31])].into_iter().enumerate() {
-        let left = side as u32 * half;
-        for y in 0..h {
-            for x in 0..half {
-                out.put_pixel(left + x, y, image::Rgba([bg[0], bg[1], bg[2], 255]));
-            }
-        }
-        for (j, row) in rows.iter().enumerate() {
-            for (i, d) in row.iter().enumerate() {
-                let (x, y) = (left + pad + i as u32 * cell, pad + j as u32 * (cell + 40));
-                image::imageops::overlay(&mut out, &r.render(d, look, big), (x + 30) as i64, y as i64);
-                let mut at = x + 48;
-                for n in [48u32, 32, 24, 16] {
-                    image::imageops::overlay(&mut out, &r.render(d, look, n), at as i64, (y + big + 8 + (48 - n) / 2) as i64);
-                    at += n + 14;
-                }
-            }
-        }
-    }
-    out.save(&out_path).unwrap();
+    sheet(&mut r, &[logs(), shells(), pythons(), archives(), envs()], &out_path);
     if std::env::args().nth(2).is_some_and(|a| a == "save") {
         for d in chosen() {
             let done = memrium_de::icondoc::save_generated(&d).unwrap();

@@ -1,4 +1,4 @@
-//! Icons for the Godot editor and for its files, ideas to choose from: `godot_icons <sheet.png>`. The robot keeps the shape its makers
+//! Icons for the Godot editor and for its files, ideas to choose from: `godot_icons <sheet.png> [save]`. The robot keeps the shape its makers
 //! gave it. The first row is the editor on its plates, the next ones the files, two ideas a type; the last the shells.
 use memrium_de::icondoc::{Appearance, Background, FillKind, Glass, IconContext, IconDoc, Shape, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
@@ -116,7 +116,7 @@ fn files() -> Vec<Vec<IconDoc>> {
     let project = thing("project-robot", alone.whole());
     let mut p = paper(&["#FFFFFF", "#DCE6EF"], "#B9CBDA");
     p.extend(Robot { cx: 256.0, cy: 300.0, w: 270.0 }.whole());
-    let sheet = thing("project-page", p);
+    let on_page = thing("project-page", p);
 
     // a robot whose body is the script
     let peek = Robot { cx: 256.0, cy: 150.0, w: 300.0 };
@@ -176,35 +176,54 @@ fn files() -> Vec<Vec<IconDoc>> {
         ("net", line(&net, 9.0, "#7FD0FF"), flat()),
         ("half", format!("<defs><clipPath id=\"h\"><rect x=\"0\" y=\"0\" width=\"256\" height=\"512\"/></clipPath></defs><g clip-path=\"url(#h)\">{ball}{shade}</g>"), lit(0.3, 0.0)),
     ]);
-    vec![vec![project, sheet, robot_page, cog, clapper, tree], vec![cube, gem, sphere, half]]
+    vec![vec![project, on_page, robot_page, cog, clapper, tree], vec![cube, gem, sphere, half]]
+}
+
+/// The pictures of the files, under the names Files asks for.
+pub fn chosen_files() -> Vec<IconDoc> {
+    let rows = files();
+    [
+        (0, 0, "application-x-godot-project"),
+        (0, 2, "application-x-gdscript"),
+        (0, 3, "application-x-godot-config"),
+        (0, 4, "application-x-godot-scene"),
+        (0, 5, "application-x-godot-binary-scene"),
+        (1, 0, "application-x-godot-resource"),
+        (1, 3, "application-x-godot-shader"),
+    ]
+    .map(|(row, i, name)| IconDoc { name: name.into(), ..rows[row][i].clone() })
+    .to_vec()
+}
+
+/// The editor: the robot on white (black in the dark look), under each name its launchers use.
+fn chosen_editor() -> Vec<IconDoc> {
+    let robot = editor().swap_remove(0);
+    ["steam_icon_404790", "godot", "org.godotengine.Godot"].map(|name| IconDoc { name: name.into(), ..robot.clone() }).to_vec()
 }
 
 fn main() {
     let out_path = std::env::args().nth(1).expect("godot_icons <sheet.png>");
     let mut r = Renderer::new();
     r.tune = load_tune();
+    if let Ok(path) = std::env::var("LOOKS") {
+        // the editor's icon in every look, now and new
+        let looks = [Appearance::Default, Appearance::Dark, Appearance::ClearLight, Appearance::ClearDark, Appearance::TintedLight, Appearance::TintedDark];
+        let new = chosen_editor().swap_remove(0);
+        let mut out = image::RgbaImage::from_pixel(looks.len() as u32 * 216 + 16, 448, image::Rgba([96, 108, 132, 255]));
+        for (j, d) in memrium_de::icondoc::load(&memrium_de::icondoc::doc_path(&new.name)).iter().chain([&new]).enumerate() {
+            for (i, look) in looks.iter().enumerate() {
+                image::imageops::overlay(&mut out, &r.render(d, *look, 200), 16 + i as i64 * 216, 16 + j as i64 * 216);
+            }
+        }
+        out.save(path).unwrap();
+    }
+    if std::env::args().nth(2).is_some_and(|a| a == "save") {
+        for d in chosen_editor().iter().chain(&chosen_files()) {
+            println!("{}: {}", d.name, if memrium_de::icondoc::save_generated(d).unwrap() { "saved" } else { "edited since, not overwritten" });
+        }
+    }
     let mut rows = vec![editor()];
     rows.extend(files());
     rows.push(monitors());
-    let (cell, big, pad) = (230u32, 200u32, 40u32);
-    let (half, h) = (cell * 6 + pad * 2, (cell + 60) * rows.len() as u32 + pad);
-    let mut out = image::RgbaImage::new(half * 2, h);
-    for (side, (look, bg)) in [(Appearance::Default, [248u8, 248, 250]), (Appearance::Dark, [28, 28, 31])].into_iter().enumerate() {
-        let left = side as u32 * half;
-        for (x, y) in (left..left + half).flat_map(|x| (0..h).map(move |y| (x, y))) {
-            out.put_pixel(x, y, image::Rgba([bg[0], bg[1], bg[2], 255]));
-        }
-        for (j, row) in rows.iter().enumerate() {
-            for (i, d) in row.iter().enumerate() {
-                let (x, y) = (left + pad + i as u32 * cell, pad + j as u32 * (cell + 60));
-                image::imageops::overlay(&mut out, &r.render(d, look, big), (x + 15) as i64, y as i64);
-                let mut at = x + 34;
-                for n in [48u32, 32, 24, 16] {
-                    image::imageops::overlay(&mut out, &r.render(d, look, n), at as i64, (y + big + 8 + (48 - n) / 2) as i64);
-                    at += n + 14;
-                }
-            }
-        }
-    }
-    out.save(&out_path).unwrap();
+    sheet(&mut r, &rows, &out_path);
 }
