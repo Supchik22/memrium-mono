@@ -1506,13 +1506,112 @@ fn big_photo_times() {
         r.app.at.pan[0] -= 400.0;
         time("moved", &mut || r.frame());
     }
+    let mut p = r.app.props_of(doc.nodes[0].id).unwrap();
+    p.adjust = Adjust { exposure: 0.5, contrast: 0.2, highlights: -0.3, saturation: 0.2, ..Adjust::default() };
+    r.app.set_props(doc.nodes[0].id, p);
+    let bright = r.app.doc.clone().unwrap();
+    let part = Part { side: 2000, at: [0, 250], size: [2000, 1500] };
+    for (name, doc) in [("as it was taken", &doc), ("its light changed", &bright)] {
+        time(&format!("a part of 2000 x 1500, {name}"), &mut || drop(draw.render_part(doc, Appearance::Default, part)));
+    }
+    time("the colours counted", &mut || drop(preview::counted(&mut draw, &bright, Appearance::Default)));
     r.app.sel = Some(Sel::Node(doc.nodes[0].id));
     time("picked", &mut || r.frame());
     r.app.at.pan[0] -= 900.0;
+    for k in 0..3 {
+        p.adjust.exposure = 0.1 * k as f32;
+        r.app.set_props(doc.nodes[0].id, p);
+        time("a step of a slider", &mut || r.frame());
+        r.app.set_props(doc.nodes[0].id, Props { adjust: Adjust { exposure: 0.1 * k as f32 + 0.05, ..p.adjust }, ..p });
+        r.app.sent = Some((r.app.version, r.app.look, false, r.app.at.part));
+        r.app.grid_sent = Some(r.app.version);
+        // (saved once the slider is let go)
+        r.app.save_due = false;
+        time("... on this thread", &mut || r.frame());
+    }
     time("moved with it picked", &mut || r.frame());
     r.app.touch();
     time("saved", &mut || r.app.flush());
     time("drawn whole", &mut || drop(draw.render_canvas(&doc, Appearance::Default, 8192)));
     let rss = std::fs::read_to_string("/proc/self/status").unwrap();
     eprintln!("{}", rss.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).collect::<Vec<_>>().join(", "));
+}
+
+#[test]
+fn the_light_of_a_photo_is_changed_from_the_inspector_and_the_photo_stays() {
+    let mut r = Rig::new();
+    let path = std::env::temp_dir().join(format!("sommerso-light-{}.png", std::process::id()));
+    match std::env::var("PHOTO") {
+        Ok(p) => drop(std::fs::copy(p, &path).unwrap()),
+        Err(_) => image::RgbaImage::from_fn(900, 600, |x, y| image::Rgba([(x / 6 + 30) as u8, (y / 5 + 40) as u8, 90, 255])).save(&path).unwrap(),
+    }
+    r.app.open_file(&path);
+    std::fs::remove_file(&path).unwrap();
+    (0..3).for_each(|_| r.frame());
+    let shot = |r: &mut Rig, name: &str| {
+        if let Ok(dir) = std::env::var("LIGHT") {
+            (0..12).for_each(|_| r.frame());
+            std::env::set_var("TMP_SHOT", format!("{dir}/{name}.png"));
+            r.frame();
+            std::env::remove_var("TMP_SHOT");
+        }
+    };
+    let mean = |r: &Rig| {
+        let img = &r.app.shown.as_ref().unwrap().img;
+        img.pixels().filter(|p| p[3] == 255).map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>() / img.pixels().filter(|p| p[3] == 255).count() as u64
+    };
+    let bins = |r: &Rig| r.app.counted.as_ref().expect("the colours are counted").2.clone();
+    let (was, counted, layer) = (mean(&r), bins(&r), r.app.doc.as_ref().unwrap().nodes[0].clone());
+    assert!(r.app.sel.is_none());
+    shot(&mut r, "opened");
+
+    // the button of the document's page leads to the photo's
+    let id = layer.id;
+    let doc = r.app.doc.clone().unwrap();
+    let mut e = r.app.edit_of(&doc);
+    e.acts.push(super::rows::Act::Pick(id));
+    let same = r.app.edit_of(&doc);
+    r.app.take_edit(&doc, same, e);
+    r.frame();
+    assert!(r.app.edit_of(&doc).photo);
+    shot(&mut r, "picked");
+
+    // the slider under the histogram, with the mouse: found by trying each height
+    let undone = r.app.undo.len();
+    let x = r.app.stage[0] + r.app.stage[2] + 230.0;
+    let hit = (200..460).step_by(6).find(|y| {
+        r.click([x, *y as f32]);
+        r.app.props_of(id).unwrap().adjust.exposure != 0.0
+    });
+    assert!(hit.is_some(), "there is a slider of the exposure");
+    let exposure = r.app.props_of(id).unwrap().adjust.exposure;
+    r.frame();
+    assert_eq!(mean(&r) > was, exposure > 0.0, "{exposure}");
+    assert!(bins(&r) != counted, "the histogram is of what is shown");
+    assert!(r.app.undo.len() > undone);
+
+    let mut p = r.app.props_of(id).unwrap();
+    p.adjust = Adjust { exposure: 0.6, contrast: 0.35, highlights: -0.5, shadows: 0.4, warmth: 0.25, tint: 0.0, saturation: 0.3 };
+    r.app.set_props(id, p);
+    (0..2).for_each(|_| r.frame());
+    shot(&mut r, "developed");
+    // its outline was not made again for that, but it is for a new size
+    let line = |r: &Rig| Arc::as_ptr(&r.app.outline.as_ref().unwrap().4);
+    let had = r.app.outline.as_ref().unwrap().4.clone();
+    r.app.set_props(id, Props { adjust: Adjust { contrast: 0.1, ..p.adjust }, ..p });
+    r.frame();
+    assert_eq!(line(&r), Arc::as_ptr(&had));
+    r.app.set_props(id, Props { scale: 0.5, ..p });
+    r.frame();
+    assert_ne!(line(&r), Arc::as_ptr(&had));
+    r.app.set_props(id, p);
+    r.frame();
+    let mut back = r.app.doc.as_ref().unwrap().nodes[0].clone();
+    back.props_mut().default.adjust = Adjust::default();
+    assert!(back == layer, "only the settings of the light have changed");
+    while !r.app.undo.is_empty() {
+        r.app.undo_step();
+    }
+    (0..2).for_each(|_| r.frame());
+    assert_eq!((mean(&r), bins(&r) == counted), (was, true));
 }

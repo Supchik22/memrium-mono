@@ -132,6 +132,11 @@ pub(super) fn solid_glass() -> icondoc::Glass {
     icondoc::Glass { enabled: true, specular: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow_amount: 0.5, ..icondoc::Glass::default() }
 }
 
+/// Whether there is a photo in a drawing. (A 3D object is no drawing.)
+pub(super) fn has_photo(svg: &icondoc::Svg) -> bool {
+    !Solid::is(svg) && svg.contains("<image")
+}
+
 impl Composer {
     pub(super) fn draw_inspector(&mut self, ui: &mut Ui<'_>, area: [f32; 4]) {
         let (ink, accent) = (ui.ink, ui.accent);
@@ -185,6 +190,8 @@ impl Composer {
             by_hand: doc.icon_tint.is_some(),
             live: self.live,
             live_glass: self.live_glass,
+            photo: node.is_some_and(|n| matches!(&n.kind, Kind::Layer(l) if has_photo(&l.svg))),
+            histogram: self.counted.as_ref().map(|c| c.2.clone()),
             acts: Vec::new(),
         }
     }
@@ -209,6 +216,11 @@ impl Composer {
             None => {
                 if self.home() != Home::Library {
                     page.push(crop::canvas_part(&doc.canvas));
+                }
+                page.extend(e.histogram.clone().map(histogram_row));
+                // (the photo a document is, or the one on top)
+                if let Some(id) = doc.layers().iter().rev().find(|n| matches!(&n.kind, Kind::Layer(l) if has_photo(&l.svg))).map(|n| n.id) {
+                    page.push(layout::row(vec![act_button("aperture", "Light and colour…", false, move |e| e.acts.push(Act::Pick(id)))]));
                 }
                 page.push(part(vec![layout::note("Click a layer on the icon or in the list."), layout::note("Click the plate to change its shape and colour.")]));
                 page.extend(self.document_parts(doc));
@@ -325,6 +337,11 @@ impl Composer {
                 Act::AllLinks => self.links_all = !self.links_all,
                 Act::Export => self.start_export(),
                 Act::Crop => self.start_crop(),
+                Act::Pick(id) => {
+                    self.sel = Some(Sel::Node(id));
+                    self.also.clear();
+                    self.insp_scroll = 0.0;
+                }
                 Act::Original => self.reset_current(),
                 Act::ResetAll => self.confirm_reset_all = true,
                 Act::PutInside(_) | Act::TakeOut => {}

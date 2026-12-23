@@ -26,6 +26,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+use memrium_core::adjust::{histogram, Adjust, Histogram};
 use files::{Export, Format, Home};
 use inspector::*;
 use preview::*;
@@ -155,6 +156,8 @@ struct Job {
 enum Done {
     One { version: u64, look: Appearance, part: Option<Part>, img: image::RgbaImage, big: Arc<Pic>, small: Vec<(u32, image::RgbaImage)> },
     Grid { version: u64, imgs: Vec<(GridLook, image::RgbaImage)> },
+    /// the colours of a picture counted
+    Counted { version: u64, look: Appearance, bins: Arc<Histogram> },
 }
 
 /// the sizes of the small copies under the icon on the stage, in logical pixels
@@ -330,6 +333,8 @@ struct Composer {
     version: u64,
     sent: Option<(u64, Appearance, bool, Option<Part>)>,
     shown: Option<Shown>,
+    /// the histogram, and of what it is
+    counted: Option<(u64, Appearance, Arc<Histogram>)>,
     outline: Option<(u32, u64, Appearance, Option<Part>, Arc<Pic>)>,
     thumbs: HashMap<u32, (u64, Arc<Pic>)>,
     picker: Option<Picker>,
@@ -491,6 +496,7 @@ impl Composer {
             version: 0,
             sent: None,
             shown: None,
+            counted: None,
             outline: None,
             thumbs: HashMap::new(),
             picker: None,
@@ -617,6 +623,8 @@ impl App for Composer {
             let mut rough_full = false;
             // requests that arrived while the six looks were being drawn
             let mut carry: Vec<Job> = Vec::new();
+            // the picture whose colours were counted last (moved about it has the same ones)
+            let mut counted = None;
             loop {
                 let first = if carry.is_empty() {
                     match job_rx.recv() {
@@ -733,6 +741,16 @@ impl App for Composer {
                         break;
                     }
                     wake.wake();
+                    }
+                    let what = (job.version, job.look, job.by_icon);
+                    if job.doc.context == IconContext::Picture && !job.draft && counted != Some(what) {
+                        counted = Some(what);
+                        renderer.backdrop = None;
+                        let bins = preview::counted(&mut renderer, &job.doc, job.look);
+                        if done_tx.send(Done::Counted { version: job.version, look: job.look, bins }).is_err() {
+                            break;
+                        }
+                        wake.wake();
                     }
                 }
                 if let Some(job) = grid {

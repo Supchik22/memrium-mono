@@ -10,8 +10,8 @@ pub(super) fn grid_label((look, by_icon): GridLook) -> &'static str {
     }
 }
 
-/// The outline of a drawn shape (its alpha), in `colour`, with a faint wash inside: the picture that marks the selection.
-pub(super) fn outline_of(mask: &image::RgbaImage, colour: [f32; 3]) -> image::RgbaImage {
+/// The outline of a drawn shape (its alpha), in `colour`, with a faint `wash` inside: the picture that marks the selection.
+pub(super) fn outline_of(mask: &image::RgbaImage, colour: [f32; 3], wash: f32) -> image::RgbaImage {
     let (w, h) = (mask.width() as usize, mask.height() as usize);
     let a: Vec<f32> = mask.pixels().map(|p| p[3] as f32 / 255.0).collect();
     // grey-scale dilation and erosion by 2 pixels, one direction at a time; their difference is the edge
@@ -40,7 +40,7 @@ pub(super) fn outline_of(mask: &image::RgbaImage, colour: [f32; 3]) -> image::Rg
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
-            let alpha = ((dil[i] - ero[i]) * 1.4).max(a[i] * 0.12).clamp(0.0, 1.0);
+            let alpha = ((dil[i] - ero[i]) * 1.4).max(a[i] * wash).clamp(0.0, 1.0);
             if alpha > 0.0 {
                 out.put_pixel(x as u32, y as u32, image::Rgba([(colour[0] * 255.0) as u8, (colour[1] * 255.0) as u8, (colour[2] * 255.0) as u8, (alpha * 255.0) as u8]));
             }
@@ -729,7 +729,10 @@ impl Composer {
                     let p = iconrender::Part { side: less(p.side as f32) as u32, at: p.at.map(|v| less(v as f32) as i32), size: p.size.map(|v| (less(v as f32) as u32).max(1)) };
                     self.drawer.silhouette_part(&doc, self.look, id, p)
                 });
-                self.outline = near.or(mask).map(|m| (id, self.version, self.look, part, Arc::new(Pic::from_rgba(m.width(), m.height(), outline_of(&m, accent).as_raw()))));
+                // (a photo keeps its own colours while they are being changed)
+                let photo = doc.find(id).is_some_and(|n| matches!(&n.kind, Kind::Layer(l) if inspector::has_photo(&l.svg)));
+                let wash = if photo { 0.0 } else { 0.12 };
+                self.outline = near.or(mask).map(|m| (id, self.version, self.look, part, Arc::new(Pic::from_rgba(m.width(), m.height(), outline_of(&m, accent, wash).as_raw()))));
             }
             if let Some((_, _, _, part, pic)) = &self.outline {
                 let to = part.map_or(rect, |p| {

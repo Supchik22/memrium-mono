@@ -6,7 +6,7 @@
 //! the map of the rest: docs/ARCHITECTURE.md.
 
 // (the engine of the editor, a crate of its own: crates/sommerso-engine)
-pub use sommerso_engine::{appleicon, colour, solid, sommerso, svgedit};
+pub use sommerso_engine::{adjust, appleicon, colour, solid, sommerso, svgedit};
 
 pub mod apprules;
 pub mod apps;

@@ -9,6 +9,7 @@
 //! # Ok::<(), sommerso_engine::Error>(())
 //! ```
 
+pub mod adjust;
 pub mod appleicon;
 pub mod colour;
 pub mod engine;
@@ -25,7 +26,7 @@ pub use engine::{Card, Engine, Settings, Stop};
 pub use error::Error;
 
 /// What the pictures are drawn by, for a program that keeps pictures and wants to know when they are out of date.
-pub const SOURCES: [&str; 13] = [
+pub const SOURCES: [&str; 14] = [
     include_str!("iconrender.rs"),
     include_str!("engine.rs"),
     include_str!("iconrender/looks.rs"),
@@ -35,6 +36,7 @@ pub const SOURCES: [&str; 13] = [
     include_str!("icondoc.rs"),
     include_str!("svgedit.rs"),
     include_str!("photo.rs"),
+    include_str!("adjust.rs"),
     include_str!("solid/mod.rs"),
     include_str!("solid/mesh.rs"),
     include_str!("solid/trace.rs"),

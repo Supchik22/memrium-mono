@@ -3,7 +3,7 @@
 //! saved in the `.memicon` format, a small binary container of our own:
 //!
 //! ```text
-//!   "MEMICON8"            8 bytes   magic and format version (versions 1 to 7 are still read; 9 when a glass is evenly see-through)
+//!   "MEMICON8"            8 bytes   magic and format version (versions 1 to 7 are still read; 9 when a glass is evenly see-through, A when the light or colour of a layer is changed)
 //!   flags                 1 byte    bit 0: the payload is deflated
 //!   raw length            u32 LE    size of the payload before deflating
 //!   payload               ...       the document, written field by field (see `Writer`)
@@ -12,6 +12,7 @@
 //!
 //! Numbers are little-endian, strings are a `u32` length and UTF-8 bytes, a list is a `u32` count and its items.
 
+use crate::adjust::Adjust;
 use crate::error::{damaged, Error};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use std::path::Path;
 /// The first bytes of a `.memicon` file as it is written now.
 pub const MAGIC: &[u8; 8] = b"MEMICON8";
 /// ... and of one with a glass that is evenly see-through, which version 8 cannot say.
+const MAGIC_V10: &[u8; 8] = b"MEMICONA";
 const MAGIC_V9: &[u8; 8] = b"MEMICON9";
 const MAGIC_V7: &[u8; 8] = b"MEMICON7";
 const MAGIC_V6: &[u8; 8] = b"MEMICON6";
@@ -486,6 +488,8 @@ pub struct PropsPatch {
     pub glass: GlassPatch,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glass_mode: Option<GlassMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<Adjust>,
 }
 
 impl Patchable for Props {
@@ -501,10 +505,11 @@ impl Patchable for Props {
             scale: p.scale.unwrap_or(self.scale),
             glass: self.glass.apply(&p.glass),
             glass_mode: p.glass_mode.unwrap_or(self.glass_mode),
+            adjust: p.adjust.unwrap_or(self.adjust),
         }
     }
     fn full(v: &Props) -> PropsPatch {
-        PropsPatch { visible: Some(v.visible), opacity: Some(v.opacity), blend: Some(v.blend), fill: Some(v.fill), gradient: Some(v.gradient), offset: Some(v.offset), scale: Some(v.scale), glass: Glass::full(&v.glass), glass_mode: Some(v.glass_mode) }
+        PropsPatch { visible: Some(v.visible), opacity: Some(v.opacity), blend: Some(v.blend), fill: Some(v.fill), gradient: Some(v.gradient), offset: Some(v.offset), scale: Some(v.scale), glass: Glass::full(&v.glass), glass_mode: Some(v.glass_mode), adjust: Some(v.adjust) }
     }
     fn diff(b: &Props, n: &Props) -> PropsPatch {
         PropsPatch {
@@ -517,6 +522,7 @@ impl Patchable for Props {
             scale: pick(b.scale, n.scale),
             glass: Glass::diff(&b.glass, &n.glass),
             glass_mode: pick(b.glass_mode, n.glass_mode),
+            adjust: pick(b.adjust, n.adjust),
         }
     }
 }
@@ -741,11 +747,14 @@ pub struct Props {
     pub glass: Glass,
     /// for a group
     pub glass_mode: GlassMode,
+    /// its light and colour changed (a layer's)
+    #[serde(skip_serializing_if = "Adjust::is_none")]
+    pub adjust: Adjust,
 }
 
 impl Default for Props {
     fn default() -> Props {
-        Props { visible: true, opacity: 1.0, blend: Blend::Normal, fill: None, gradient: None, offset: [0.0, 0.0], scale: 1.0, glass: Glass::default(), glass_mode: GlassMode::Individual }
+        Props { visible: true, opacity: 1.0, blend: Blend::Normal, fill: None, gradient: None, offset: [0.0, 0.0], scale: 1.0, glass: Glass::default(), glass_mode: GlassMode::Individual, adjust: Adjust::default() }
     }
 }
 
@@ -1328,6 +1337,12 @@ impl Writer {
         self.f32(p.scale);
         self.glass(&p.glass);
         self.u8(p.glass_mode.code());
+        if self.version >= 10 {
+            self.adjust(p.adjust);
+        }
+    }
+    fn adjust(&mut self, a: Adjust) {
+        [a.exposure, a.contrast, a.highlights, a.shadows, a.warmth, a.tint, a.saturation].into_iter().for_each(|v| self.f32(v));
     }
     fn background(&mut self, b: &Background) {
         self.u8(b.shape.code());
@@ -1379,6 +1394,9 @@ impl Writer {
         self.opt(p.scale, |w, v| w.f32(v));
         self.glass_patch(&p.glass);
         self.opt(p.glass_mode, |w, v| w.u8(v.code()));
+        if self.version >= 10 {
+            self.opt(p.adjust, |w, v| w.adjust(v));
+        }
     }
     fn background_patch(&mut self, b: &BackgroundPatch) {
         self.opt(b.shape, |w, v| w.u8(v.code()));
@@ -1506,7 +1524,11 @@ impl<'a> Reader<'a> {
             scale: self.f32()?,
             glass: self.glass()?,
             glass_mode: self.coded(GlassMode::from_code)?,
+            adjust: if self.version >= 10 { self.adjust()? } else { Adjust::default() },
         })
+    }
+    fn adjust(&mut self) -> Res<Adjust> {
+        Ok(Adjust { exposure: self.f32()?, contrast: self.f32()?, highlights: self.f32()?, shadows: self.f32()?, warmth: self.f32()?, tint: self.f32()?, saturation: self.f32()? })
     }
     fn background(&mut self) -> Res<Background> {
         Ok(Background { shape: self.coded(Shape::from_code)?, fill: self.coded(FillKind::from_code)?, top: self.rgb()?, bottom: self.rgb()?, glass: self.glass()? })
@@ -1543,6 +1565,7 @@ impl<'a> Reader<'a> {
             scale: self.opt(|r| r.f32())?,
             glass: self.glass_patch()?,
             glass_mode: self.opt(|r| r.coded(GlassMode::from_code))?,
+            adjust: if self.version >= 10 { self.opt(|r| r.adjust())? } else { None },
         })
     }
     fn background_patch(&mut self) -> Res<BackgroundPatch> {
@@ -1623,6 +1646,14 @@ fn pack(magic: &[u8; 8], raw: Vec<u8>) -> Vec<u8> {
 }
 
 impl IconDoc {
+    /// The light or the colour of some layer is changed, in some look: older programs do not know of it.
+    pub(crate) fn has_adjustments(&self) -> bool {
+        fn in_nodes(nodes: &[Node]) -> bool {
+            nodes.iter().any(|n| !n.props().default.adjust.is_none() || n.props().slots.iter().any(|s| s.adjust.is_some()) || in_nodes(n.children()))
+        }
+        in_nodes(&self.nodes)
+    }
+
     /// Some glass is evenly see-through, in some look: older programs do not know of it.
     pub(crate) fn has_even_glass(&self) -> bool {
         fn in_nodes(nodes: &[Node]) -> bool {
@@ -1638,8 +1669,10 @@ impl IconDoc {
 
 /// The document as the bytes of a `.memicon` file.
 pub fn encode(doc: &IconDoc) -> Vec<u8> {
-    // (only what needs version 9 is written in it: an older program still opens the rest)
-    if doc.has_even_glass() {
+    // (only what needs version 9 or 10 is written in it: an older program still opens the rest)
+    if doc.has_adjustments() {
+        encode_as(doc, 10, MAGIC_V10)
+    } else if doc.has_even_glass() {
         encode_as(doc, 9, MAGIC_V9)
     } else {
         encode_as(doc, 8, MAGIC)
@@ -1672,10 +1705,10 @@ fn encode_as(doc: &IconDoc, version: u8, magic: &[u8; 8]) -> Vec<u8> {
 
 /// The document in the bytes of a `.memicon` file.
 pub fn decode(bytes: &[u8]) -> Result<IconDoc, Error> {
-    if bytes.len() < 17 || (&bytes[..8] != MAGIC && &bytes[..8] != MAGIC_V9 && &bytes[..8] != MAGIC_V7 && &bytes[..8] != MAGIC_V6 && &bytes[..8] != MAGIC_V5 && &bytes[..8] != MAGIC_V4 && &bytes[..8] != MAGIC_V3 && &bytes[..8] != MAGIC_V2 && &bytes[..8] != MAGIC_V1) {
+    if bytes.len() < 17 || (&bytes[..8] != MAGIC && &bytes[..8] != MAGIC_V9 && &bytes[..8] != MAGIC_V10 && &bytes[..8] != MAGIC_V7 && &bytes[..8] != MAGIC_V6 && &bytes[..8] != MAGIC_V5 && &bytes[..8] != MAGIC_V4 && &bytes[..8] != MAGIC_V3 && &bytes[..8] != MAGIC_V2 && &bytes[..8] != MAGIC_V1) {
         return Err(Error::Foreign("this is not a .memicon file".into()));
     }
-    let version = if &bytes[..8] == MAGIC_V1 { 1 } else if &bytes[..8] == MAGIC_V2 { 2 } else if &bytes[..8] == MAGIC_V3 { 3 } else if &bytes[..8] == MAGIC_V4 { 4 } else if &bytes[..8] == MAGIC_V5 { 5 } else if &bytes[..8] == MAGIC_V6 { 6 } else if &bytes[..8] == MAGIC_V7 { 7 } else if &bytes[..8] == MAGIC_V9 { 9 } else { 8 };
+    let version = if &bytes[..8] == MAGIC_V1 { 1 } else if &bytes[..8] == MAGIC_V2 { 2 } else if &bytes[..8] == MAGIC_V3 { 3 } else if &bytes[..8] == MAGIC_V4 { 4 } else if &bytes[..8] == MAGIC_V5 { 5 } else if &bytes[..8] == MAGIC_V6 { 6 } else if &bytes[..8] == MAGIC_V7 { 7 } else if &bytes[..8] == MAGIC_V9 { 9 } else if &bytes[..8] == MAGIC_V10 { 10 } else { 8 };
     let flags = bytes[8];
     let raw_len = u32::from_le_bytes(bytes[9..13].try_into().unwrap()) as usize;
     if raw_len > 256 << 20 {
@@ -1826,6 +1859,24 @@ mod tests {
         let mut d = plain;
         d.background.default.glass.even = true;
         even(&d);
+    }
+
+    #[test]
+    fn changed_light_is_kept_and_only_it_needs_version_10() {
+        let adjust = Adjust { exposure: 1.5, shadows: -0.25, saturation: 0.1, ..Adjust::default() };
+        let mut d = sample();
+        d.nodes[0].props_mut().default.adjust = adjust;
+        let mut dark = sample();
+        dark.nodes[0].props_mut().slots[0].adjust = Some(adjust);
+        // (a look that takes it back is not one that says nothing of it)
+        let mut back = d.clone();
+        back.nodes[0].props_mut().slots[2].adjust = Some(Adjust::default());
+        for d in [d, dark, back] {
+            let bytes = encode(&d);
+            assert_eq!(&bytes[..8], MAGIC_V10);
+            assert_eq!(decode(&bytes).unwrap(), d);
+            assert_eq!(crate::sommerso::decode(&crate::sommerso::encode(&d).unwrap()).unwrap(), d);
+        }
     }
 
     #[test]

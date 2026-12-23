@@ -3,6 +3,7 @@
 //! some of it through and catches light on its edges. `import_svg` makes a document out of an existing SVG icon, one layer
 //! for each of its shapes.
 
+use crate::adjust::Adjust;
 use crate::icondoc::*;
 use crate::svgedit::{self, ElementEdit, Outline, SvgDoc};
 use image::{Rgba, RgbaImage};
@@ -608,6 +609,9 @@ pub struct Renderer {
     /// lets another thread give up the careful pictures this one draws; without it they are always finished
     pub stop: Option<Stop>,
     rasters: HashMap<(u64, u32), Arc<RgbaImage>>,
+    /// the last few with their light or colour changed (a slider makes a new one with every step: all of them kept would be
+    /// gigabytes)
+    adjusted: Vec<((u64, u32), Arc<RgbaImage>)>,
     /// the flat version: every glass is replaced by a very plain one (a faint edge light and a small shadow)
     pub flat: bool,
     /// the global glass strength, applied on top of every glass setting
@@ -765,6 +769,7 @@ impl Renderer {
             all_cores: false,
             stop: None,
             rasters: HashMap::new(),
+            adjusted: Vec::new(),
             flat: false,
             tune: GlassTune::default(),
             backdrop: None,
@@ -875,23 +880,29 @@ impl Renderer {
         let treated = (app.is_clear() && style != ClearStyle::Colour) || app.is_tinted();
         // (in a picture that is no icon a photo is drawn as sharp as it is; the icons keep looking as they do)
         let photo = self.fit == 1.0;
-        let key_in = |look: Option<Appearance>| {
+        let key_in = |look: Option<Appearance>, adjust: &Adjust| {
             hash_of(&[
                 &|h| photo.hash(h),
                 &|h| layer.svg.hash(h),
                 &|h| props.fill.map(|c| c.map(|v| v.to_bits())).hash(h),
                 &|h| gradient_bits(&props.gradient).hash(h),
+                &|h| {
+                    if !adjust.is_none() {
+                        let a = adjust;
+                        [a.exposure, a.contrast, a.highlights, a.shadows, a.warmth, a.tint, a.saturation].map(f32::to_bits).hash(h);
+                    }
+                },
                 &|h| (look.map(|a| a.label()), if look.is_some_and(|a| a.is_tinted()) { (by.tint.map(|v| v.to_bits()), by.sharp) } else { ([0; 3], true) }, if look.is_some_and(|a| a.is_clear()) { style.code() } else { 0 }).hash(h),
             ])
         };
-        let key = key_in(treated.then_some(app));
-        if let Some(img) = self.rasters.get(&(key, n)) {
-            return img.clone();
+        let key = key_in(treated.then_some(app), &props.adjust);
+        if let Some(img) = self.kept(key, n) {
+            return img;
         }
         let since = std::time::Instant::now();
         // the drawing before it is recoloured is the same in every look: it is drawn once for them all
-        let plain_key = key_in(None);
-        let plain = self.rasters.get(&(plain_key, n)).cloned().ok_or(plain_key);
+        let plain_key = key_in(None, &Adjust::default());
+        let plain = self.kept(plain_key, n).ok_or(plain_key);
         let plain = match plain {
             Ok(img) => img,
             Err(plain_key) => {
@@ -900,9 +911,22 @@ impl Renderer {
                     paint_gradient(&mut img, &g);
                 }
                 let img = Arc::new(img);
-                self.keep(plain_key, n, img.clone());
+                self.keep(plain_key, n, img.clone(), false);
                 img
             }
+        };
+        let adjusted = !props.adjust.is_none();
+        let plain = if adjusted {
+            let key = key_in(None, &props.adjust);
+            self.kept(key, n).unwrap_or_else(|| {
+                let mut img = (*plain).clone();
+                props.adjust.apply(&mut img);
+                let img = Arc::new(img);
+                self.keep(key, n, img.clone(), true);
+                img
+            })
+        } else {
+            plain
         };
         if !treated {
             prof(0, since);
@@ -914,7 +938,7 @@ impl Renderer {
             *p = Rgba([(c[0] * 255.0 + 0.5) as u8, (c[1] * 255.0 + 0.5) as u8, (c[2] * 255.0 + 0.5) as u8, p[3]]);
         }
         let img = Arc::new(img);
-        self.keep(key, n, img.clone());
+        self.keep(key, n, img.clone(), adjusted);
         prof(0, since);
         img
     }
@@ -933,7 +957,17 @@ impl Renderer {
         self.tree(layer, props).and_then(|t| svgedit::rasterize_part(&t, n, at, size)).unwrap_or_else(|| RgbaImage::new(size[0], size[1]))
     }
 
-    fn keep(&mut self, key: u64, n: u32, img: Arc<RgbaImage>) {
+    fn kept(&self, key: u64, n: u32) -> Option<Arc<RgbaImage>> {
+        self.rasters.get(&(key, n)).or_else(|| self.adjusted.iter().find(|k| k.0 == (key, n)).map(|k| &k.1)).cloned()
+    }
+
+    fn keep(&mut self, key: u64, n: u32, img: Arc<RgbaImage>, adjusted: bool) {
+        if adjusted {
+            if self.adjusted.len() >= 16 {
+                self.adjusted.remove(0);
+            }
+            return self.adjusted.push(((key, n), img));
+        }
         if self.rasters.len() > 900 {
             self.rasters.clear();
         }
@@ -966,6 +1000,7 @@ impl Renderer {
     pub fn forget_layers(&mut self) {
         self.colours.clear();
         self.rasters.clear();
+        self.adjusted.clear();
         self.trees.clear();
     }
 
@@ -1319,6 +1354,7 @@ impl Renderer {
         }
         let size = [0, 1].map(|k| (b[k] - a[k]) as u32);
         let mut img = self.drawing(layer, p, true, m, a, size);
+        p.adjust.apply(&mut img);
         let by = self.palette();
         if (app.is_clear() && by.clear != ClearStyle::Colour) || app.is_tinted() {
             crate::photo::rows(img.as_mut(), size[0] as usize * 4, |_, row| {

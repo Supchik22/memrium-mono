@@ -265,6 +265,7 @@ impl Composer {
         self.redo.clear();
         self.pending = None;
         self.shown = None;
+        self.counted = None;
         self.grid = None;
         self.grid_sent = None;
         self.outline = None;
@@ -347,6 +348,7 @@ impl Composer {
         self.redo.clear();
         self.pending = None;
         self.shown = None;
+        self.counted = None;
         self.grid = None;
         self.grid_sent = None;
         self.outline = None;

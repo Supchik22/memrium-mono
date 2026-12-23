@@ -71,15 +71,24 @@ impl Composer {
     /// Change the settings of node `id` in the look being edited.
     pub(super) fn set_props(&mut self, id: u32, p: Props) {
         let look = self.look;
-        let mut changed = false;
+        let mut before = None;
         if let Some(n) = self.doc.as_mut().and_then(|d| d.find_mut(id)) {
-            if iconrender::effective_props(n, look) != p {
+            let was = iconrender::effective_props(n, look);
+            if was != p {
                 iconrender::set_node_props(n, look, p);
-                changed = true;
+                before = Some(was);
             }
         }
-        if changed {
-            self.touch();
+        let Some(before) = before else { return };
+        let outline = self.outline.take();
+        self.touch();
+        // (another light leaves every shape as it was: the outline of a big photo takes longer than the photo itself)
+        if (Props { adjust: p.adjust, ..before }) == p {
+            let last = self.version - 1;
+            self.outline = outline.filter(|o| o.1 == last).map(|o| (o.0, self.version, o.2, o.3, o.4));
+            if let Some(b) = self.boxed.as_mut().filter(|b| b.0 .1 == last) {
+                b.0 .1 = self.version;
+            }
         }
     }
 

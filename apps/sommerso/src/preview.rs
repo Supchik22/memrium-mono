@@ -40,6 +40,12 @@ pub(super) fn small_copies(r: &mut Renderer, doc: &IconDoc, look: Appearance, px
     SMALL.iter().map(|&n| (n, r.render(doc, look, ((n as f32 * px).round() as u32).max(8)))).collect()
 }
 
+/// The colours of the whole picture counted, of a copy small enough to be quick.
+pub(super) fn counted(r: &mut Renderer, doc: &IconDoc, look: Appearance) -> Arc<Histogram> {
+    let long = doc.canvas.size[0].max(doc.canvas.size[1]).min(1024);
+    Arc::new(histogram(&r.render_canvas(doc, look, long)))
+}
+
 impl Composer {
     /// The document changed.
     /// The size in pixels of the icon drawn on the stage.
@@ -89,6 +95,10 @@ impl Composer {
                     r.backdrop = None;
                     let small = if self.drafting || self.is_picture() { Vec::new() } else { small_copies(&mut r, &doc, self.look, self.px_scale) };
                     self.accept(Done::One { version: self.version, look: self.look, part, big: pic_of(&img), img, small });
+                    if doc.context == IconContext::Picture {
+                        let bins = counted(&mut r, &doc, self.look);
+                        self.accept(Done::Counted { version: self.version, look: self.look, bins });
+                    }
                 }
             }
         }
@@ -132,6 +142,7 @@ impl Composer {
                 };
                 self.shown = Some(Shown { version, look, big, img, small, part, covers });
             }
+            Done::Counted { version, look, bins } => self.counted = Some((version, look, bins)),
             Done::Grid { version, imgs } => {
                 if self.grid.as_ref().is_some_and(|g| g.0 > version) {
                     return;
@@ -183,16 +194,17 @@ impl Composer {
                 Err(e) => self.note = e,
             }
         }
-        let (mut one, mut grid) = (None, None);
+        let (mut one, mut grid, mut counted) = (None, None, None);
         if let Some(rx) = &self.results {
             while let Ok(d) = rx.try_recv() {
                 match d {
                     Done::One { .. } => one = Some(d),
                     Done::Grid { .. } => grid = Some(d),
+                    Done::Counted { .. } => counted = Some(d),
                 }
             }
         }
-        for d in [one, grid].into_iter().flatten() {
+        for d in [one, grid, counted].into_iter().flatten() {
             self.accept(d);
         }
         self.request_render();

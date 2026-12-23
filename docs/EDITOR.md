@@ -78,6 +78,13 @@ Steps 1 to 3 of the engine come before the canvas and the adjustments, which cha
    and stretched beyond; photos of more than 8192; opening and saving wait on the window's thread (0.9 s and 0.14 s for that one).
 3. Adjustments as layers, nothing overwritten: exposure, contrast, highlights and shadows, white balance, saturation, curves,
    sharpness, blur, grain, with a histogram. On the card, through Biformis, with the same code on the processor.
+   Begun 2026-12-23: exposure, contrast, highlights, shadows, warmth, tint and saturation, with a histogram of the whole picture
+   (`crates/sommerso-engine/src/adjust.rs`). They are settings of a layer for now (`Props::adjust`, so a look can have its own, and
+   Undo and copying know of them), shown for a layer with a photo in it; a layer that changes all under it is still to come. A file
+   with them is version 4 of the format (`.memicon`: 10). All but the saturation come down to a table of 256 steps for each colour,
+   and with that the processor is quicker than the way to the card and back: 3 megapixels in 5 ms, the card 9; 50 in 74 and 341.
+   The kernels are Biformis's, so they can go on the card once the picture stays there. Highlights and shadows go by the pixel's
+   own colour, not by what is around it. Left: curves, sharpness, blur, grain, photos of more than 8 bits.
 4. Masks: painted, gradient, from a shape; selections; cutting out an object (`memrium-vision` has it).
 5. Raster brushes: brush, eraser, clone, heal. Text layers.
 6. Out: SVG (what is vector), PDF, export presets, a batch.

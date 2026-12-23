@@ -49,6 +49,10 @@ pub(super) struct Edit {
     pub by_hand: bool,
     pub live: bool,
     pub live_glass: bool,
+    /// the layer has a photo in it
+    pub photo: bool,
+    /// the colours of the whole picture counted (of a picture, not of an icon)
+    pub histogram: Option<Arc<Histogram>>,
     pub acts: Vec<Act>,
 }
 
@@ -104,6 +108,8 @@ pub(super) enum Act {
     AllLinks,
     Export,
     Crop,
+    /// this layer is picked
+    Pick(u32),
     Original,
     ResetAll,
 }
@@ -394,6 +400,56 @@ fn blob_lines<'a>(e: &Edit) -> Vec<Row<'a>> {
     ]
 }
 
+/// How many pixels are dark and how many light: red, green and blue over each other, white where all three are.
+pub(super) fn histogram_row<'a>(bins: Arc<Histogram>) -> Row<'a> {
+    /// this many steps of 256 in a bar
+    const STEPS: usize = 2;
+    layout::custom(180.0, 76.0, move |ui: &mut Ui<'_>, r: [f32; 4], _: &mut Edit| {
+        ui.fill(r, 10.0, [0.07, 0.07, 0.08], 1.0);
+        let [x, y, w, h] = [r[0] + 6.0, r[1] + 6.0, r[2] - 12.0, r[3] - 12.0];
+        let bars: Vec<[f32; 3]> = (0..256 / STEPS).map(|i| [0, 1, 2].map(|c| bins[c * 256 + i * STEPS..][..STEPS].iter().sum::<u32>() as f32)).collect();
+        // (what is wholly black or white may be most of a picture: it does not flatten the rest)
+        let top = bars[1..bars.len() - 1].iter().flatten().fold(1.0f32, |a, b| a.max(*b));
+        let wide = w / bars.len() as f32;
+        for (i, bar) in bars.iter().enumerate() {
+            let mut by: Vec<usize> = vec![0, 1, 2];
+            by.sort_by(|a, b| bar[*a].total_cmp(&bar[*b]));
+            // up to the lowest all three are there, up to the next two of them, then one
+            let mut from = 0.0;
+            for (k, c) in by.iter().enumerate() {
+                let to = (bar[*c] / top).min(1.0) * h;
+                if to > from {
+                    let mut colour = [0.24, 0.24, 0.26];
+                    by[k..].iter().for_each(|c| colour[*c] = 0.86);
+                    ui.fill([x + i as f32 * wide, y + h - to, wide + 0.3, to - from], 0.0, colour, 1.0);
+                    from = to;
+                }
+            }
+        }
+    })
+    .fill()
+}
+
+/// The light and the colour of a photo.
+fn light_part<'a>(e: &Edit) -> Row<'a> {
+    let percent = |glyph: &'a str, title: &str, at: fn(&mut Edit) -> &mut f32| percent_in(glyph, title, -100.0..=100.0, at);
+    let mut l = vec![heading("aperture", "Light and colour")];
+    l.extend(e.histogram.clone().map(histogram_row));
+    l.extend([
+        slide("sun", "Exposure", -3.0..=3.0, " EV", |e| &mut e.p.adjust.exposure),
+        percent("contrast", "Contrast", |e| &mut e.p.adjust.contrast),
+        percent("sparkle", "Highlights", |e| &mut e.p.adjust.highlights),
+        percent("moon", "Shadows", |e| &mut e.p.adjust.shadows),
+        percent("flame", "Warmth", |e| &mut e.p.adjust.warmth),
+        percent("droplet", "Tint", |e| &mut e.p.adjust.tint),
+        percent("palette", "Saturation", |e| &mut e.p.adjust.saturation),
+    ]);
+    if !e.p.adjust.is_none() {
+        l.push(layout::row(vec![act_button("rotate-ccw", "As it was taken", false, |e| e.p.adjust = Default::default())]));
+    }
+    part(l)
+}
+
 pub(super) fn layer_parts<'a>(e: &Edit, is_group: bool) -> Vec<Row<'a>> {
     let mut page = vec![text_row("tag", "Name", "node-name", String::new(), |e| &mut e.name)];
     if let Some(s) = &e.solid {
@@ -401,6 +457,9 @@ pub(super) fn layer_parts<'a>(e: &Edit, is_group: bool) -> Vec<Row<'a>> {
         page.push(solid_part(s));
     }
     let drawing = !is_group && e.solid.is_none();
+    if e.photo {
+        page.push(light_part(e));
+    }
 
     let mut colour = vec![heading("palette", "Color")];
     if drawing {
