@@ -12,6 +12,9 @@ mod file_objects;
 #[path = "app_files.rs"]
 #[allow(dead_code)]
 mod app_files;
+#[path = "more_files.rs"]
+#[allow(dead_code)]
+mod more_files;
 #[path = "godot_icons.rs"]
 #[allow(dead_code)]
 mod godot_icons;
@@ -569,12 +572,9 @@ fn files() -> Vec<IconDoc> {
     for (name, colour, mark) in [
         ("audio-x-generic", "#FF3B6B", lu("music")),
         ("video-x-generic", "#7B5CF0", lu("clapperboard")),
-        ("application-pdf", "#EE3F24", lg("adobeacrobatreader")),
         ("text-x-script", "#3F7FF0", lu("code")),
-        ("text-rust", "#C8572B", lg("rust")),
         ("application-json", "#8A5CF0", lg("json")),
         ("text-markdown", "#5B6573", lg("markdown")),
-        ("text-html", "#E34F26", lg("html5")),
         // the notes of a project, by name (README, LICENSE ...: `fsops::icon_names`)
         ("text-x-readme", "#3B82F6", lu("book-open")),
         ("text-x-copying", "#D69E2E", lu("scale")),
@@ -598,18 +598,12 @@ fn files() -> Vec<IconDoc> {
         ("application-yaml", "#CB4B5A", lg("yaml")),
         ("text-x-ini", "#6B7C93", lu("settings")),
         // languages
-        ("text-css", "#1572B6", lg("css3")),
         ("text-x-scss", "#CC6699", lg("sass")),
         ("text-xml", "#0F9D8F", lu("code-xml")),
-        ("text-x-csrc", "#5C6BC0", lg("c")),
         ("text-x-chdr", "#8E6BC0", lg("c")),
-        ("text-x-c++src", "#00599C", lg("cplusplus")),
         ("text-x-c++hdr", "#4E7FB0", lg("cplusplus")),
-        ("text-javascript", "#F7DF1E", Logo("javascript", "#1B1B1B")),
-        ("text-x-typescript", "#3178C6", lg("typescript")),
         ("text-x-go", "#00ADD8", lg("go")),
         ("text-x-java", "#ED8B00", lg("openjdk")),
-        ("text-x-lua", "#3D4CC4", lg("lua")),
         ("application-x-php", "#777BB4", lg("php")),
         ("text-x-ruby", "#CC342D", lg("ruby")),
         ("text-x-perl", "#4B5BB0", lg("perl")),
@@ -618,7 +612,6 @@ fn files() -> Vec<IconDoc> {
         ("text-x-zig", "#F7A41D", lg("zig")),
         ("text-x-dart", "#0175C2", lg("dart")),
         ("text-x-haskell", "#7A62B4", lg("haskell")),
-        ("text-x-sql", "#E8A33D", lu("database")),
         ("text-x-patch", "#2EA043", lu("git-compare")),
         ("text-x-tex", "#1F9D8F", lg("latex")),
         ("text-csv", "#22A852", lu("table")),
@@ -628,12 +621,8 @@ fn files() -> Vec<IconDoc> {
         ("application-vnd.android.package-archive", "#2FB86E", lg("android")),
         ("application-vnd.debian.binary-package", "#A81D33", lg("debian")),
         ("application-x-rpm", "#C8102E", lg("redhat")),
-        ("application-x-java-archive", "#ED8B00", lg("openjdk")),
         ("application-vnd.flatpak", "#4A90D9", lg("flatpak")),
         // office: Word, Excel and PowerPoint have no logo in the packs, so their letters
-        ("application-msword", "#2B6BD6", Letter('W')),
-        ("application-vnd.ms-excel", "#1D8A4F", Letter('X')),
-        ("application-vnd.ms-powerpoint", "#D2492A", Letter('P')),
         ("x-office-document", "#2F6DE0", lu("text")),
         ("x-office-spreadsheet", "#22A852", lu("sheet")),
         ("x-office-presentation", "#F5852A", lu("presentation")),
@@ -643,6 +632,7 @@ fn files() -> Vec<IconDoc> {
     v.extend(file_objects::chosen());
     v.extend(godot_icons::chosen_files());
     v.extend(app_files::chosen());
+    v.extend(more_files::chosen());
     v.push(plate_page("application-x-kdenlive", "kdenlive", ("#2A2D33", "#0B0C0E", "#000000", "#5A606A")));
     // files of a program carry the program's own icon
     for (name, app) in [
@@ -667,6 +657,14 @@ fn files() -> Vec<IconDoc> {
         ("text-x-ruby", "application-x-ruby"),
         ("text-x-dart", "application-x-dart"),
         ("application-x-ipynb+json", "application-x-ipynb"),
+        ("application-vnd.sqlite3", "application-x-sqlite3"),
+        ("audio-midi", "audio-x-midi"),
+        ("model-stl", "model-3mf"),
+        ("model-obj", "model-gltf-binary"),
+        ("model-obj", "model-gltf+json"),
+        ("font-x-generic", "font-ttf"),
+        ("font-x-generic", "font-otf"),
+        ("application-x-sommerso", "application-x-memicon"),
         ("application-msword", "application-vnd.openxmlformats-officedocument.wordprocessingml.document"),
         ("application-vnd.ms-excel", "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         ("application-vnd.ms-powerpoint", "application-vnd.openxmlformats-officedocument.presentationml.presentation"),

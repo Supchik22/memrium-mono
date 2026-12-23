@@ -8,7 +8,7 @@ use memrium_de::iconrender::{load_tune, Renderer};
 #[allow(dead_code)]
 mod app_files;
 use app_files::file_objects::*;
-use app_files::{bare, tile};
+use app_files::{bare, placed, tile};
 
 fn hex(c: [f32; 3]) -> String {
     let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
@@ -375,6 +375,212 @@ fn rest() -> Vec<IconDoc> {
     ]
 }
 
+/// The pictures the user picked, under the names Files asks for.
+pub fn chosen() -> Vec<IconDoc> {
+    let all: Vec<IconDoc> = [music(), printing(), code(), languages(), rest()].concat();
+    [
+        ("mmpz 2", "application-x-lmms-project"),
+        ("mid 1", "audio-midi"),
+        ("fxp 2", "application-x-synth-preset"),
+        ("aup3 2", "application-x-audacity-project"),
+        ("stl 1", "model-stl"),
+        ("obj 2", "model-obj"),
+        ("ino 1", "text-x-arduino"),
+        ("pt 1", "application-x-pytorch"),
+        ("npy 1", "application-x-numpy"),
+        ("mca 2", "application-x-minecraft-region"),
+        ("jar 1", "application-x-java-archive"),
+        ("js", "text-javascript"),
+        ("ts", "text-x-typescript"),
+        ("html", "text-html"),
+        ("css", "text-css"),
+        ("c", "text-x-csrc"),
+        ("cpp", "text-x-c++src"),
+        ("rs", "text-rust"),
+        ("lua", "text-x-lua"),
+        ("sql", "text-x-sql"),
+        ("docx 2", "application-msword"),
+        ("xlsx 2", "application-vnd.ms-excel"),
+        ("pptx 2", "application-vnd.ms-powerpoint"),
+        ("pdf 2", "application-pdf"),
+        ("ttf 2", "font-x-generic"),
+        ("db 2", "application-vnd.sqlite3"),
+        ("torrent 1", "application-x-bittorrent"),
+        ("sommerso 1", "application-x-sommerso"),
+        ("pxo 2", "application-x-pixelorama"),
+    ]
+    .map(|(idea, name)| IconDoc { name: name.into(), ..all.iter().find(|d| d.name == idea).unwrap_or_else(|| panic!("no idea {idea}")).clone() })
+    .to_vec()
+}
+
+/// More ideas for the types none was picked for.
+fn again() -> Vec<IconDoc> {
+    // songs
+    let note = "M190 372 V128 L420 80 V324";
+    let notes = thing("audio 3", vec![
+        ("stems", grad(false, 60.0, 460.0, &["#FF8AC0", "#E8386B"]) + &format!("<path d=\"{note}\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"44\" stroke-linejoin=\"round\"/><path d=\"M168 106 L442 48 V150 L168 208 Z\" fill=\"url(#g)\" stroke=\"url(#g)\" stroke-width=\"16\" stroke-linejoin=\"round\"/><ellipse cx=\"140\" cy=\"386\" rx=\"76\" ry=\"58\" transform=\"rotate(-18 140 386)\" fill=\"url(#g)\"/><ellipse cx=\"370\" cy=\"338\" rx=\"76\" ry=\"58\" transform=\"rotate(-18 370 338)\" fill=\"url(#g)\"/>"), lit(0.6, 0.45)),
+    ]);
+    let bars: String = [90.0, 190.0, 300.0, 220.0, 340.0, 150.0, 240.0, 110.0].iter().enumerate().map(|(i, h)| rect(44.0 + i as f32 * 55.0, 256.0 - h / 2.0, 38.0, *h, 19.0, "url(#g)")).collect();
+    let wave = thing("audio 4", vec![("bars", grad(true, 40.0, 470.0, &["#5AB4FF", "#8A7BFF", "#FF6BA8", "#FF9A3C"]) + &bars, lit(0.6, 0.45))]);
+    let speaker = thing("audio 5", vec![
+        ("box", slab(84.0, 28.0, 344.0, 456.0, 56.0, &["#5A6678", "#1E242D"]), lit(0.6, 0.45)),
+        ("rims", dot(256.0, 326.0, 122.0, "#12161C") + &dot(256.0, 122.0, 58.0, "#12161C"), lit(0.2, 0.0)),
+        ("cones", grad(false, 60.0, 440.0, &["#FFB36B", "#EE4F7B"]) + &dot(256.0, 326.0, 98.0, "url(#g)") + &dot(256.0, 122.0, 40.0, "url(#g)"), lit(0.6, 0.35)),
+        ("caps", dot(256.0, 326.0, 40.0, "#2A313C") + &dot(256.0, 122.0, 15.0, "#2A313C"), lit(0.5, 0.35)),
+    ]);
+    let mut sung = page("#FF7FB2", "#D9315E", "#FFC2DB");
+    sung.push(("note", format!("<g transform=\"translate(256 298) scale(0.5) translate(-268 -240)\">{}</g>", line(note, 46.0, "#FFFFFF") + &line("M190 170 L420 122", 60.0, "#FFFFFF") + "<ellipse cx=\"140\" cy=\"386\" rx=\"76\" ry=\"58\" transform=\"rotate(-18 140 386)\" fill=\"#FFFFFF\"/><ellipse cx=\"370\" cy=\"338\" rx=\"76\" ry=\"58\" transform=\"rotate(-18 370 338)\" fill=\"#FFFFFF\"/>"), lit(0.5, 0.35)));
+
+    // discs
+    let shine = |x: f32, y: f32, r: f32| [(230.0, "#7CE0FF"), (255.0, "#B79BFF"), (280.0, "#FF9AC8"), (50.0, "#FFE07A"), (75.0, "#8BF0B0"), (100.0, "#7CC8FF")].iter().map(|(a, c): &(f32, &str)| { let (p, q) = ((a - 15.0).to_radians(), (a + 15.0).to_radians()); format!("<path d=\"M{x} {y} L{} {} A{r} {r} 0 0 1 {} {} Z\" fill=\"{c}\" fill-opacity=\"0.5\"/>", x + p.cos() * r, y + p.sin() * r, x + q.cos() * r, y + q.sin() * r) }).collect::<String>();
+    let disc = |x: f32, y: f32, r: f32| grad(false, y - r, y + r, &["#F6F8FB", "#AEB8C6"]) + &dot(x, y, r, "url(#g)") + &shine(x, y, r) + &dot(x, y, r * 0.3, "#DCE2EA") + &dot(x, y, r * 0.12, "#5A6678");
+    let sleeve = thing("iso 3", vec![
+        ("disc", disc(256.0, 190.0, 162.0), lit(0.6, 0.45)),
+        ("sleeve", grad(false, 200.0, 480.0, &["#6DB9F7", "#2467BE"]) + "<path d=\"M60 236 H168 A92 92 0 0 0 344 236 H452 Q472 236 472 256 V440 Q472 480 432 480 H80 Q40 480 40 440 V256 Q40 236 60 236 Z\" fill=\"url(#g)\"/>", lit(0.6, 0.45)),
+        ("label", bar(96.0, 392.0, 180.0, 24.0, "#FFFFFFDD") + &bar(96.0, 432.0, 110.0, 18.0, "#FFFFFF99"), flat()),
+    ]);
+    let tray = thing("iso 4", vec![
+        ("disc", grad(false, 120.0, 330.0, &["#FFFFFF", "#AEB8C6"]) + "<ellipse cx=\"256\" cy=\"216\" rx=\"196\" ry=\"118\" fill=\"url(#g)\"/><path d=\"M256 216 L120 132 A196 118 0 0 1 210 101 Z\" fill=\"#B79BFF\" fill-opacity=\"0.6\"/><path d=\"M256 216 L392 300 A196 118 0 0 0 440 256 Z\" fill=\"#7CE0FF\" fill-opacity=\"0.6\"/><ellipse cx=\"256\" cy=\"216\" rx=\"56\" ry=\"34\" fill=\"#DCE2EA\"/><ellipse cx=\"256\" cy=\"216\" rx=\"22\" ry=\"13\" fill=\"#5A6678\"/>", lit(0.6, 0.45)),
+        ("drive", slab(32.0, 268.0, 448.0, 176.0, 44.0, &["#69748A", "#262C37"]), lit(0.6, 0.45)),
+        ("slot", bar(80.0, 312.0, 352.0, 22.0, "#12161C") + &dot(410.0, 392.0, 13.0, "#5FE37A") + &bar(96.0, 382.0, 90.0, 20.0, "#3A4252"), flat()),
+    ]);
+    let mut burnt = page("#8A95FF", "#4A44C8", "#C9CEFF");
+    burnt.push(("disc", disc(256.0, 312.0, 122.0), lit(0.6, 0.4)));
+    let stick = thing("iso 6", vec![
+        ("plug", slab(176.0, 28.0, 160.0, 150.0, 18.0, &["#F4F6F9", "#97A2B1"]) + &rect(206.0, 68.0, 34.0, 34.0, 6.0, "#4A5262") + &rect(272.0, 68.0, 34.0, 34.0, 6.0, "#4A5262"), lit(0.5, 0.4)),
+        ("stick", slab(132.0, 154.0, 248.0, 330.0, 60.0, &["#5A6678", "#1E242D"]), lit(0.6, 0.45)),
+        ("disc", disc(256.0, 322.0, 94.0), lit(0.6, 0.35)),
+    ]);
+
+    // OpenSCAD
+    let round = |cx: f32, cy: f32, r: f32, a: &str, b: &str, c: &str| format!("<defs><radialGradient id=\"b\" cx=\"0.36\" cy=\"0.28\" r=\"0.85\"><stop offset=\"0\" stop-color=\"{a}\"/><stop offset=\"0.6\" stop-color=\"{b}\"/><stop offset=\"1\" stop-color=\"{c}\"/></radialGradient></defs><circle cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" fill=\"url(#b)\"/>");
+    let bitten = thing("scad 3", vec![
+        ("cube", cube(228.0, 176.0, 184.0, ["#FFE27A", "#F2B21C", "#C98A10"]), lit(0.5, 0.45)),
+        ("ball", round(362.0, 170.0, 116.0, "#A6D6FF", "#2F86E8", "#123F8F"), lit(0.6, 0.45)),
+    ]);
+    let bracket = thing("scad 4", vec![
+        ("back", fill("M74 116 L176 64 V300 L74 352 Z", "#F2B21C") + &fill("M176 64 L214 84 V318 L176 300 Z", "#C98A10"), lit(0.5, 0.45)),
+        ("foot", fill("M74 352 L176 300 L438 420 L336 472 Z", "#FFE27A") + &fill("M74 352 L336 472 V436 L112 332 Z", "#C98A10"), lit(0.5, 0.3)),
+        ("holes", "<ellipse cx=\"124\" cy=\"186\" rx=\"24\" ry=\"42\" transform=\"rotate(14 124 186)\" fill=\"#7A4E06\"/><ellipse cx=\"312\" cy=\"406\" rx=\"44\" ry=\"22\" fill=\"#7A4E06\"/>".into(), flat()),
+        ("size", line("M262 74 V270 M242 74 H282 M242 270 H282 M300 270 L464 346", 14.0, "#5AB4FF"), lit(0.3, 0.25)),
+    ]);
+    let mut modelled = page("#FFD95A", "#E09A12", "#FFF0B8");
+    modelled.push(("ball", round(256.0, 306.0, 124.0, "#7FB6F5", "#1F4F95", "#0B2347"), lit(0.5, 0.45)));
+    modelled.push(("holes", grad(false, 200.0, 420.0, &["#8A92A6", "#F6F7FF"]) + "<ellipse cx=\"256\" cy=\"212\" rx=\"60\" ry=\"24\" fill=\"url(#g)\"/><ellipse cx=\"176\" cy=\"352\" rx=\"30\" ry=\"50\" transform=\"rotate(32 176 352)\" fill=\"url(#g)\"/><ellipse cx=\"336\" cy=\"352\" rx=\"30\" ry=\"50\" transform=\"rotate(-32 336 352)\" fill=\"url(#g)\"/>", lit(0.3, 0.2)));
+    let braces = "M196 72 Q128 72 128 140 V198 Q128 256 74 256 Q128 256 128 314 V372 Q128 440 196 440 M316 72 Q384 72 384 140 V198 Q384 256 438 256 Q384 256 384 314 V372 Q384 440 316 440";
+    let written = thing("scad 6", vec![
+        ("braces", grad(false, 50.0, 460.0, &["#8FA3BA", "#4A5A70"]) + &line(braces, 44.0, "url(#g)"), lit(0.6, 0.45)),
+        ("cube", cube(256.0, 212.0, 92.0, ["#FFE27A", "#F2B21C", "#C98A10"]), lit(0.5, 0.4)),
+    ]);
+
+    // JSON
+    let mut data = page("#FFCB5C", "#E8891A", "#FFE9B8");
+    data.push(("braces", format!("<g transform=\"translate(256 304) scale(0.56) translate(-256 -256)\">{}</g>", line(braces, 56.0, "#FFFFFF") + &[196.0, 256.0, 316.0].iter().map(|x| dot(*x, 256.0, 26.0, "#FFFFFF")).collect::<String>()), lit(0.4, 0.3)));
+    let pair = |y: f32, a: f32, b: f32, c: &str| slab(48.0, y, 416.0, 96.0, 36.0, &["#4A5668", "#2A323E"]) + &bar(80.0, y + 34.0, a, 28.0, "#8FD0FF") + &dot(104.0 + a, y + 36.0, 7.0, "#FFFFFF") + &dot(104.0 + a, y + 60.0, 7.0, "#FFFFFF") + &bar(130.0 + a, y + 34.0, b, 28.0, c);
+    let pairs = thing("json 5", vec![
+        ("one", pair(68.0, 92.0, 170.0, "#8BE39A"), lit(0.5, 0.4)),
+        ("two", pair(208.0, 130.0, 80.0, "#FFB566"), lit(0.5, 0.4)),
+        ("three", pair(348.0, 70.0, 210.0, "#FF9AC8"), lit(0.5, 0.4)),
+    ]);
+    let night = thing("json 6", vec![
+        ("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, &["#3A4252", "#14181F"]), lit(0.6, 0.45)),
+        ("braces", format!("<g transform=\"translate(256 256) scale(0.7) translate(-256 -256)\">{}</g>", grad(false, 60.0, 450.0, &["#FFD76B", "#F09A1A"]) + &line(braces, 54.0, "url(#g)") + &dot(196.0, 256.0, 26.0, "#5AB4FF") + &dot(256.0, 256.0, 26.0, "#FF6B81") + &dot(316.0, 256.0, 26.0, "#45CF8A")), lit(0.4, 0.3)),
+    ]);
+
+    // Java
+    let bean = thing("java 2", vec![
+        ("bean", grad(false, 60.0, 450.0, &["#B87444", "#5E321A"]) + "<ellipse cx=\"256\" cy=\"256\" rx=\"222\" ry=\"150\" transform=\"rotate(-38 256 256)\" fill=\"url(#g)\"/>", lit(0.6, 0.45)),
+        ("cleft", line("M96 392 C190 380 200 300 256 256 S330 140 416 120", 28.0, "#3A1C0C"), flat()),
+    ]);
+    let duke = thing("java 3", vec![
+        ("body", format!("<g transform=\"translate(36 36) scale(18.33)\"><path d=\"{}\" fill=\"#FFFFFF\" fill-rule=\"nonzero\" stroke=\"#FFFFFF\" stroke-width=\"0.2\"/></g><path d=\"M236 210 H276 L330 300 Q352 390 348 450 Q300 424 256 446 Q206 470 164 454 Q166 380 190 300 Z\" fill=\"#FFFFFF\"/>", outline("openjdk")), lit(0.4, 0.4)),
+        ("lines", mark("openjdk", 440.0, &["#2B3440", "#14181F"]), lit(0.4, 0.2)),
+        ("nose", dot(256.0, 196.0, 52.0, "#F04438"), lit(0.6, 0.35)),
+    ]);
+    let cup = |k: &str| line("M196 176 C156 136 236 112 196 48 M276 176 C236 136 316 112 276 48", 28.0, if k.is_empty() { "#F29130" } else { k }) + &ring(368.0, 304.0, 62.0, 34.0, if k.is_empty() { "#3F78B8" } else { k }) + &format!("<path d=\"M84 214 H388 V318 Q388 420 286 420 H186 Q84 420 84 318 Z\" fill=\"{0}\"/><rect x=\"52\" y=\"438\" width=\"368\" height=\"40\" rx=\"20\" fill=\"{0}\"/>", if k.is_empty() { "#3F78B8" } else { k });
+    let mut brewed = page("#F9A94B", "#D9581E", "#FFDDB0");
+    brewed.push(("cup", format!("<g transform=\"translate(262 304) scale(0.52) translate(-256 -262)\">{}</g>", cup("#FFFFFF")), lit(0.5, 0.35)));
+    let to_go = thing("java 5", vec![
+        ("cup", grad(false, 130.0, 484.0, &["#FFFFFF", "#D3DAE4"]) + &fill("M124 132 H388 L356 474 H156 Z", "url(#g)"), lit(0.5, 0.45)),
+        ("band", grad(false, 210.0, 380.0, &["#E8853A", "#B5521A"]) + "<path d=\"M126 212 H386 L371 376 H141 Z\" fill=\"url(#g)\"/>", lit(0.4, 0.25)),
+        ("sign", format!("<g transform=\"translate(258 296) scale(0.27) translate(-256 -262)\">{}</g>", cup("#FFFFFF")), flat()),
+        ("lid", slab(94.0, 84.0, 324.0, 58.0, 24.0, &["#5A6678", "#232A35"]) + &rect(130.0, 40.0, 252.0, 56.0, 22.0, "#4A5668"), lit(0.6, 0.45)),
+    ]);
+
+    // GIMP, by the outline its makers drew
+    let whole = |w: f32, dy: f32, body: &str| { let s = w / 24.0; format!("<g transform=\"translate({} {}) scale({s})\">{body}</g>", 256.0 - w / 2.0, 256.0 - w / 2.0 + dy) };
+    let face = |w: f32, dy: f32| -> Vec<Part> {
+        vec![
+            ("whites", whole(w, dy, "<circle cx=\"6.86\" cy=\"8.88\" r=\"2.05\" fill=\"#FFFFFF\"/><circle cx=\"13.05\" cy=\"8.65\" r=\"3.1\" fill=\"#FFFFFF\"/>"), flat()),
+            ("fur", grad(false, 1.0, 23.0, &["#A08E74", "#5F513C"]) + &whole(w, dy, &format!("<path d=\"{}\" fill=\"url(#g)\"/>", outline("gimp"))), lit(0.6, 0.45)),
+        ]
+    };
+    let mascot = thing("xcf 4", face(480.0, 0.0));
+    let mut painted = page("#F7C873", "#D98A2B", "#FFE9C2");
+    painted.extend(face(300.0, 46.0));
+    let close = thing("xcf 6", vec![
+        ("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, &["#A08E74", "#54472F"]), lit(0.6, 0.45)),
+        ("eyes", dot(186.0, 190.0, 82.0, "#FFFFFF") + &dot(346.0, 190.0, 82.0, "#FFFFFF"), lit(0.4, 0.35)),
+        ("pupils", dot(202.0, 200.0, 42.0, "#20242B") + &dot(330.0, 200.0, 42.0, "#20242B") + &dot(188.0, 184.0, 13.0, "#FFFFFF") + &dot(316.0, 184.0, 13.0, "#FFFFFF"), flat()),
+        ("nose", "<ellipse cx=\"256\" cy=\"322\" rx=\"96\" ry=\"66\" fill=\"#20242B\"/><ellipse cx=\"228\" cy=\"298\" rx=\"30\" ry=\"14\" fill=\"#FFFFFF\" fill-opacity=\"0.4\"/>".into(), lit(0.6, 0.45)),
+        ("mouth", line("M168 408 Q256 456 344 408", 18.0, "#2E2616"), flat()),
+    ]);
+    let brushes = thing("xcf 7", {
+        let pot = |x: f32, turn: f32, c: &str| placed(x, 230.0, turn, &(rect(-15.0, -20.0, 30.0, 190.0, 12.0, "#C97B3A") + &rect(-20.0, -66.0, 40.0, 54.0, 6.0, "#C9D2DE") + &format!("<path d=\"M-22 -64 Q-40 -120 0 -176 Q40 -120 22 -64 Z\" fill=\"{c}\"/>")));
+        vec![
+            ("left", pot(178.0, -20.0, "#FF7C9C"), lit(0.5, 0.35)),
+            ("right", pot(334.0, 20.0, "#5AB4FF"), lit(0.5, 0.35)),
+            ("middle", pot(256.0, 0.0, "#FFC83D"), lit(0.5, 0.35)),
+            ("cup", grad(false, 260.0, 480.0, &["#A08E74", "#5F513C"]) + &fill("M120 268 H392 L366 472 H146 Z", "url(#g)"), lit(0.6, 0.45)),
+            ("eyes", dot(206.0, 352.0, 36.0, "#FFFFFF") + &dot(306.0, 352.0, 36.0, "#FFFFFF") + &dot(212.0, 356.0, 18.0, "#20242B") + &dot(300.0, 356.0, 18.0, "#20242B"), lit(0.2, 0.2)),
+        ]
+    });
+
+    // texts and tables, beside the Office files picked
+    let lines = line("M150 170 H362 M150 256 H362 M150 342 H290", 42.0, "INK");
+    let rows = [88.0, 132.0].iter().map(|y| bar(180.0, *y, 236.0, 20.0, "#A9D3F2")).collect::<String>() + &[176.0, 220.0, 264.0, 308.0, 352.0].iter().map(|y| bar(308.0, *y, 116.0, 20.0, "#A9D3F2")).collect::<String>() + &bar(180.0, 422.0, 200.0, 20.0, "#A9D3F2");
+    let quill = thing("odt 4", vec![
+        ("pot", grad(false, 300.0, 480.0, &["#4C95F2", "#153F86"]) + "<path d=\"M150 300 H298 V332 Q372 352 372 414 V440 Q372 480 332 480 H116 Q76 480 76 440 V414 Q76 352 150 332 Z\" fill=\"url(#g)\"/>" + &rect(134.0, 274.0, 180.0, 42.0, 16.0, "#2B3440"), lit(0.6, 0.45)),
+        ("quill", grad(false, 30.0, 330.0, &["#FFFFFF", "#B9D6F5"]) + "<path d=\"M240 316 C238 170 330 60 470 32 C478 150 420 262 290 270 Q262 280 254 316 Z\" fill=\"url(#g)\"/>", lit(0.5, 0.4)),
+        ("shaft", line("M246 330 C262 220 330 130 430 72 M300 216 L370 214 M334 162 L410 158", 10.0, "#6FA3DB"), flat()),
+    ]);
+    let book = thing("odt 5", vec![
+        ("pages", slab(92.0, 44.0, 360.0, 428.0, 40.0, &["#FFFFFF", "#CBD6E4"]), lit(0.4, 0.45)),
+        ("cover", slab(60.0, 36.0, 360.0, 428.0, 44.0, &["#6DB9F7", "#1F5FB4"]), lit(0.6, 0.35)),
+        ("spine", rect(60.0, 36.0, 62.0, 428.0, 30.0, "#174A90"), flat()),
+        ("label", slab(166.0, 112.0, 206.0, 132.0, 20.0, &["#FFFFFF", "#E4ECF5"]) + &bar(192.0, 146.0, 154.0, 20.0, "#7FB2E8") + &bar(192.0, 188.0, 104.0, 20.0, "#B9D3EE"), lit(0.3, 0.3)),
+        ("ribbon", "<path d=\"M312 36 H360 V350 L336 322 L312 350 Z\" fill=\"#FF5F6D\"/>".into(), lit(0.4, 0.3)),
+    ]);
+    let mut typed = page("#5FB0F5", "#1F5FB4", "#BFE0FF");
+    typed.push(("lines", [(196.0, 232.0), (252.0, 180.0), (308.0, 232.0), (364.0, 208.0), (420.0, 130.0)].iter().map(|(y, w)| bar(140.0, *y, *w, 26.0, "#FFFFFF")).collect(), lit(0.4, 0.25)));
+    let grid = line("M144 122 H452 M300 214 H452 M300 306 H452 M144 418 H452 M374 48 V464", 12.0, "#9AD6B4");
+    let table = line("M110 110 H402 V402 H110 Z M110 208 H402 M110 305 H402 M208 110 V402", 34.0, "INK");
+    let keys: String = (0..12).map(|i| rect(116.0 + (i % 3) as f32 * 72.0, 214.0 + (i / 3) as f32 * 62.0, 56.0, 46.0, 14.0, "#FFFFFF")).chain((0..4).map(|i| rect(340.0, 214.0 + i as f32 * 62.0, 56.0, 46.0, 14.0, if i == 3 { "#FFC02E" } else { "#8FE3AC" }))).collect();
+    let counter = thing("ods 4", vec![
+        ("case", slab(76.0, 28.0, 360.0, 456.0, 64.0, &["#45C46B", "#15703A"]), lit(0.6, 0.45)),
+        ("screen", slab(116.0, 72.0, 280.0, 100.0, 24.0, &["#0E3D22", "#0A2C18"]) + &line("M250 104 H280 V122 H250 V140 H280 M310 104 V122 H340 V140 M340 104 V122", 9.0, "#8FF0B0"), flat()),
+        ("keys", keys, lit(0.4, 0.35)),
+    ]);
+    let column = |x: f32, y: f32, c: [&str; 3]| { let (w, h) = (62.0, 31.0); format!("<path d=\"M{} {y} L{x} {} V{} L{} {} Z\" fill=\"{}\"/><path d=\"M{} {y} L{x} {} V{} L{} {} Z\" fill=\"{}\"/><path d=\"M{x} {} L{} {y} L{x} {} L{} {y} Z\" fill=\"{}\"/>", x - w, y + h, 420.0 + (x - 110.0) * 0.12, x - w, 389.0 + (x - 110.0) * 0.12, c[1], x + w, y + h, 420.0 + (x - 110.0) * 0.12, x + w, 389.0 + (x - 110.0) * 0.12, c[2], y - h, x + w, y + h, x - w, c[0]) };
+    let chart = thing("ods 5", vec![
+        ("low", column(110.0, 290.0, ["#A5F0C8", "#45CF8A", "#168A56"]), lit(0.5, 0.45)),
+        ("middle", column(256.0, 190.0, ["#FFE9A6", "#FFC83D", "#C98A10"]), lit(0.5, 0.45)),
+        ("high", column(402.0, 78.0, ["#A5F0C8", "#2FAE66", "#0D5A30"]), lit(0.5, 0.45)),
+    ]);
+    let mut counted = page("#58CF85", "#177A41", "#BDF0D0");
+    counted.push(("cells", (0..12).map(|i| rect(130.0 + (i % 3) as f32 * 88.0, 182.0 + (i / 3) as f32 * 66.0, 76.0, 54.0, 12.0, if i < 3 { "#FFFFFF99" } else { "#FFFFFF" })).collect(), lit(0.3, 0.2)));
+    vec![
+        notes, wave, speaker, thing("audio 6", sung),
+        sleeve, tray, thing("iso 5", burnt), stick,
+        bitten, bracket, thing("scad 5", modelled), written,
+        thing("json 3", data), alone("json 4", "json", &["#B79BFF", "#5A3DC8"], ""), pairs, night,
+        bean, duke, thing("java 4", brewed), to_go,
+        mascot, thing("xcf 5", painted), close, brushes,
+        office("odt 3", &lines, "#5FB0F5", "#1F5FB4", rows), quill, book, thing("odt 6", typed),
+        office("ods 3", &table, "#58CF85", "#177A41", grid), counter, chart, thing("ods 6", counted),
+    ]
+}
+
 fn main() {
     let folder = std::env::args().nth(1).expect("more_files <folder>");
     let mut r = Renderer::new();
@@ -384,11 +590,12 @@ fn main() {
     first.extend(printing());
     let mut second = rows(code());
     second.extend(rows(languages()));
-    for (name, rows) in [("music-3d", rows(first)), ("code", second), ("rest", rows(rest()))] {
+    for (name, rows) in [("music-3d", rows(first)), ("code", second), ("rest", rows(rest())), ("again", again().chunks(4).map(<[IconDoc]>::to_vec).collect())] {
         sheet(&mut r, &rows, &format!("{folder}/{name}.png"));
         for (j, row) in rows.iter().enumerate() {
             for (i, d) in row.iter().enumerate() {
-                println!("LABEL {name} {} {} {}", 62 + i * 230, 32 + j * 290, d.name);
+                let half = rows.iter().map(Vec::len).max().unwrap_or(0) * 230 + 80;
+                println!("LABEL {name} {} {} {half} {}", 62 + i * 230, 32 + j * 290, d.name);
             }
         }
     }
