@@ -5,18 +5,18 @@ use memrium_de::iconrender::{load_tune, Renderer};
 
 #[path = "stalker_icons.rs"]
 #[allow(dead_code)]
-mod stalker_icons;
+pub mod stalker_icons;
 use stalker_icons::{blur, clouds, rough};
 
 /// How a layer is made: a raised piece, or paint with no glass of its own.
 #[derive(Clone, Copy, PartialEq)]
-enum Made {
+pub enum Made {
     Piece,
     Paint,
 }
 
 /// An icon of `layers` (the insides of SVGs of 512) on a plate that goes from one colour to the other.
-fn icon(name: &str, plate: [&str; 2], layers: Vec<(&str, String, Made)>) -> IconDoc {
+pub fn icon(name: &str, plate: [&str; 2], layers: Vec<(&str, String, Made)>) -> IconDoc {
     let rgb = |h: &str| -> [f32; 3] {
         let v = u32::from_str_radix(&h[1..], 16).unwrap();
         [16, 8, 0].map(|k| (v >> k & 255) as f32 / 255.0)
@@ -45,7 +45,7 @@ fn icon(name: &str, plate: [&str; 2], layers: Vec<(&str, String, Made)>) -> Icon
     doc
 }
 
-fn down(id: &str, y: [f32; 2], colours: &[&str]) -> String {
+pub fn down(id: &str, y: [f32; 2], colours: &[&str]) -> String {
     let last = (colours.len() - 1).max(1) as f32;
     let stops: String = colours.iter().enumerate().map(|(i, c)| format!("<stop offset=\"{}\" stop-color=\"{c}\"/>", i as f32 / last)).collect();
     format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"{}\" x2=\"0\" y2=\"{}\">{stops}</linearGradient>", y[0], y[1])
@@ -72,6 +72,15 @@ fn quarters(rim: f32, middle: f32, gap: f32, turn: f32, paint: &str) -> String {
     let inner = if middle > gap * 1.5 { format!("L{near:.1} {gap} A{middle} {middle} 0 0 1 {gap} {near:.1}") } else { format!("L{gap} {gap}") };
     let start = if middle > gap * 1.5 { near } else { gap };
     (0..4).map(|i| format!("<path d=\"M{gap} {start:.1} L{gap} {far:.1} A{rim} {rim} 0 0 0 {far:.1} {gap} {inner} Z\" transform=\"translate(256 256) rotate({})\" fill=\"{paint}\" stroke=\"{paint}\" stroke-width=\"8\" stroke-linejoin=\"round\"/>", turn + i as f32 * 90.0)).collect()
+}
+
+/// A big circle drawn out to a small one ([x, y, radius] each): straight sides that touch both.
+fn drop(big: [f32; 3], small: [f32; 3]) -> String {
+    let (dx, dy) = (small[0] - big[0], small[1] - big[1]);
+    let (along, off) = (dy.atan2(dx), ((big[2] - small[2]) / dx.hypot(dy)).acos());
+    let at = |c: [f32; 3], a: f32| format!("{:.1} {:.1}", c[0] + a.cos() * c[2], c[1] + a.sin() * c[2]);
+    let (left, right) = (along - off, along + off);
+    format!("M{} L{} A{} {} 0 0 1 {} L{} A{} {} 0 1 1 {} Z", at(big, left), at(small, left), small[2], small[2], at(small, right), at(big, right), big[2], big[2], at(big, left))
 }
 
 /// A smooth closed line through `points`.
@@ -114,10 +123,10 @@ fn games() -> Vec<IconDoc> {
 
     // Half-Life 2: a badge drawn out to its number; the deathmatch has the same one, brighter
     let badge = |name: &str, steel: [&str; 2], gold: [&str; 3]| icon(name, night, vec![
-        ("steel", down("g", [70.0, 480.0], &steel) + "<path d=\"M232 86 L430 76 Q482 74 474 124 Q462 196 424 284 A190 190 0 1 1 232 86 Z\" fill=\"url(#g)\"/>", Piece),
-        ("gold", down("g", [120.0, 440.0], &gold) + &disc(234.0, 280.0, 156.0, "#1C1A17") + &disc(234.0, 280.0, 149.0, "url(#g)"), Piece),
-        ("lambda", lambda(236.0, 284.0, 10.6, 9.0, "#2A2218"), Paint),
-        ("two", "<path d=\"M400 128 Q402 102 426 102 Q450 103 447 128 Q444 146 402 186 H448\" fill=\"none\" stroke=\"#F3CF4A\" stroke-width=\"17\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>".into(), Paint),
+        ("steel", down("g", [70.0, 480.0], &steel) + &format!("<path d=\"{}\" fill=\"url(#g)\"/>", drop([226.0, 284.0, 184.0], [418.0, 128.0, 54.0])), Piece),
+        ("gold", down("g", [120.0, 440.0], &gold) + &disc(226.0, 284.0, 156.0, "#1C1A17") + &disc(226.0, 284.0, 149.0, "url(#g)"), Piece),
+        ("lambda", lambda(228.0, 288.0, 10.6, 9.0, "#2A2218"), Paint),
+        ("two", "<path d=\"M394 118 Q396 92 420 92 Q444 93 441 117 Q438 134 395 170 H443\" fill=\"none\" stroke=\"#F3CF4A\" stroke-width=\"17\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>".into(), Paint),
     ]);
     list.push(badge("steam_icon_220", ["#8B8B88", "#4C4C4B"], ["#F0CE5E", "#E2AB1E", "#C98A08"]));
     list.push(badge("steam_icon_320", ["#A2A2A0", "#565655"], ["#FFE070", "#F8BC22", "#E89A08"]));
@@ -223,19 +232,23 @@ fn team_fortress() -> IconDoc {
 }
 
 fn main() {
+    sheet(&games(), 5);
+}
+
+/// Every look of each of `docs`, `across` in a row, into the picture named by the first argument; `save` as the second one keeps the documents.
+pub fn sheet(docs: &[IconDoc], across: usize) {
     let args: Vec<String> = std::env::args().collect();
-    let docs = games();
     if args.get(2).is_some_and(|a| a == "save") {
-        for d in &docs {
+        for d in docs {
             println!("{}: saved {}", d.name, icondoc::save_generated(d).unwrap());
         }
     }
     let mut r = Renderer::new();
     r.tune = load_tune();
     let looks = [Appearance::Dark, Appearance::ClearLight, Appearance::ClearDark, Appearance::TintedLight, Appearance::TintedDark];
-    let mut out = image::RgbaImage::from_pixel(5 * 370 + 20, docs.len().div_ceil(5) as u32 * 500 + 20, image::Rgba([70, 80, 100, 255]));
+    let mut out = image::RgbaImage::from_pixel(across as u32 * 370 + 20, docs.len().div_ceil(across) as u32 * 500 + 20, image::Rgba([70, 80, 100, 255]));
     for (i, doc) in docs.iter().enumerate() {
-        let (x, y) = (20 + (i % 5) as i64 * 370, 20 + (i / 5) as i64 * 500);
+        let (x, y) = (20 + (i % across) as i64 * 370, 20 + (i / across) as i64 * 500);
         image::imageops::overlay(&mut out, &r.render(doc, Appearance::Default, 350), x, y);
         for (j, look) in looks.into_iter().enumerate() {
             image::imageops::overlay(&mut out, &r.render(doc, look, 64), x + j as i64 * 70, y + 356);
