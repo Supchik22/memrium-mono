@@ -5,6 +5,11 @@
 use memrium_de::icondoc::{self, Appearance, Background, Glass, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
 
+// types drawn as things of their own (a printer for a log, a key for `.env`)
+#[path = "file_objects.rs"]
+#[allow(dead_code)]
+mod file_objects;
+
 fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\">{body}</svg>")
 }
@@ -544,9 +549,7 @@ fn files() -> Vec<IconDoc> {
         ("video-x-generic", "#7B5CF0", lu("clapperboard")),
         ("application-pdf", "#EE3F24", lg("adobeacrobatreader")),
         ("text-x-script", "#3F7FF0", lu("code")),
-        ("application-x-shellscript", "#4EAA25", lg("gnubash")),
         ("text-rust", "#C8572B", lg("rust")),
-        ("text-x-python", "#3776AB", lg("python")),
         ("application-json", "#8A5CF0", lg("json")),
         ("text-markdown", "#5B6573", lg("markdown")),
         ("text-html", "#E34F26", lg("html5")),
@@ -596,7 +599,6 @@ fn files() -> Vec<IconDoc> {
         ("text-x-sql", "#E8A33D", lu("database")),
         ("text-x-patch", "#2EA043", lu("git-compare")),
         ("text-x-tex", "#1F9D8F", lg("latex")),
-        ("text-x-log", "#78808C", lu("scroll-text")),
         ("text-csv", "#22A852", lu("table")),
         ("application-x-ipynb+json", "#F37626", lg("jupyter")),
         ("application-wasm", "#654FF0", lg("webassembly")),
@@ -616,6 +618,7 @@ fn files() -> Vec<IconDoc> {
     ] {
         v.push(hued_page(name, colour, mark));
     }
+    v.extend(file_objects::chosen());
     // files of a program carry the program's own icon
     for (name, app) in [
         ("application-vnd.oasis.opendocument.text", "libreoffice-writer"),
@@ -639,7 +642,6 @@ fn files() -> Vec<IconDoc> {
         ("text-x-java", "text-x-java-source"),
         ("text-x-patch", "text-x-diff"),
         ("text-x-sql", "application-sql"),
-        ("text-x-python", "text-x-python3"),
         ("text-x-csrc", "text-x-c"),
         ("text-x-c++src", "text-x-cpp"),
         ("application-x-php", "text-x-php"),
