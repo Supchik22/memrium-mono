@@ -133,7 +133,7 @@ fn arrays_come_back_whole_and_in_order() {
 #[test]
 fn the_wgsl_is_there_to_read() {
     assert!(k::ints::KERNEL.wgsl.contains("fn biformis_main"));
-    assert_eq!(k::floats::KERNEL.inputs, 1);
+    assert_eq!(k::floats::KERNEL.slices, [biformis::Slice::Read]);
 }
 
 /// `match`, plain enums, `&mut` helpers, values worked out by statements, destructuring, structs and vectors in buffers.
@@ -493,5 +493,170 @@ fn the_card_and_the_processor_share_a_call() {
         eprintln!("trace: the card did {:.0} %, {wrong} pixels off (the card alone: {alone})", share * 100.0);
         assert!(wrong <= alone, "no more off than the card alone");
         assert!(share > 0.0 && share < 1.0, "both took part");
+    }
+}
+
+/// Slices of atomics: every index writes into them.
+#[biformis::module]
+mod shared {
+    use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
+
+    fn count(bins: &[AtomicU32], v: u32) {
+        bins[(v & 255) as usize].fetch_add(1, Relaxed);
+    }
+
+    /// no result, only counts: a histogram, with a helper
+    #[kernel]
+    pub fn histogram(i: u32, px: &[u32], bins: &[AtomicU32]) {
+        count(bins, px[i as usize]);
+    }
+
+    /// a result and three slices of atomics, one of them signed; one is only added to, the others are not
+    #[kernel]
+    pub fn all_of_them(i: u32, xs: &[i32], sums: &[AtomicI32], ends: &[AtomicI32], bits: &[AtomicU32], times: i32) -> i32 {
+        let x = xs[i as usize];
+        sums[(i % 5) as usize].fetch_add(x * times, Relaxed);
+        sums[5].fetch_sub(1, Relaxed);
+        ends[0].fetch_min(x, Relaxed);
+        ends[1].fetch_max(x, Relaxed);
+        bits[(i / 32) as usize].fetch_or(1 << (i % 32), Relaxed);
+        bits[bits.len() - 1].fetch_xor(i, Relaxed);
+        x * 2
+    }
+
+    /// every index takes a place of its own (which one, no one can say) and writes there: a list of those that pass
+    #[kernel]
+    pub fn pick(i: u32, xs: &[u32], taken: &[AtomicU32], list: &[AtomicU32]) {
+        if xs[i as usize] % 7 == 0 {
+            let at = taken[0].fetch_add(1, Relaxed);
+            list[at as usize].store(i, Relaxed);
+        }
+    }
+
+    /// what stands in the branch not taken must not be done
+    #[kernel]
+    pub fn branches(i: u32, seen: &[AtomicU32]) -> u32 {
+        let was = if i % 2 == 0 { seen[0].fetch_add(1, Relaxed) } else { 0 };
+        let full = seen[1].load(Relaxed);
+        if was >= 1000000 { 1 } else { full }
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct Rng {
+        pub s: u32,
+    }
+
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.s = self.s.wrapping_mul(1664525).wrapping_add(1013904223);
+            self.s >> 8
+        }
+    }
+
+    /// the same for a method that changes its `self`
+    #[kernel]
+    pub fn sometimes(i: u32) -> u32 {
+        let mut r = Rng { s: i };
+        let a = if i % 3 == 0 { r.next() } else { 5 };
+        a ^ r.next()
+    }
+}
+
+fn atomics(v: &[u32]) -> Vec<std::sync::atomic::AtomicU32> {
+    v.iter().map(|&x| x.into()).collect()
+}
+fn plain(v: Vec<std::sync::atomic::AtomicU32>) -> Vec<u32> {
+    v.into_iter().map(|x| x.into_inner()).collect()
+}
+
+#[test]
+fn what_is_only_added_to_is_known() {
+    use biformis::Slice::*;
+    assert_eq!(shared::histogram::KERNEL.slices, [Read, Sum]);
+    assert_eq!(shared::all_of_them::KERNEL.slices, [Read, Sum, Shared, Shared]);
+    assert_eq!(shared::pick::KERNEL.slices, [Read, Shared, Shared]);
+    assert_eq!(shared::branches::KERNEL.slices, [Shared]);
+    assert!(!shared::histogram::KERNEL.result && shared::branches::KERNEL.result);
+}
+
+#[test]
+fn a_histogram_counts_every_index_once() {
+    // (more indices than the card takes in one run, and bins that are not empty before)
+    let px: Vec<u32> = (0..5_000_000u32).map(|i| i.wrapping_mul(2654435761) >> 13).collect();
+    let mut want = vec![7u32; 256];
+    px.iter().for_each(|p| want[(p & 255) as usize] += 1);
+    for d in devices().into_iter().chain(Device::both()) {
+        let bins = atomics(&[7; 256]);
+        shared::histogram::run(&d, px.len() as u32, &px, &bins);
+        assert_eq!(plain(bins), want, "{}", d.name());
+        // few indices, many bins: the threads share the counters
+        let bins = atomics(&[7; 256]);
+        shared::histogram::run(&d, 1500, &px, &bins);
+        assert_eq!(plain(bins).iter().sum::<u32>(), 7 * 256 + 1500, "{}", d.name());
+        d.wait_ready(&shared::histogram::KERNEL, std::time::Duration::from_secs(60));
+        let bins = atomics(&[7; 256]);
+        shared::histogram::run(&d, px.len() as u32, &px, &bins);
+        assert_eq!(plain(bins), want, "{} again", d.name());
+    }
+}
+
+#[test]
+fn atomics_of_every_kind() {
+    use std::sync::atomic::AtomicI32;
+    let n = 10_000u32;
+    let xs: Vec<i32> = (0..n).map(|i| (i.wrapping_mul(2654435761) >> 20) as i32 - 2000).collect();
+    let mut sums = vec![-3i32; 6];
+    let mut bits = vec![0u32; n.div_ceil(32) as usize + 1];
+    for (i, x) in xs.iter().enumerate() {
+        sums[i % 5] += x * -2;
+        sums[5] -= 1;
+        bits[i / 32] |= 1 << (i % 32);
+        *bits.last_mut().unwrap() ^= i as u32;
+    }
+    let ends = [*xs.iter().min().unwrap(), *xs.iter().max().unwrap()];
+    for d in devices() {
+        let s: Vec<AtomicI32> = (0..6).map(|_| AtomicI32::new(-3)).collect();
+        let e = [AtomicI32::new(i32::MAX), AtomicI32::new(i32::MIN)];
+        let b = atomics(&vec![0; bits.len()]);
+        let out = shared::all_of_them::run(&d, n, &xs, &s, &e, &b, -2);
+        assert!(out.iter().zip(&xs).all(|(o, x)| *o == x * 2), "{}", d.name());
+        assert_eq!(s.into_iter().map(|v| v.into_inner()).collect::<Vec<_>>(), sums, "{}", d.name());
+        assert_eq!(e.map(|v| v.into_inner()), ends, "{}", d.name());
+        assert_eq!(plain(b), bits, "{}", d.name());
+    }
+}
+
+#[test]
+fn a_list_filled_by_all_indices_at_once() {
+    let xs: Vec<u32> = (0..50_000u32).map(|i| i.wrapping_mul(2654435761) >> 9).collect();
+    let want: Vec<u32> = (0..xs.len() as u32).filter(|&i| xs[i as usize] % 7 == 0).collect();
+    for d in devices() {
+        let (taken, list) = (atomics(&[0]), atomics(&vec![0; xs.len()]));
+        shared::pick::run(&d, xs.len() as u32, &xs, &taken, &list);
+        let mut got = plain(list);
+        got.truncate(taken[0].load(std::sync::atomic::Ordering::Relaxed) as usize);
+        got.sort();
+        assert_eq!(got, want, "{}", d.name());
+    }
+}
+
+#[test]
+fn a_branch_not_taken_changes_nothing() {
+    let cpu = Device::cpu();
+    for d in devices() {
+        let seen = atomics(&[0, 9]);
+        assert_eq!(shared::branches::run(&d, 1000, &seen), vec![9; 1000], "{}", d.name());
+        assert_eq!(plain(seen), [500, 9], "{}", d.name());
+        assert_eq!(shared::sometimes::run(&d, 1000), shared::sometimes::run(&cpu, 1000), "{}", d.name());
+    }
+}
+
+/// The same memory given twice is two buffers on the card: the processor does such a call.
+#[test]
+fn one_slice_given_twice_is_still_right() {
+    for d in devices() {
+        let both = atomics(&[0; 2000]);
+        shared::pick::run(&d, 7, &[7; 7], &both, &both[1..]);
+        assert_eq!(both[0].load(std::sync::atomic::Ordering::Relaxed), 7, "{}", d.name());
     }
 }

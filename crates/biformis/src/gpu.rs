@@ -6,8 +6,9 @@
 //! 65535 groups a dimension allows are 4 million indices). Input buffers are kept between calls while their bytes stay
 //! the same, so a scene sent once is not sent again for the next frame.
 
-use crate::{Kernel, Params};
+use crate::{Arg, Kernel, Params, Slice};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -124,15 +125,20 @@ impl Gpu {
     /// `bytes` in a buffer of their own, for [`Gpu::dispatch`].
     pub fn upload(&self, bytes: &[u8]) -> wgpu::Buffer {
         let size = (bytes.len().max(4) as u64).next_multiple_of(4);
-        let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis upload"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM, mapped_at_creation: true });
+        let b = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis upload"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: true });
         b.slice(..).get_mapped_range_mut()[..bytes.len()].copy_from_slice(bytes);
         b.unmap();
         b
     }
 
     /// The kernel for every index below `n` (at most 4 million) as a step of the caller's own `pass`: its inputs are buffers
-    /// on the card and its results stay there, in `out`, for the steps after it. Nothing is waited for.
-    pub fn dispatch(&self, pass: &mut wgpu::ComputePass<'_>, k: &Kernel, n: u32, inputs: &[&wgpu::Buffer], out: &wgpu::Buffer, params: &Params) -> Result<(), String> {
+    /// on the card and its results stay there, in `out`, for the steps after it (`None` for a kernel that only writes
+    /// atomics; those stay in their buffers among `inputs` too). Nothing is waited for.
+    pub fn dispatch<'b>(&self, pass: &mut wgpu::ComputePass<'_>, k: &Kernel, n: u32, inputs: &[&wgpu::Buffer], out: impl Into<Option<&'b wgpu::Buffer>>, params: &Params) -> Result<(), String> {
+        let out = out.into();
+        if out.is_some() != k.result || inputs.len() != k.slices.len() {
+            return Err(format!("`{}` takes {} buffers and gives {}", k.name, k.slices.len(), if k.result { "a result" } else { "none" }));
+        }
         if n == 0 {
             return Ok(());
         }
@@ -148,10 +154,8 @@ impl Gpu {
         p.extend_from_slice(&params.0);
         p.resize(p.len().next_multiple_of(16), 0);
         let uniform = self.upload(&p);
-        let mut entries = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: out.as_entire_binding() },
-        ];
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }];
+        entries.extend(out.map(|b| wgpu::BindGroupEntry { binding: 1, resource: b.as_entire_binding() }));
         entries.extend(inputs.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(k.name), layout: &layout, entries: &entries });
         pass.set_pipeline(&pipeline);
@@ -246,35 +250,62 @@ impl Gpu {
     }
 
     /// The kernel for every index below `n`, its results in order.
-    pub fn map<R: bytemuck::Pod>(&self, k: &Kernel, n: u32, inputs: &[&[u8]], params: &Params) -> Result<Vec<R>, String> {
+    pub fn map<R: bytemuck::Pod>(&self, k: &Kernel, n: u32, args: &[Arg], params: &Params) -> Result<Vec<R>, String> {
         let mut out = vec![R::zeroed(); n as usize];
         if n == 0 {
             return Ok(out);
         }
         let started = Instant::now();
-        let ready = self.prepare(k, inputs)?;
+        // (each slice of atomics is a buffer of its own on the card: two that lie over each other would part ways there)
+        let shared: Vec<&[AtomicU32]> = args.iter().filter_map(|a| if let Arg::Shared(s) = a { Some(*s) } else { None }).collect();
+        for (j, a) in shared.iter().enumerate() {
+            if shared[..j].iter().any(|b| a.as_ptr_range().start < b.as_ptr_range().end && b.as_ptr_range().start < a.as_ptr_range().end) {
+                return Err("two of its slices of atomics are the same memory".into());
+            }
+        }
+        let ready = self.prepare(k, args)?;
         let send = started.elapsed();
-        self.range(&ready, 0, &mut out, params)?;
+        self.go(&ready, 0, &mut out, params, &shared)?;
         self.last.lock().unwrap().send = send;
         Ok(out)
     }
 
     /// The kernel made ready and its inputs on the card, for one or more [`Gpu::range`]s.
-    pub fn prepare(&self, k: &Kernel, inputs: &[&[u8]]) -> Result<Ready, String> {
+    pub fn prepare(&self, k: &Kernel, args: &[Arg]) -> Result<Ready, String> {
         let (pipeline, layout) = self.pipeline(k)?;
-        let inputs = inputs.iter().map(|b| self.input(b)).collect();
-        Ok(Ready { name: k.name, key: hash(k.wgsl.as_bytes()), pipeline, layout, inputs })
+        let mut shared = vec![];
+        let inputs = args
+            .iter()
+            .map(|a| match a {
+                Arg::Read(b) => self.input(b),
+                Arg::Shared(s) => {
+                    // (what the atomics hold goes to the card, which adds to it; not kept: the card changes the buffer)
+                    let now: Vec<u32> = s.iter().map(|v| v.load(Relaxed)).collect();
+                    let b = self.upload(bytemuck::cast_slice(&now));
+                    shared.push(b.clone());
+                    b
+                }
+            })
+            .collect();
+        Ok(Ready { name: k.name, key: hash(k.wgsl.as_bytes()), pipeline, layout, inputs, shared })
     }
 
-    /// The kernel for the indices from `from` on, as many as `out` holds, into `out`.
+    /// The kernel for the indices from `from` on, as many as `out` holds, into `out`. (What it writes into atomics stays on
+    /// the card.)
     pub fn range<R: bytemuck::Pod>(&self, r: &Ready, from: u32, out: &mut [R], params: &Params) -> Result<(), String> {
+        self.go(r, from, out, params, &[])
+    }
+
+    /// [`Gpu::range`], and at the end the card's atomics into `shared` (all of them or none).
+    fn go<R: bytemuck::Pod>(&self, r: &Ready, from: u32, out: &mut [R], params: &Params, shared: &[&[AtomicU32]]) -> Result<(), String> {
         let n = out.len() as u32;
         if n == 0 {
             return Ok(());
         }
         let size = std::mem::size_of::<R>() as u64;
         let run = RUN.min(n);
-        let (out_size, uniform_size) = (run as u64 * size, (16 + params.0.len() as u64).next_multiple_of(16));
+        // (a kernel with no result: its `R` is `()`, and the buffers for it are the least there can be, bound to nothing)
+        let (out_size, uniform_size) = ((run as u64 * size).max(4), (16 + params.0.len() as u64).next_multiple_of(16));
         // (the buffers of the last call do for this one if they are as large: one call split in parts asks for less each time)
         let spare = self.spare.lock().unwrap().take().filter(|sp| sp.out >= out_size && sp.out <= out_size * 4 && sp.uniform == uniform_size);
         let sp = match spare {
@@ -288,12 +319,17 @@ impl Gpu {
             },
         };
         let (out_buf, read, uniform) = (&sp.out_buf, &sp.read, &sp.uniform_buf);
-        let mut entries = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: out_buf.as_entire_binding() },
-        ];
+        let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }];
+        if size > 0 {
+            entries.push(wgpu::BindGroupEntry { binding: 1, resource: out_buf.as_entire_binding() });
+        }
         entries.extend(r.inputs.iter().enumerate().map(|(j, b)| wgpu::BindGroupEntry { binding: 2 + j as u32, resource: b.as_entire_binding() }));
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(r.name), layout: &r.layout, entries: &entries });
+        let backs: Vec<wgpu::Buffer> = shared
+            .iter()
+            .zip(&r.shared)
+            .map(|(_, b)| self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("biformis atomics read"), size: b.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }))
+            .collect();
         let mut times = Times::default();
         self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut base = 0u32;
@@ -316,24 +352,46 @@ impl Gpu {
                 pass.dispatch_workgroups(gx, gy, 1);
             }
             let bytes = count as u64 * size;
-            enc.copy_buffer_to_buffer(out_buf, 0, read, 0, bytes);
+            let mut wanted = vec![];
+            if size > 0 {
+                enc.copy_buffer_to_buffer(out_buf, 0, read, 0, bytes);
+                wanted.push(read.slice(..bytes));
+            }
+            if base + count == n {
+                for (b, back) in r.shared.iter().zip(&backs) {
+                    enc.copy_buffer_to_buffer(b, 0, back, 0, b.size());
+                    wanted.push(back.slice(..));
+                }
+            }
             let done = self.queue.submit([enc.finish()]);
-            let slice = read.slice(..bytes);
             let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
+            for slice in &wanted {
+                let tx = tx.clone();
+                slice.map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+            }
             self.device.poll(wgpu::PollType::WaitForSubmissionIndex(done)).map_err(|e| e.to_string())?;
-            rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+            for _ in &wanted {
+                rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+            }
             times.run += t.elapsed();
             let t = Instant::now();
-            out[base as usize..(base + count) as usize].copy_from_slice(bytemuck::cast_slice(&slice.get_mapped_range()));
-            read.unmap();
+            if size > 0 {
+                out[base as usize..(base + count) as usize].copy_from_slice(bytemuck::cast_slice(&wanted[0].get_mapped_range()));
+                read.unmap();
+            }
             times.read += t.elapsed();
             base += count;
         }
         if let Some(e) = pollster::block_on(self.device.pop_error_scope()) {
             return Err(e.to_string());
+        }
+        for (to, back) in shared.iter().zip(&backs) {
+            let got = back.slice(..).get_mapped_range();
+            for (to, v) in to.iter().zip(bytemuck::cast_slice::<u8, u32>(&got)) {
+                to.store(*v, Relaxed);
+            }
         }
         *self.last.lock().unwrap() = times;
         *self.spare.lock().unwrap() = Some(sp);
@@ -348,6 +406,8 @@ pub struct Ready {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     inputs: Vec<wgpu::Buffer>,
+    /// those of the inputs that hold atomics
+    shared: Vec<wgpu::Buffer>,
 }
 
 impl Ready {
@@ -377,9 +437,9 @@ fn build(device: &wgpu::Device, k: &Kernel) -> Result<(wgpu::ComputePipeline, wg
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
             count: None,
         },
-        storage(1, false),
     ];
-    entries.extend((0..k.inputs as u32).map(|j| storage(2 + j, true)));
+    entries.extend(k.result.then(|| storage(1, false)));
+    entries.extend(k.slices.iter().enumerate().map(|(j, s)| storage(2 + j as u32, *s == Slice::Read)));
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(k.name), entries: &entries });
     let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(k.name), bind_group_layouts: &[&layout], push_constant_ranges: &[] });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

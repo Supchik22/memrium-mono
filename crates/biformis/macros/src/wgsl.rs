@@ -95,6 +95,27 @@ fn slice_elem(t: &Type) -> Option<&Type> {
     }
 }
 
+/// What a slice of the kernel is to the card.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// only read
+    Read,
+    /// atomics, written by every index
+    Shared,
+    /// atomics the kernel does nothing with but add to: each thread of the processor may count on its own
+    Sum,
+}
+
+/// The number in an atomic slice's elements (`&[AtomicU32]`: `u32`), if the argument is one.
+pub fn atomic_elem(t: &Type) -> Option<&'static str> {
+    let Type::Path(p) = slice_elem(t)? else { return None };
+    match p.path.segments.last()?.ident.to_string().as_str() {
+        "AtomicU32" => Some("u32"),
+        "AtomicI32" => Some("i32"),
+        _ => None,
+    }
+}
+
 struct Struct {
     name: String,
     fields: Vec<(String, Type)>,
@@ -113,6 +134,19 @@ struct Enum {
 struct Binding {
     elem: String,
     wired: Option<Type>,
+    /// `&[AtomicU32]` or `&[AtomicI32]`
+    atomic: bool,
+}
+
+/// A kernel's card form.
+pub struct Made {
+    pub source: String,
+    /// for each line of the WGSL the Rust it was made from (where there is such a line: a struct or the entry point the
+    /// macro writes has none)
+    pub spans: Vec<Option<proc_macro2::Span>>,
+    pub slices: Vec<Kind>,
+    /// whether the kernel gives a value for each index
+    pub result: bool,
 }
 
 pub struct Module {
@@ -127,6 +161,10 @@ pub struct Module {
     owners: HashMap<String, String>,
     /// the `Option<T>`s used: the WGSL struct's name -> T
     options: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+    /// the functions whose call changes something of the caller's: an atomic, or a variable given as `&mut`
+    acting: HashSet<String>,
+    /// the atomic slices the present kernel does more with than add to
+    mixed: std::cell::RefCell<HashSet<String>>,
 }
 
 /// `Self` spelled as the type an `impl` is for.
@@ -141,7 +179,7 @@ impl syn::visit_mut::VisitMut for SelfIs {
 
 impl Module {
     pub fn read(items: &[Item]) -> R<Module> {
-        let mut m = Module { structs: vec![], enums: vec![], consts: vec![], fns: HashMap::new(), methods: HashMap::new(), owners: HashMap::new(), options: Default::default() };
+        let mut m = Module { structs: vec![], enums: vec![], consts: vec![], fns: HashMap::new(), methods: HashMap::new(), owners: HashMap::new(), options: Default::default(), acting: HashSet::new(), mixed: Default::default() };
         for it in items {
             match it {
                 Item::Struct(s) => {
@@ -225,7 +263,24 @@ impl Module {
                 }
             }
         }
+        m.acting = m.fns.iter().filter(|(_, f)| f.sig.inputs.iter().any(by_mut)).map(|(k, _)| k.clone()).collect();
+        // (one that writes atomics makes every function that calls it such a one; one that changes its own variable
+        // through another's `&mut` does not)
+        let mut atomic: HashSet<String> = HashSet::new();
+        loop {
+            let more: Vec<String> = m.fns.iter().filter(|(k, f)| !atomic.contains(*k) && Acts::find(&m, &atomic, |a| syn::visit::Visit::visit_block(a, &f.block))).map(|(k, _)| k.clone()).collect();
+            if more.is_empty() {
+                break;
+            }
+            atomic.extend(more);
+        }
+        m.acting.extend(atomic);
         Ok(m)
+    }
+
+    /// Whether working out `e` changes something: an atomic, or a variable through `&mut`.
+    fn acts(&self, e: &Expr) -> bool {
+        Acts::find(self, &self.acting, |a| syn::visit::Visit::visit_expr(a, e))
     }
 
     /// The WGSL struct that stands for `Option<t>`: whether there is a value, and the value (zero when there is none).
@@ -380,9 +435,8 @@ impl Module {
     }
 
     /// The whole WGSL module of one kernel: its buffers, the structs and constants, the functions it reaches, the entry.
-    /// The WGSL of a kernel, and for each of its lines the Rust it was made from (where there is such a line: a struct or
-    /// the entry point the macro writes has none).
-    pub fn kernel(&self, k: &ItemFn) -> R<(String, Vec<Option<proc_macro2::Span>>)> {
+    pub fn kernel(&self, k: &ItemFn) -> R<Made> {
+        self.mixed.borrow_mut().clear();
         let mut spans = vec![];
         let sig = &k.sig;
         let mut args = sig.inputs.iter();
@@ -393,25 +447,35 @@ impl Module {
         }
         let mut need = vec![];
         let (ret_ty, ret) = match &sig.output {
-            ReturnType::Type(_, t) => (&**t, self.wire(t, &mut need).map_err(|e| Error::new(t.span(), format!("{e} (a kernel's result goes into a buffer)")))?.0),
-            ReturnType::Default => return bad(sig, "biformis: a kernel returns its result for the index (a number, a vector, an array or a #[repr(C)] struct)"),
+            ReturnType::Type(_, t) => (Some(&**t), self.wire(t, &mut need).map_err(|e| Error::new(t.span(), format!("{e} (a kernel's result goes into a buffer)")))?.0),
+            ReturnType::Default if sig.inputs.iter().any(|a| matches!(a, FnArg::Typed(t) if atomic_elem(&t.ty).is_some())) => (None, String::new()),
+            ReturnType::Default => return bad(sig, "biformis: a kernel returns its result for the index (a number, a vector, an array or a #[repr(C)] struct), or writes into a slice of atomics (`&[AtomicU32]`)"),
         };
         let mut bindings = HashMap::new();
         let mut decls = String::new();
         let mut scalars = vec![];
         let mut slot = 2;
+        let mut slices = vec![];
         for a in args {
             let FnArg::Typed(t) = a else { return bad(a, "biformis: a kernel is a free function") };
             let Pat::Ident(p) = &*t.pat else { return bad(&t.pat, "biformis: name the argument") };
             let name = p.ident.to_string();
             if let Some(e) = slice_elem(&t.ty) {
                 if matches!(&*t.ty, Type::Reference(r) if r.mutability.is_some()) {
-                    return bad(&t.ty, "biformis: a kernel only reads its slices; what it makes is its return value");
+                    return bad(&t.ty, "biformis: every index runs at once, so no index can have a slice to itself: return a value for the index, or write into a slice of atomics (`&[AtomicU32]`, `&[AtomicI32]`)");
+                }
+                if let Some(elem) = atomic_elem(&t.ty) {
+                    decls += &format!("@group(0) @binding({slot}) var<storage, read_write> {}: array<atomic<{elem}>>;\n", esc(&name));
+                    bindings.insert(name.clone(), Binding { elem: elem.into(), wired: None, atomic: true });
+                    slices.push((name, Kind::Shared));
+                    slot += 1;
+                    continue;
                 }
                 let elem = ty(e, self)?;
                 let (wt, differs) = self.wire(e, &mut need)?;
                 decls += &format!("@group(0) @binding({slot}) var<storage, read> {}: array<{wt}>;\n", esc(&name));
-                bindings.insert(name, Binding { elem, wired: differs.then(|| e.clone()) });
+                bindings.insert(name.clone(), Binding { elem, wired: differs.then(|| e.clone()), atomic: false });
+                slices.push((name, Kind::Read));
                 slot += 1;
             } else {
                 let st = ty(&t.ty, self)?;
@@ -421,8 +485,8 @@ impl Module {
                 scalars.push((esc(&name), st));
             }
         }
-        if slot - 2 > 7 {
-            return bad(sig, "biformis: a kernel reads at most 7 slices (every graphics card allows 8 storage buffers, and the result is one)");
+        if slices.len() + ret_ty.is_some() as usize > 8 {
+            return bad(sig, "biformis: a kernel takes at most 7 slices, or 8 if it returns nothing (every graphics card allows 8 storage buffers, and the result is one)");
         }
         let mut out = String::new();
         out += "struct Biformis_Params {\n    biformis_count: u32,\n    biformis_stride: u32,\n    biformis_base: u32,\n    biformis_pad: u32,\n";
@@ -430,7 +494,9 @@ impl Module {
             out += &format!("    {n}: {t},\n");
         }
         out += "}\n@group(0) @binding(0) var<uniform> biformis_params: Biformis_Params;\n";
-        out += &format!("@group(0) @binding(1) var<storage, read_write> biformis_out: array<{ret}>;\n");
+        if ret_ty.is_some() {
+            out += &format!("@group(0) @binding(1) var<storage, read_write> biformis_out: array<{ret}>;\n");
+        }
         out += &decls;
         for s in &self.structs {
             out += &format!("struct {} {{\n", esc(&s.name));
@@ -468,14 +534,18 @@ impl Module {
             out += &format!("struct {name} {{\n    some: bool,\n    value: {t},\n}}\n");
         }
         let pass: Vec<String> = scalars.iter().map(|(n, _)| format!(", biformis_params.{n}")).collect();
+        let call = format!("{}(biformis_params.biformis_base + biformis_j{})", esc(&sig.ident.to_string()), pass.concat());
+        let body = match ret_ty {
+            Some(t) => format!("let biformis_r = {call};\n    biformis_out[biformis_j] = {};", self.store(t, "biformis_r")?),
+            None => format!("{call};"),
+        };
         out += &format!(
-            "@compute @workgroup_size(64)\nfn biformis_main(@builtin(global_invocation_id) biformis_id: vec3<u32>) {{\n    let biformis_j = biformis_id.x + biformis_id.y * biformis_params.biformis_stride;\n    if (biformis_j >= biformis_params.biformis_count) {{\n        return;\n    }}\n    let biformis_r = {}(biformis_params.biformis_base + biformis_j{});\n    biformis_out[biformis_j] = {};\n}}\n",
-            esc(&sig.ident.to_string()),
-            pass.concat(),
-            self.store(ret_ty, "biformis_r")?
+            "@compute @workgroup_size(64)\nfn biformis_main(@builtin(global_invocation_id) biformis_id: vec3<u32>) {{\n    let biformis_j = biformis_id.x + biformis_id.y * biformis_params.biformis_stride;\n    if (biformis_j >= biformis_params.biformis_count) {{\n        return;\n    }}\n    {body}\n}}\n"
         );
         spans.resize(out.matches('\n').count(), None);
-        Ok((out, spans))
+        let mixed = self.mixed.borrow();
+        let slices = slices.into_iter().map(|(n, k)| if k == Kind::Shared && !mixed.contains(&n) { Kind::Sum } else { k }).collect();
+        Ok(Made { source: out, spans, slices, result: ret_ty.is_some() })
     }
 }
 
@@ -773,6 +843,9 @@ impl<'a> Fx<'a> {
             let mut cond = self.pattern(&arm.pat, &tmp, t.as_deref())?;
             if let Some((_, g)) = &arm.guard {
                 let (gv, _) = self.expr(g)?;
+                if cond != "true" && self.m.acts(g) {
+                    return bad(g, SHORT);
+                }
                 cond = if cond == "true" { gv } else { format!("{cond} && ({gv})") };
             }
             let rest = k + 1 == n && arm.guard.is_none();
@@ -1056,6 +1129,11 @@ impl<'a> Fx<'a> {
                 self.line("continue;");
                 Ok(())
             }
+            Expr::MethodCall(mc) if self.atomic_place(&mc.receiver).is_some() => {
+                let (v, _) = self.atomic(mc, true)?;
+                self.line(&format!("{v};"));
+                Ok(())
+            }
             Expr::Call(_) | Expr::MethodCall(_) => {
                 let (v, _) = self.expr(e)?;
                 self.line(&format!("{v};"));
@@ -1206,6 +1284,9 @@ impl<'a> Fx<'a> {
                 }
                 let (l, lt) = self.expr(&b.left)?;
                 let (r, rt) = self.expr(&b.right)?;
+                if matches!(b.op, BinOp::And(_) | BinOp::Or(_)) && self.m.acts(&b.right) {
+                    return bad(&b.right, SHORT);
+                }
                 let op = bin_op(&b.op).ok_or_else(|| Error::new(b.op.span(), "biformis: this operator has no graphics-card form"))?;
                 let t = match op {
                     "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => Some("bool".to_string()),
@@ -1235,6 +1316,7 @@ impl<'a> Fx<'a> {
                 };
                 (format!("{v}.{}", esc(&n)), ft)
             }
+            Expr::Index(_) if self.atomic_place(e).is_some() => return bad(e, "biformis: an atomic is read and written by its methods: `xs[k].load(Relaxed)`, `xs[k].fetch_add(1, Relaxed)`"),
             Expr::Index(i) => {
                 let (v, t) = self.expr(&i.expr)?;
                 let (k, _) = self.expr(&i.index)?;
@@ -1475,6 +1557,9 @@ impl<'a> Fx<'a> {
             }
             return bad(mc, "biformis: `.len()` works on the kernel's slices");
         }
+        if self.atomic_place(&mc.receiver).is_some() {
+            return self.atomic(mc, false);
+        }
         let recv = self.expr(&mc.receiver)?;
         // a method of the module's type the value is of (or, for an enum, which is a number on the card, the one method of
         // that name)
@@ -1505,6 +1590,51 @@ impl<'a> Fx<'a> {
         }
         let args = self.args(&mc.args)?;
         self.builtin(mc.method.span(), &m, recv, args)
+    }
+
+    /// `xs[k]` of a slice of atomics: the slice's name and the index.
+    fn atomic_place<'e>(&self, e: &'e Expr) -> Option<(String, &'e Expr)> {
+        let Expr::Index(i) = strip_ref(e) else { return None };
+        let Expr::Path(p) = strip_paren(&i.expr) else { return None };
+        let n = p.path.get_ident()?.to_string();
+        (self.var(&n).is_none() && self.bindings.get(&n)?.atomic).then_some((n, &*i.index))
+    }
+
+    /// A method of an atomic. `dropped`: nothing is done with the value it gives.
+    fn atomic(&mut self, mc: &ExprMethodCall, dropped: bool) -> R<(String, Option<String>)> {
+        let (name, index) = self.atomic_place(&mc.receiver).unwrap();
+        let m = mc.method.to_string();
+        let (w, values) = match m.as_str() {
+            "load" => ("atomicLoad", 0),
+            "store" => ("atomicStore", 1),
+            "swap" => ("atomicExchange", 1),
+            "fetch_add" => ("atomicAdd", 1),
+            "fetch_sub" => ("atomicSub", 1),
+            "fetch_max" => ("atomicMax", 1),
+            "fetch_min" => ("atomicMin", 1),
+            "fetch_and" => ("atomicAnd", 1),
+            "fetch_or" => ("atomicOr", 1),
+            "fetch_xor" => ("atomicXor", 1),
+            _ => return bad(&mc.method, format!("biformis: an atomic's `{m}` has no graphics-card form (load, store, swap, fetch_add, fetch_sub, fetch_max, fetch_min, fetch_and, fetch_or and fetch_xor do)")),
+        };
+        if mc.args.len() != values + 1 {
+            return bad(mc, format!("biformis: `{m}` takes {} argument(s)", values + 1));
+        }
+        let order = mc.args.last().unwrap();
+        if !matches!(strip_paren(order), Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Relaxed")) {
+            return bad(order, "biformis: on the graphics card an atomic is `Relaxed`: it promises nothing about the order of other writes");
+        }
+        if !(dropped && matches!(m.as_str(), "fetch_add" | "fetch_sub")) {
+            self.m.mixed.borrow_mut().insert(name.clone());
+        }
+        let elem = self.bindings[&name].elem.clone();
+        let (k, _) = self.expr(index)?;
+        let place = format!("&{}[{k}]", esc(&name));
+        if values == 0 {
+            return Ok((format!("{w}({place})"), Some(elem)));
+        }
+        let (v, _) = self.expr_for(&mc.args[0], Some(&elem))?;
+        Ok((format!("{w}({place}, {elem}({v}))"), (m != "store").then_some(elem)))
     }
 
     /// A method of a number or a vector as WGSL's built-in function.
@@ -1742,7 +1872,52 @@ const BUILTIN: &[&str] = &[
     "dot", "cross", "distance", "atan2", "powf", "powi", "cbrt", "wrapping_add", "wrapping_sub", "wrapping_mul", "hypot", "clamp", "mix", "mul_add", "len",
 ];
 
-/// Whether an expression calls a function by name (`v2/v3/v4` aside: they only make a vector).
+const OPTION: &[&str] = &["is_some", "is_none", "unwrap", "expect", "unwrap_or", "unwrap_or_default"];
+
+/// The methods that change an atomic.
+const WRITES: &[&str] = &["store", "swap", "fetch_add", "fetch_sub", "fetch_max", "fetch_min", "fetch_and", "fetch_or", "fetch_xor"];
+
+const SHORT: &str = "biformis: this changes something, and Rust does it only if what stands before it asks for it, while the graphics card may do it always: put it inside an `if`";
+
+/// An `&mut` argument (or `&mut self`).
+fn by_mut(a: &FnArg) -> bool {
+    match a {
+        FnArg::Receiver(r) => r.reference.is_some() && r.mutability.is_some(),
+        FnArg::Typed(t) => matches!(&*t.ty, Type::Reference(r) if r.mutability.is_some()),
+    }
+}
+
+/// Looks for a write to an atomic or a call of one of `fns`.
+struct Acts<'m> {
+    m: &'m Module,
+    fns: &'m HashSet<String>,
+    found: bool,
+}
+
+impl<'m> Acts<'m> {
+    fn find(m: &'m Module, fns: &'m HashSet<String>, look: impl FnOnce(&mut Acts<'m>)) -> bool {
+        let mut a = Acts { m, fns, found: false };
+        look(&mut a);
+        a.found
+    }
+}
+
+impl<'a> syn::visit::Visit<'a> for Acts<'_> {
+    fn visit_expr_call(&mut self, c: &'a ExprCall) {
+        if let Expr::Path(p) = &*c.func {
+            let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            self.found |= self.fns.contains(&segs.join("_"));
+        }
+        syn::visit::visit_expr_call(self, c);
+    }
+    fn visit_expr_method_call(&mut self, c: &'a ExprMethodCall) {
+        let m = c.method.to_string();
+        self.found |= WRITES.contains(&m.as_str()) || self.m.methods.iter().any(|((_, n), k)| *n == m && self.fns.contains(k));
+        syn::visit::visit_expr_method_call(self, c);
+    }
+}
+
+/// Whether an expression calls a function by name or a method of the module (`v2/v3/v4` aside: they only make a vector).
 fn calls(e: &Expr) -> bool {
     struct Find(bool);
     impl<'a> syn::visit::Visit<'a> for Find {
@@ -1753,6 +1928,12 @@ fn calls(e: &Expr) -> bool {
             };
             self.0 |= named;
             syn::visit::visit_expr_call(self, c);
+        }
+        fn visit_expr_method_call(&mut self, c: &'a ExprMethodCall) {
+            // (a method that is no built-in one is the module's or an atomic's)
+            let m = c.method.to_string();
+            self.0 |= !BUILTIN.contains(&m.as_str()) && !OPTION.contains(&m.as_str());
+            syn::visit::visit_expr_method_call(self, c);
         }
     }
     let mut f = Find(false);

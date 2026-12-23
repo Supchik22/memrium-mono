@@ -51,12 +51,27 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 
 ## What a kernel is
 
-- **Signature.** `fn name(i: u32, slices..., scalars...) -> R`.
+- **Signature.** `fn name(i: u32, slices..., scalars...) -> R` (or no `R`, if it writes into atomics).
   - The first argument is the index.
   - Slices are read-only buffers, at most 7 (with the result, the 8 storage buffers every card allows). They hold numbers (`&[f32]`), vectors (`&[V3]`), arrays or the module's
     `#[repr(C)]` structs (`&[Node]`, deriving bytemuck's `Pod` and `Zeroable`).
   - Scalars `u32 / i32 / f32` are passed by value.
   - `R` is one result per index: a number, a vector, an array or a `#[repr(C)]` struct (`-> Hit`).
+- **Slices all indices write into.** `&[AtomicU32]` and `&[AtomicI32]` of `std::sync::atomic`: histograms, light summed
+  into a grid, a list filled by whoever has something to put there.
+  - `load store swap fetch_add fetch_sub fetch_max fetch_min fetch_and fetch_or fetch_xor`, on an element
+    (`bins[k].fetch_add(1, Relaxed)`), and always `Relaxed`: that is all a card promises. A number with a fraction goes
+    in as its bits (`x.to_bits()`) or, to be summed, in fixed point.
+  - The card starts from what the slice holds and its atomics come back at the end of the call, all of them or, if the
+    card fails, none, so the processor can do the call over.
+  - A slice the kernel only adds to (`fetch_add` / `fetch_sub` whose value is dropped, everywhere in it) is known as a
+    sum (`Slice::Sum`): each thread of the processor counts in one of its own and adds it up at the end. Threads that
+    wait for the same few counters take about three times as long (see the photo below). `let _ = bins[k].fetch_add(..)` counts as a use
+    of the value; write the statement plainly.
+  - A kernel that returns nothing may take 8 slices, and its `run` gives nothing back.
+  - `Device::Both` does not share such a call out: the card does it alone.
+  - Two slices of atomics that are the same memory would be two buffers on the card, so the processor does that call.
+  - `Gpu::dispatch` takes them among its inputs and leaves them on the card.
 - **Buffers.** In a buffer a vector lies as Rust lays it, three floats with no gap (WGSL's own `vec3` would take 16
   bytes). The macro gives every struct that holds vectors a buffer form with plain float arrays and turns an element
   back as it is read (`nodes[k]`) and a result as it is written, so the bytes are the same on both sides. A `bool` or
@@ -110,7 +125,10 @@ let out: Vec<f32> = shader::light::run(&device, n, &normals, 1.5);
 - **Not supported (yet), each a clear compile error:**
   - Tuples as values (only `let (a, b) = (x, y)`); closures; generics; traits; recursion (naga); macros.
   - `match` on structs or tuples; enums with fields; `Option`'s `map` / `and_then` (closures).
-  - `&mut` of a field or an element; `&mut` slices (writable buffers).
+  - `&mut` of a field or an element; `&mut` slices (all indices run at once, so none can have a slice to itself: return
+    a value, or write into atomics); an atomic's `compare_exchange` and `fetch_update`.
+  - After `&&` or `||`, or in a guard after a pattern: anything that changes something (an atomic, a variable through
+    `&mut`). Rust does it only if it gets there, naga 25 has the card do it always. Put it inside an `if`.
   - An `if` or a `match` with statements inside a larger expression (give it a `let` first).
   - Labelled loops; `while let`.
   - An unannotated `let x = 0` (the card can't infer the type from later lines).
@@ -146,6 +164,21 @@ Result, read-back and parameter buffers are reused between calls of the same siz
 
 Run it: `cargo run --release -p biformis --example bvh <out-dir>`. Env: `W`, `H`, `TRIS` (thousands), `RUNS`.
 Run the tests: `cargo test --release -p biformis`; they run every kernel on every device found.
+
+### A photo and its histogram (2026-12-23, `examples/histogram.rs`)
+
+24 megapixels: exposure, white balance and contrast, with the sRGB curve there and back, and the red, green and blue of
+the result counted in 3 × 256 bins by the same kernel (best of 3 calls, all of it: sending, running, reading back):
+
+| device | picture alone | with the histogram | one set of counters for all threads |
+|---|---|---|---|
+| processor, 12 threads | 753 ms | 820 ms | 2403 ms |
+| RTX 3050 Laptop | 158 ms | 165 ms | 167 ms |
+| Intel UHD | 225 ms | 401 ms | 405 ms |
+| llvmpipe | 579 ms | 1221 ms | 1218 ms |
+
+Of the RTX 3050's 165 ms the kernel is 18 (15 without the counting): 43 go into sending the picture and 104 into reading
+it back. A program that shows the picture should leave it on the card (`Gpu::dispatch`, see "Inside another renderer").
 
 ## Sharing a call (2026-12-21)
 
@@ -207,7 +240,6 @@ only what that loop reads (the triangles' corners apart from their normals and c
 Not done, by measurement: `device.keep` (a scene kept on the card without hashing) and an asynchronous `run`. On the 3D
 icons a call's sending and hashing is about 1 ms of 10-48 and reading back 0.4 ms; the rest is the kernel itself.
 
-- Writable buffers and atomics (histograms, light summed into a grid, particles).
 - The kernel's speed on the card itself: rays of one group that part ways in glass.
 - A kept input (`device.keep`) for programs that do send the same large scene call after call.
 

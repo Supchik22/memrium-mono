@@ -29,12 +29,57 @@ mod vec;
 pub use gpu::{Gpu, Ready};
 pub use vec::{v2, v3, v4, V2, V3, V4};
 
-/// What a translated kernel is: its name, its WGSL and how many input buffers it binds.
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
+
+/// What a translated kernel is: its name, its WGSL, the slices it takes and whether it gives a value for each index.
 #[derive(Clone, Copy)]
 pub struct Kernel {
     pub name: &'static str,
     pub wgsl: &'static str,
-    pub inputs: usize,
+    pub slices: &'static [Slice],
+    pub result: bool,
+}
+
+/// What a kernel does with a slice it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slice {
+    /// reads it
+    Read,
+    /// atomics: every index reads and writes them
+    Shared,
+    /// atomics it only adds to, never looking at what they hold: each thread of the processor can count on its own and
+    /// add its counts up at the end, in place of all of them waiting for the same few numbers
+    Sum,
+}
+
+/// A slice given to a kernel, in the form the runtime takes it.
+#[derive(Clone, Copy)]
+pub enum Arg<'a> {
+    Read(&'a [u8]),
+    Shared(&'a [AtomicU32]),
+}
+
+/// An atomic both the processor and the graphics card have.
+pub trait Atom: Sized {
+    fn words(s: &[Self]) -> &[AtomicU32];
+    fn back(s: &[AtomicU32]) -> &[Self];
+}
+impl Atom for AtomicU32 {
+    fn words(s: &[AtomicU32]) -> &[AtomicU32] {
+        s
+    }
+    fn back(s: &[AtomicU32]) -> &[AtomicU32] {
+        s
+    }
+}
+// SAFETY (both ways): the two have the size, the alignment and the values (any 32 bits) of each other.
+impl Atom for AtomicI32 {
+    fn words(s: &[AtomicI32]) -> &[AtomicU32] {
+        unsafe { std::slice::from_raw_parts(s.as_ptr().cast(), s.len()) }
+    }
+    fn back(s: &[AtomicU32]) -> &[AtomicI32] {
+        unsafe { std::slice::from_raw_parts(s.as_ptr().cast(), s.len()) }
+    }
 }
 
 /// The scalar arguments of a kernel, in order, as the bytes the graphics card reads them from.
@@ -87,6 +132,16 @@ impl Default for Cpu {
 impl Cpu {
     /// `f(i)` for every `i` below `n`, on all threads.
     pub fn map<R: bytemuck::Zeroable + Copy + Send, F: Fn(u32) -> R + Sync>(&self, n: u32, f: F) -> Vec<R> {
+        self.run(n, |i, _| f(i), &[])
+    }
+
+    /// `f(i, atomics)` for every `i` below `n`, on all threads. A slice marked true is only added to (see
+    /// [`Slice::Sum`]): a thread is given one of its own for it, where that is less work than the adding itself.
+    fn run<R, F>(&self, n: u32, f: F, shared: &[(&[AtomicU32], bool)]) -> Vec<R>
+    where
+        R: bytemuck::Zeroable + Copy + Send,
+        F: Fn(u32, &[&[AtomicU32]]) -> R + Sync,
+    {
         let mut out = vec![R::zeroed(); n as usize];
         // runs of indices handed out in turn, so a slow part of the picture does not keep one thread busy alone: at least
         // 16 runs a thread (where some indices cost far more than others, as glass in a picture, the last runs even out),
@@ -98,13 +153,28 @@ impl Cpu {
         let threads = threads.min(runs.len().max(1));
         std::thread::scope(|s| {
             for _ in 0..threads {
-                s.spawn(|| loop {
-                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(run) = runs.get(k) else { break };
-                    let mut run = run.lock().unwrap();
-                    let base = k * run_len;
-                    for (j, slot) in run.iter_mut().enumerate() {
-                        *slot = f((base + j) as u32);
+                s.spawn(|| {
+                    let own: Vec<Option<Vec<AtomicU32>>> = shared
+                        .iter()
+                        .map(|(all, sum)| (*sum && threads > 1 && all.len().saturating_mul(threads) <= n as usize).then(|| all.iter().map(|_| AtomicU32::new(0)).collect()))
+                        .collect();
+                    let given: Vec<&[AtomicU32]> = shared.iter().zip(&own).map(|((all, _), own)| own.as_deref().unwrap_or(all)).collect();
+                    loop {
+                        let k = next.fetch_add(1, Relaxed);
+                        let Some(run) = runs.get(k) else { break };
+                        let mut run = run.lock().unwrap();
+                        let base = k * run_len;
+                        for (j, slot) in run.iter_mut().enumerate() {
+                            *slot = f((base + j) as u32, &given);
+                        }
+                    }
+                    for ((all, _), own) in shared.iter().zip(own) {
+                        for (to, from) in all.iter().zip(own.into_iter().flatten()) {
+                            let v = from.into_inner();
+                            if v != 0 {
+                                to.fetch_add(v, Relaxed);
+                            }
+                        }
                     }
                 });
             }
@@ -189,34 +259,40 @@ impl Device {
         }
     }
 
-    /// Runs a kernel: `f` on the processor, the WGSL on a graphics card (or `f` after all, if the card fails).
-    /// The kernel modules made by `#[biformis::module]` call this; it is public for them.
-    pub fn map<R, F>(&self, kernel: &Kernel, n: u32, f: F, inputs: &[&[u8]], params: &Params) -> Vec<R>
+    /// Runs a kernel: `f` on the processor, the WGSL on a graphics card (or `f` after all, if the card fails; the caller's
+    /// atomics are written only once the card has done everything, so nothing counts twice). `f` takes the index and the
+    /// slices of atomics. The kernel modules made by `#[biformis::module]` call this; it is public for them.
+    pub fn map<R, F>(&self, kernel: &Kernel, n: u32, f: F, args: &[Arg], params: &Params) -> Vec<R>
     where
         R: bytemuck::Pod + Send,
-        F: Fn(u32) -> R + Sync,
+        F: Fn(u32, &[&[AtomicU32]]) -> R + Sync,
     {
+        let shared: Vec<(&[AtomicU32], bool)> = args
+            .iter()
+            .zip(kernel.slices)
+            .filter_map(|(a, k)| match a {
+                Arg::Shared(s) => Some((*s, *k == Slice::Sum)),
+                Arg::Read(_) => None,
+            })
+            .collect();
+        let failed = |g: &Gpu, e: String| eprintln!("biformis: `{}` failed on {} ({e}); running it on the processor", kernel.name, g.describe());
         match self {
-            Device::Cpu(c) => c.map(n, f),
-            Device::Gpu(g) => match g.map(kernel, n, inputs, params) {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!("biformis: `{}` failed on {} ({e}); running it on the processor", kernel.name, g.describe());
-                    Cpu::default().map(n, f)
-                }
-            },
+            Device::Cpu(c) => c.run(n, f, &shared),
+            Device::Gpu(g) => g.map(kernel, n, args, params).unwrap_or_else(|e| {
+                failed(g, e);
+                Cpu::default().run(n, f, &shared)
+            }),
             Device::Both(c, g) => {
                 if !g.ready(kernel) {
                     g.warm(kernel);
-                    return c.map(n, f);
+                    return c.run(n, f, &shared);
                 }
-                match g.prepare(kernel, inputs) {
-                    Ok(ready) => both(c, g, &ready, n, f, params),
-                    Err(e) => {
-                        eprintln!("biformis: `{}` failed on {} ({e}); running it on the processor", kernel.name, g.describe());
-                        c.map(n, f)
-                    }
-                }
+                // (atomics lie either on the card or in the processor's memory: such a call is not shared out)
+                let done = if shared.is_empty() { g.prepare(kernel, args).map(|ready| both(c, g, &ready, n, |i| f(i, &[]), params)) } else { g.map(kernel, n, args, params) };
+                done.unwrap_or_else(|e| {
+                    failed(g, e);
+                    c.run(n, f, &shared)
+                })
             }
         }
     }
@@ -247,7 +323,7 @@ where
     R: bytemuck::Pod + Send,
     F: Fn(u32) -> R + Sync,
 {
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+    use std::sync::atomic::AtomicU64;
     let mut out = vec![R::zeroed(); n as usize];
     let parts = Parts(out.as_mut_ptr());
     // what is left: from the first index the card has not taken to the last the processor has not

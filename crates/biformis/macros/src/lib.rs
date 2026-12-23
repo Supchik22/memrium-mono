@@ -37,7 +37,7 @@ fn expand(m: &mut ItemMod) -> syn::Result<proc_macro2::TokenStream> {
     let mut extra = vec![];
     for k in &kernels {
         let name = &k.sig.ident;
-        let (source, spans) = module.kernel(k)?;
+        let wgsl::Made { source, spans, slices, result } = module.kernel(k)?;
         if let Err(e) = wgsl::check(&source) {
             let numbered: String = source.lines().enumerate().map(|(n, l)| format!("{:4} | {l}\n", n + 1)).collect();
             // at the Rust the wrong line was made from, if it was made from any (else at the kernel's name)
@@ -58,24 +58,38 @@ fn expand(m: &mut ItemMod) -> syn::Result<proc_macro2::TokenStream> {
         let mut scalars = vec![];
         let mut all = vec![];
         let mut decl = vec![];
+        let mut shared = 0usize;
         for arg in k.sig.inputs.iter().skip(1) {
             let FnArg::Typed(t) = arg else { unreachable!() };
             let Pat::Ident(p) = &*t.pat else { unreachable!() };
             let id = format_ident!("{}", p.ident);
             let ty = &t.ty;
-            all.push(quote!(#id));
             decl.push(quote!(#id: #ty));
+            if wgsl::atomic_elem(ty).is_some() {
+                // (the processor's threads may be given counters of their own in place of the caller's)
+                all.push(quote!(::biformis::Atom::back(__s[#shared])));
+                shared += 1;
+                ins.push(quote!(::biformis::Arg::Shared(::biformis::Atom::words(#id))));
+                continue;
+            }
+            all.push(quote!(#id));
             if matches!(&**ty, Type::Reference(_)) {
-                ins.push(quote!(::biformis::bytes(#id)));
+                ins.push(quote!(::biformis::Arg::Read(::biformis::bytes(#id))));
             } else {
                 scalars.push(quote!(__p.push(#id);));
             }
         }
         let ret = match &k.sig.output {
             syn::ReturnType::Type(_, t) => quote!(#t),
-            syn::ReturnType::Default => unreachable!(),
+            syn::ReturnType::Default => quote!(()),
         };
-        let n_ins = ins.len();
+        // (a kernel that only writes atomics has nothing to give back)
+        let (gives, end) = if result { (quote!(-> ::std::vec::Vec<#ret>), quote!()) } else { (quote!(), quote!(;)) };
+        let kinds = slices.iter().map(|k| match k {
+            wgsl::Kind::Read => quote!(::biformis::Slice::Read),
+            wgsl::Kind::Shared => quote!(::biformis::Slice::Shared),
+            wgsl::Kind::Sum => quote!(::biformis::Slice::Sum),
+        });
         let label = name.to_string();
         let doc = format!("The kernel `{name}` on a processor or a graphics card: `run(&device, n, ...)` gives its result for every index below `n`.");
         extra.push(syn::parse_quote! {
@@ -86,11 +100,11 @@ fn expand(m: &mut ItemMod) -> syn::Result<proc_macro2::TokenStream> {
                 #[allow(unused_imports)]
                 use super::*;
                 /// The WGSL `#[biformis::module]` made from the kernel (naga checked it while the crate was built).
-                pub const KERNEL: ::biformis::Kernel = ::biformis::Kernel { name: #label, wgsl: #source, inputs: #n_ins };
-                pub fn run(device: &::biformis::Device, n: u32, #(#decl),*) -> ::std::vec::Vec<#ret> {
+                pub const KERNEL: ::biformis::Kernel = ::biformis::Kernel { name: #label, wgsl: #source, slices: &[#(#kinds),*], result: #result };
+                pub fn run(device: &::biformis::Device, n: u32, #(#decl),*) #gives {
                     let mut __p = ::biformis::Params::default();
                     #(#scalars)*
-                    device.map(&KERNEL, n, |i| super::#name(i, #(#all),*), &[#(#ins),*], &__p)
+                    device.map::<#ret, _>(&KERNEL, n, |i, __s| super::#name(i, #(#all),*), &[#(#ins),*], &__p)#end
                 }
             }
         });
