@@ -6,7 +6,7 @@ use memrium_de::iconrender::{load_tune, Renderer};
 
 #[path = "file_objects.rs"]
 #[allow(dead_code)]
-mod file_objects;
+pub mod file_objects;
 use file_objects::*;
 
 /// A program's picture from the icon pack, over the whole canvas.
@@ -19,7 +19,7 @@ fn mascot(name: &str, app: &str) -> IconDoc {
 }
 
 /// Blender's mark, `w` wide in the middle: the body, the white of the eye seen through it, the pupil.
-fn blender(w: f32) -> Vec<Part> {
+pub fn blender(w: f32) -> Vec<Part> {
     let text = include_str!("../../assets/logos/blender.svg");
     let d = text.split(" d=\"").nth(1).unwrap().split('"').next().unwrap();
     let at = d.find("M7.35").expect("the mark is a pupil and a body");
@@ -44,7 +44,7 @@ fn blender_app() -> IconDoc {
 }
 
 /// Our icon of a program with its plate taken away and its picture a little larger, the same in every look.
-fn bare(name: &str, program: &str, larger: f32) -> IconDoc {
+pub fn bare(name: &str, program: &str, larger: f32) -> IconDoc {
     fn plain(n: &mut Node) {
         let props = n.props().default;
         *n.props_mut() = Variants::new(props);
@@ -81,11 +81,11 @@ pub fn chosen() -> Vec<IconDoc> {
 }
 
 /// A thing drawn upright about (0, 0), its point down, put at (x, y) and turned.
-fn placed(x: f32, y: f32, turn: f32, body: &str) -> String {
+pub fn placed(x: f32, y: f32, turn: f32, body: &str) -> String {
     format!("<g transform=\"translate({x} {y}) rotate({turn})\">{body}</g>")
 }
 
-fn brush(x: f32, y: f32, turn: f32, paint: [&str; 2]) -> Vec<Part> {
+pub fn brush(x: f32, y: f32, turn: f32, paint: [&str; 2]) -> Vec<Part> {
     vec![
         ("handle", placed(x, y, turn, &(grad(true, -30.0, 30.0, &["#F0A45C", "#B5642A"]) + "<path d=\"M-14 -236 Q0 -252 14 -236 Q34 -110 24 20 H-24 Q-34 -110 -14 -236 Z\" fill=\"url(#g)\"/>")), lit(0.4, 0.45)),
         ("ferrule", placed(x, y, turn, &(grad(true, -30.0, 30.0, &["#8D98A8", "#FFFFFF", "#8D98A8"]) + "<path d=\"M-25 12 H25 L32 76 H-32 Z\" fill=\"url(#g)\"/>")), lit(0.4, 0.3)),
@@ -94,7 +94,7 @@ fn brush(x: f32, y: f32, turn: f32, paint: [&str; 2]) -> Vec<Part> {
 }
 
 /// A landscape in the box (x, y, w, h).
-fn view(x: f32, y: f32, w: f32, h: f32, r: f32) -> String {
+pub fn view(x: f32, y: f32, w: f32, h: f32, r: f32) -> String {
     let at = |a: f32, b: f32| format!("{} {}", x + w * a, y + h * b);
     grad(false, y, y + h, &["#6CC4FF", "#D8F1FF"])
         + &format!("<clipPath id=\"v\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{r}\"/></clipPath><g clip-path=\"url(#v)\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"url(#g)\"/>")
@@ -149,7 +149,7 @@ fn office() -> Vec<IconDoc> {
 }
 
 /// The two letters of a program on its tile.
-fn tile(name: &str, plate: &[&str; 2], ink: &str, letters: &str) -> IconDoc {
+pub fn tile(name: &str, plate: &[&str; 2], ink: &str, letters: &str) -> IconDoc {
     thing(name, vec![
         ("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, plate) + &format!("<rect x=\"50\" y=\"50\" width=\"412\" height=\"412\" rx=\"86\" fill=\"none\" stroke=\"{ink}\" stroke-width=\"14\" stroke-opacity=\"0.85\"/>"), lit(0.5, 0.45)),
         ("letters", letters.replace("INK", ink), lit(0.2, 0.2)),
