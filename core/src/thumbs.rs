@@ -360,10 +360,19 @@ fn blank_page(base: &image::RgbaImage) -> Option<(image::RgbaImage, Page)> {
         if p[3] > 200 { [p[0], p[1], p[2]] } else { [250, 251, 252] }
     };
     let dark = (paper[0] as u32 * 3 + paper[1] as u32 * 6 + paper[2] as u32) / 10 < 128;
+    // (a page painted from one shade to another keeps its gradient: the same place near its foot says where it goes, unless
+    // something else lies there)
+    let (from, to) = (y0 as f32 + ph * 0.1, y1 as f32 - ph * 0.1);
+    let foot = {
+        let p = base.get_pixel(((x0 as f32 + pw * 0.12) as u32).min(w - 1), (to as u32).min(h - 1)).0;
+        if p[3] > 200 && (0..3).all(|k| p[k].abs_diff(paper[k]) < 80) { [p[0], p[1], p[2]] } else { paper }
+    };
     let mut out = base.clone();
     for py in top.saturating_sub(1)..bottom + 1 {
         let r = if (py as f32) < fold_y { fold_x - 2.0 } else { right + 1.0 };
-        bar(&mut out, left - 1.0, r, py, 1, paper, 1.0);
+        let t = ((py as f32 - from) / (to - from)).clamp(0.0, 1.0);
+        let shade: [u8; 3] = std::array::from_fn(|k| (paper[k] as f32 * (1.0 - t) + foot[k] as f32 * t).round() as u8);
+        bar(&mut out, left - 1.0, r, py, 1, shade, 1.0);
     }
 
     Some((out, Page { left, right, top, bottom, fold_x, fold_y, dark }))
@@ -506,8 +515,11 @@ fn badge_sprite(base: &image::RgbaImage, pg: &Page) -> Option<image::RgbaImage> 
     let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
     let fill = inked as f32 / (bw * bh) as f32;
     let (pw, ph) = ((right - left) as f32, (bottom - top) as f32);
-    // a badge is a block: mostly filled, and a good part of the page
-    if fill < 0.6 || (bw as f32) < pw * 0.35 || (bh as f32) < ph * 0.2 {
+    // a badge is a block: mostly filled, and a good part of the page. On coloured paper what stands out is always the mark of
+    // the type (braces, a cup), however thin: only the plain white and graphite pages have lines of text drawn on them
+    let ground = base.get_pixel(left, top).0;
+    let coloured = ground[..3].iter().max().unwrap() - ground[..3].iter().min().unwrap() > 90;
+    if fill < if coloured { 0.2 } else { 0.6 } || (bw as f32) < pw * 0.35 || (bh as f32) < ph * 0.2 {
         return None;
     }
     let mut sprite = image::RgbaImage::new(bw, bh);
@@ -554,6 +566,21 @@ mod code_tests {
         let blue = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[3] == 255 && p.0[2] > 180 && p.0[0] < 90).count();
         assert!(blue(&stamped) > 40, "the badge is a stamp now: {}", blue(&stamped));
         assert_eq!(blue(&img), 0, "no badge, no stamp");
+        // on coloured paper a thin mark is kept too, and the paper keeps its gradient
+        let mut orange = page.clone();
+        for y in 14..114 {
+            for x in 29..102 {
+                orange.put_pixel(x, y, image::Rgba([250, 200 - (y as u8 - 14) / 2, 60, 255]));
+            }
+        }
+        for y in 50..95 {
+            for x in (45..53).chain(78..86) {
+                orange.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+        let marked = code_preview(&orange, &src, false).expect("drawn");
+        assert!(marked.pixels().filter(|p| p.0[2] > 220 && p.0[3] == 255).count() > 60, "the thin mark is a stamp");
+        assert!(marked.get_pixel(40, 100).0[1] + 25 < marked.get_pixel(40, 45).0[1], "the gradient stays");
         // a thing that is no page (wide, or full of holes) is left as it is
         let mut wide = image::RgbaImage::new(128, 128);
         let mut holes = page.clone();

@@ -573,7 +573,6 @@ fn files() -> Vec<IconDoc> {
         ("audio-x-generic", "#FF3B6B", lu("music")),
         ("video-x-generic", "#7B5CF0", lu("clapperboard")),
         ("text-x-script", "#3F7FF0", lu("code")),
-        ("application-json", "#8A5CF0", lg("json")),
         ("text-markdown", "#5B6573", lg("markdown")),
         // the notes of a project, by name (README, LICENSE ...: `fsops::icon_names`)
         ("text-x-readme", "#3B82F6", lu("book-open")),
@@ -603,7 +602,6 @@ fn files() -> Vec<IconDoc> {
         ("text-x-chdr", "#8E6BC0", lg("c")),
         ("text-x-c++hdr", "#4E7FB0", lg("cplusplus")),
         ("text-x-go", "#00ADD8", lg("go")),
-        ("text-x-java", "#ED8B00", lg("openjdk")),
         ("application-x-php", "#777BB4", lg("php")),
         ("text-x-ruby", "#CC342D", lg("ruby")),
         ("text-x-perl", "#4B5BB0", lg("perl")),
@@ -636,8 +634,6 @@ fn files() -> Vec<IconDoc> {
     v.push(plate_page("application-x-kdenlive", "kdenlive", ("#2A2D33", "#0B0C0E", "#000000", "#5A606A")));
     // files of a program carry the program's own icon
     for (name, app) in [
-        ("application-vnd.oasis.opendocument.text", "libreoffice-writer"),
-        ("application-vnd.oasis.opendocument.spreadsheet", "libreoffice-calc"),
         ("image-x-xcf", "gimp"),
     ] {
         v.push(app_page(name, app));
