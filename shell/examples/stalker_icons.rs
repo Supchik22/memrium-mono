@@ -1,4 +1,4 @@
-//! The three S.T.A.L.K.E.R. games, redrawn by the pictures Steam gives them: a round sign of radiation that holds the whole scene.
+//! The four S.T.A.L.K.E.R. games, redrawn by the pictures Steam gives them: a round sign of radiation that holds the whole scene.
 //! `stalker_icons <out.png> [save]`: the first look large, the others and small sizes under it.
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
@@ -117,6 +117,18 @@ fn sign(name: &str, layers: Vec<(&str, String)>, scale: f32) -> IconDoc {
     doc
 }
 
+/// The ventilation stack of the power station, a pipe in its cage with platforms, from `top` to `foot`.
+fn stack(top: f32, foot: f32, pipe: &str, steel: &str) -> String {
+    let steps = ((foot - top) / 46.0).round() as u32;
+    let (mut braces, mut decks) = (String::new(), String::new());
+    for i in 0..steps {
+        let (y0, y1) = (top + i as f32 * 46.0, top + (i + 1) as f32 * 46.0);
+        braces += &format!("M750 {y0} L800 {y1} M800 {y0} L750 {y1} ");
+        decks += &format!("<rect x=\"738\" y=\"{}\" width=\"74\" height=\"10\" rx=\"4\" fill=\"{steel}\"/>", y0 - 5.0);
+    }
+    format!("<rect x=\"758\" y=\"{}\" width=\"34\" height=\"{}\" fill=\"{pipe}\"/><path d=\"{braces}\" stroke=\"{steel}\" stroke-width=\"5\"/><path d=\"M749 {top} V{foot} M801 {top} V{foot}\" stroke=\"{steel}\" stroke-width=\"8\"/>{decks}", top - 34.0, foot - top + 34.0)
+}
+
 /// Shadow of Chornobyl: the yellow sign, fire between the blades and the dead town in them.
 fn shadow() -> IconDoc {
     let dark = blades(0.0, 118.0, 488.0);
@@ -129,9 +141,8 @@ fn shadow() -> IconDoc {
         + &clouds("n", 0.008, 3, [0.62, 0.16, 0.04], 3.4, 0.52)
         + &clouds("m", 0.012, 11, [1.0, 0.86, 0.45], 3.2, 0.55)
         + &format!("<g clip-path=\"url(#k)\"><path d=\"{}\" fill=\"url(#a)\"/><path d=\"{}\" fill=\"url(#b)\"/><path d=\"{}\" fill=\"url(#c)\"/><path d=\"{}{}\" fill=\"#fff\" filter=\"url(#n)\"/><path d=\"{}{}\" fill=\"#fff\" filter=\"url(#m)\"/></g>", blade(180.0, 90.0, 495.0), blade(300.0, 90.0, 495.0), blade(60.0, 90.0, 495.0), blade(180.0, 90.0, 430.0), blade(300.0, 90.0, 495.0), blade(180.0, 90.0, 495.0), blade(300.0, 90.0, 495.0))
-        // the chimney with its lit rings, a stalker and his friend on the ground
-        + "<path d=\"M752 408 H798 L806 600 H744 Z\" fill=\"#4A1606\" fill-opacity=\"0.9\"/>"
-        + &[(410.0, 36.0), (462.0, 29.0), (510.0, 29.0), (554.0, 30.0)].iter().map(|(y, r)| format!("<ellipse cx=\"775\" cy=\"{y}\" rx=\"{r}\" ry=\"8\" fill=\"none\" stroke=\"#FFD52E\" stroke-width=\"10\"/>")).collect::<String>()
+        // the stack of the power station against the fire, a stalker and his friend on the ground
+        + &stack(424.0, 608.0, "#5A1C08", "#FFD52E") + "<rect x=\"750\" y=\"382\" width=\"50\" height=\"14\" rx=\"5\" fill=\"#FFE76A\"/>"
         + "<path d=\"M748 1078 L754 1000 Q746 960 764 938 Q782 958 776 1002 L782 1078 Z M784 1066 L790 1012 Q800 992 808 1014 L812 1056 Z\" fill=\"#8E1E0A\"/><path d=\"M420 950 a18 18 0 1 1 2 0 L428 1000\" fill=\"#5A1E10\" stroke=\"#5A1E10\" stroke-width=\"8\"/>"
         + &bird(360.0, 344.0, 24.0, "#4A1A08") + &bird(824.0, 374.0, 18.0, "#3A1206");
     let night = blur("h", 10.0)
@@ -140,20 +151,47 @@ fn shadow() -> IconDoc {
         + &clouds("n", 0.012, 7, [0.35, 0.68, 0.9], 2.4, 0.56)
         + &format!("<path d=\"{dark}\" fill=\"none\" stroke=\"#FFF2A0\" stroke-width=\"30\" stroke-linejoin=\"round\" filter=\"url(#h)\"/><path d=\"{dark}\" fill=\"#0A0D15\" stroke=\"#FFE760\" stroke-width=\"11\" stroke-linejoin=\"round\"/><path d=\"{0}\" fill=\"url(#d)\"/><path d=\"{1}{2}\" fill=\"url(#e)\"/><path d=\"{0}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.7\"/>", blade(240.0, 118.0, 488.0), blade(0.0, 118.0, 488.0), blade(120.0, 118.0, 488.0));
     let windows: String = (0..5).flat_map(|j| (0..5).map(move |i| (i, j))).map(|(i, j)| format!("<rect x=\"{}\" y=\"{}\" width=\"14\" height=\"15\" fill=\"#0C1B2B\"/>", 286 + i * 29, 652 + j * 28 + i * 3)).collect();
-    let columns: String = (0..9).map(|i| format!("<rect x=\"{}\" y=\"{}\" width=\"9\" height=\"{}\" fill=\"#0B1826\"/>", 838 + i * 20, 722 + (i % 2) * 4, 170 - i * 8)).collect();
     let town = linear("w", [0.0, 620.0, 0.0, 900.0], &[(0.0, "#5FB4E2", 1.0), (0.5, "#33799F", 1.0), (1.0, "#0C1B2B", 1.0)])
         + "<path d=\"M268 650 L300 626 H380 V640 L424 652 V730 L438 738 V800 L280 764 Z M166 612 H196 V660 L180 668 Z\" fill=\"url(#w)\"/>" + &windows
         + "<path d=\"M272 764 L380 772 L456 822 L330 812 Z\" fill=\"#4F8FB3\"/>"
-        + "<path d=\"M712 722 L800 676 V790 L716 760 Z\" fill=\"url(#w)\"/><path d=\"M730 724 V758 M748 716 V766 M766 706 V774 M784 698 V780\" stroke=\"#0B1826\" stroke-width=\"8\"/>"
-        + "<path d=\"M820 690 L866 652 L930 644 L1002 668 L1018 692 L1000 770 L990 900 H826 Z\" fill=\"url(#w)\"/><path d=\"M822 700 L1014 694\" stroke=\"#A8DDF6\" stroke-width=\"9\"/>" + &columns
-        + "<path d=\"M760 612 H800 L804 660 H758 Z\" fill=\"#2C6F98\"/>"
+        // the station: the stack goes down behind the third block; the fourth in its sarcophagus, buttresses along the wall, steps at the end
+        + &stack(622.0, 720.0, "#1F506F", "#7CC6EC")
+        + "<path d=\"M706 732 L834 692 V856 H770 Z\" fill=\"url(#w)\"/><path d=\"M706 732 L834 692\" stroke=\"#A8DDF6\" stroke-width=\"8\"/><path d=\"M730 742 V780 M750 736 V800 M770 730 V820 M790 724 V830 M810 718 V836\" stroke=\"#0B1826\" stroke-width=\"9\"/>"
+        + "<path d=\"M826 712 L858 664 L918 640 H966 L1000 668 H1052 V728 H1022 V782 H992 V836 H962 V890 H826 Z\" fill=\"url(#w)\"/><path d=\"M858 664 L918 640 H966 L1000 668 L892 690 Z\" fill=\"#8FD0EE\"/><path d=\"M826 712 L892 690 L1052 670\" fill=\"none\" stroke=\"#B9E6FA\" stroke-width=\"8\"/>"
+        + "<path d=\"M846 726 L838 892 H856 L858 722 Z M880 716 L874 892 H892 L892 712 Z M914 708 L910 892 H928 L926 706 Z M948 704 L946 892 H962 L960 702 Z\" fill=\"#9AD6F2\" fill-opacity=\"0.85\"/><path d=\"M864 724 L862 892 M898 716 L898 892 M932 710 L934 892\" stroke=\"#0B1826\" stroke-width=\"11\"/><path d=\"M1000 700 H1048 M984 754 H1018 M968 808 H990\" stroke=\"#0B1826\" stroke-width=\"7\"/>"
         + "<path d=\"M322 856 l16 14 M340 884 l18 14 M352 910 l16 12 M776 856 l8 30 M812 870 l10 24\" stroke=\"#9AD0EC\" stroke-width=\"13\" stroke-linecap=\"round\"/>"
         + &bird(654.0, 164.0, 30.0, "#07111D") + &bird(432.0, 214.0, 20.0, "#07111D") + &bird(590.0, 276.0, 20.0, "#6FBDE6") + &bird(668.0, 326.0, 24.0, "#6FBDE6")
         // (mist over the town: it is seen at night)
-        + &clip("k", &(blade(0.0, 118.0, 480.0) + &blade(120.0, 118.0, 480.0))) + &clouds("n", 0.018, 21, [0.03, 0.06, 0.1], 4.5, 0.47)
+        + &clip("k", &(blade(0.0, 118.0, 480.0) + &blade(120.0, 118.0, 480.0))) + &clouds("n", 0.018, 21, [0.03, 0.06, 0.1], 4.0, 0.53)
         + "<g clip-path=\"url(#k)\"><rect x=\"100\" y=\"600\" width=\"1000\" height=\"440\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.75\"/></g>"
         + "<circle cx=\"600\" cy=\"600\" r=\"98\" fill=\"#0A0D15\" stroke=\"#FFDF45\" stroke-width=\"38\"/><circle cx=\"600\" cy=\"600\" r=\"80\" fill=\"none\" stroke=\"#FFF6B8\" stroke-width=\"5\"/><path d=\"M604 640 Q650 630 640 580\" fill=\"none\" stroke=\"#1F4560\" stroke-width=\"16\" stroke-linecap=\"round\"/>";
     sign("steam_icon_2427410", vec![("sign", disc), ("fire", fire), ("night", night), ("town", town)], 0.434)
+}
+
+/// Clear Sky: blades of bleached white with the marsh in them, a storm between them.
+fn sky() -> IconDoc {
+    let d = blades(0.0, 158.0, 500.0);
+    let disc = linear("g", [250.0, 150.0, 950.0, 1050.0], &[(0.0, "#1B2150", 1.0), (0.5, "#131638", 1.0), (1.0, "#0C0D24", 1.0)]) + "<circle cx=\"600\" cy=\"600\" r=\"548\" fill=\"url(#g)\"/>";
+    let storm = clip("k", &blades(60.0, 60.0, 530.0)) + &blur("b", 26.0)
+        + &linear("a", [600.0, 600.0, 1010.0, 280.0], &[(0.0, "#16244A", 1.0), (0.4, "#41688C", 1.0), (0.75, "#7FA6BC", 1.0), (1.0, "#C4DCE2", 1.0)])
+        + &linear("c", [0.0, 300.0, 0.0, 600.0], &[(0.0, "#1C1F55", 1.0), (0.6, "#23356B", 1.0), (0.86, "#6F93BE", 1.0), (0.93, "#B8D2E6", 1.0), (1.0, "#1A2450", 1.0)])
+        + &clouds("n", 0.009, 14, [0.78, 0.88, 0.97], 3.0, 0.54) + &clouds("m", 0.013, 23, [0.02, 0.02, 0.1], 3.2, 0.5)
+        + &format!("<g clip-path=\"url(#k)\"><path d=\"{0}\" fill=\"url(#a)\"/><path d=\"{1}\" fill=\"url(#c)\"/><ellipse cx=\"890\" cy=\"420\" rx=\"120\" ry=\"46\" transform=\"rotate(-34 890 420)\" fill=\"#EAF6FA\" fill-opacity=\"0.75\" filter=\"url(#b)\"/><path d=\"{0}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.8\"/><path d=\"{1}{2}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.35\"/><path d=\"{0}{1}{2}\" fill=\"#fff\" filter=\"url(#m)\" opacity=\"0.5\"/>", blade(300.0, 60.0, 535.0), blade(180.0, 60.0, 535.0), blade(60.0, 60.0, 535.0))
+        // lightning over the marsh, its light on the horizon
+        + "<path d=\"M322 330 L366 408 L346 416 L398 500 L384 506 L416 560\" fill=\"none\" stroke=\"#A9C6FF\" stroke-width=\"16\" stroke-opacity=\"0.6\" filter=\"url(#b)\"/><path d=\"M322 330 L366 408 L346 416 L398 500 L384 506 L416 560 M366 408 L402 430\" fill=\"none\" stroke=\"#F2F7FF\" stroke-width=\"10\" stroke-linejoin=\"round\"/></g>";
+    let edge = rough_blades(0.0, 158.0, 500.0, 3.0);
+    let white = clip("k", &d) + &blur("b", 12.0) + &blur("s", 3.0)
+        + &radial("g", 500.0, &[(0.3, "#FFFFFF", 1.0), (0.6, "#F4F3EA", 1.0), (1.0, "#E6E4D6", 1.0)])
+        + &clouds("n", 0.014, 5, [0.62, 0.6, 0.5], 2.8, 0.56)
+        + &format!("<path d=\"{edge}\" fill=\"#05060F\" stroke=\"#05060F\" stroke-width=\"34\" stroke-linejoin=\"round\" filter=\"url(#b)\"/><path d=\"{edge}\" fill=\"url(#g)\"/><g clip-path=\"url(#k)\"><path d=\"{d}\" fill=\"#fff\" filter=\"url(#n)\" opacity=\"0.65\"/>")
+        // the marsh: reeds, a leaning hut on the left, a pylon and dead trees on the right, birds above
+        + "<g fill=\"#6B5C48\" stroke=\"#6B5C48\" stroke-linecap=\"round\" filter=\"url(#s)\"><path d=\"M286 748 L300 690 L372 668 L420 712 L414 790 L292 800 Z\" fill-opacity=\"0.85\" stroke=\"none\"/><path d=\"M276 700 L372 652 L434 716\" fill=\"none\" stroke-width=\"14\"/><path d=\"M322 730 h30 v34 h-30 Z M376 722 h22 v68 h-22 Z\" fill=\"#E9E5D6\" stroke=\"none\"/><path d=\"M200 800 Q320 776 470 806\" fill=\"none\" stroke-width=\"9\" stroke-opacity=\"0.7\"/><path d=\"M232 796 l-8 -58 M250 794 l4 -72 M452 800 l8 -60 M438 800 l-2 -44\" fill=\"none\" stroke-width=\"7\"/></g>"
+        + "<g fill=\"none\" stroke=\"#5F4F3C\" stroke-linecap=\"round\" filter=\"url(#s)\"><path d=\"M826 800 L856 640 L886 800 M838 738 H874 M844 700 H868 M826 662 H886 M834 798 L874 738 M878 798 L838 738\" stroke-width=\"9\"/><path d=\"M968 808 L964 744 L972 690\" stroke-width=\"11\"/><path d=\"M964 746 L996 704 L1024 692 M984 720 L990 682 M965 738 L934 706 L908 700 M944 716 L940 680 M971 696 L954 660 M971 694 L992 652 M983 670 L1004 664 M962 676 L944 668\" stroke-width=\"6\"/><path d=\"M744 810 Q880 784 1040 812\" stroke-width=\"9\" stroke-opacity=\"0.7\"/><path d=\"M764 804 l-6 -52 M782 802 l6 -66 M1010 804 l8 -52\" stroke-width=\"7\"/></g></g>"
+        + &bird(540.0, 200.0, 26.0, "#5B5142") + &bird(640.0, 166.0, 20.0, "#5B5142") + &bird(676.0, 250.0, 24.0, "#6B604F") + &bird(590.0, 290.0, 16.0, "#7A6F5C");
+    let light = blur("b", 10.0) + &linear("g", [250.0, 200.0, 900.0, 1050.0], &[(0.0, "#FFFFFF", 1.0), (0.55, "#DCE6EE", 1.0), (0.8, "#AEBBD0", 0.8), (1.0, "#5A6390", 0.55)])
+        + &format!("<path d=\"{}\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"24\"/><circle cx=\"600\" cy=\"600\" r=\"536\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"14\"/>", rough(&(0..72).map(|i| at(i as f32 * 5.0, 536.0)).collect::<Vec<_>>(), 2.5, 12))
+        + "<circle cx=\"600\" cy=\"600\" r=\"136\" fill=\"#07081A\"/><circle cx=\"600\" cy=\"600\" r=\"96\" fill=\"#C9DCFF\" fill-opacity=\"0.8\" filter=\"url(#b)\"/><circle cx=\"600\" cy=\"600\" r=\"86\" fill=\"#FBFBF6\"/><circle cx=\"600\" cy=\"600\" r=\"30\" fill=\"none\" stroke=\"#C9CCD2\" stroke-width=\"9\"/>";
+    sign("steam_icon_2427420", vec![("sign", disc), ("storm", storm), ("blades", white), ("light", light)], 0.428)
 }
 
 /// Call of Prypiat: a disc of worn steel, the gratings of the sign glowing round the middle.
@@ -215,15 +253,19 @@ fn heart() -> IconDoc {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let docs = [shadow(), call(), heart()];
+    let docs = [shadow(), sky(), call(), heart()];
     if args.get(2).is_some_and(|a| a == "save") {
         for d in &docs {
             println!("{}: saved {}", d.name, icondoc::save_generated(d).unwrap());
+            // the first editions of the games have numbers of their own
+            if let Some((_, old)) = [("steam_icon_2427410", "steam_icon_4500"), ("steam_icon_2427420", "steam_icon_20510"), ("steam_icon_2427430", "steam_icon_41700")].iter().find(|(new, _)| *new == d.name) {
+                icondoc::save_generated(&IconDoc { name: old.to_string(), ..d.clone() }).unwrap();
+            }
         }
     }
     let mut r = Renderer::new();
     r.tune = load_tune();
-    let mut out = image::RgbaImage::from_pixel(3 * 540 + 20, 800, image::Rgba([70, 80, 100, 255]));
+    let mut out = image::RgbaImage::from_pixel(docs.len() as u32 * 540 + 20, 800, image::Rgba([70, 80, 100, 255]));
     for (i, d) in docs.iter().enumerate() {
         let x = 20 + i as i64 * 540;
         image::imageops::overlay(&mut out, &r.render(d, Appearance::Default, 520), x, 20);
