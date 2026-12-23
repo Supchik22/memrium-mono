@@ -33,12 +33,12 @@ fn linear(id: &str, [x1, y1, x2, y2]: [f32; 4], stops: &[(f32, &str, f32)]) -> S
 const ALL: &str = "filterUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"1200\" height=\"1200\"";
 
 /// Clouds of one colour over what is painted with it (`grain`: how fine; `cut`: how much of it stays empty).
-fn clouds(id: &str, grain: f32, seed: u32, [r, g, b]: [f32; 3], strength: f32, cut: f32) -> String {
+pub fn clouds(id: &str, grain: f32, seed: u32, [r, g, b]: [f32; 3], strength: f32, cut: f32) -> String {
     format!("<filter id=\"{id}\" {ALL} color-interpolation-filters=\"sRGB\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"{grain}\" numOctaves=\"4\" seed=\"{seed}\" result=\"n\"/><feColorMatrix in=\"n\" type=\"matrix\" values=\"0 0 0 0 {r} 0 0 0 0 {g} 0 0 0 0 {b} {strength} 0 0 0 {}\" result=\"c\"/><feComposite in=\"c\" in2=\"SourceGraphic\" operator=\"in\"/></filter>", -strength * cut)
 }
 
 /// A closed outline through `points`, its edge eaten away by up to `amount`.
-fn rough(points: &[(f32, f32)], amount: f32, seed: u32) -> String {
+pub fn rough(points: &[(f32, f32)], amount: f32, seed: u32) -> String {
     let mut state = seed.wrapping_mul(2_654_435_761) | 1;
     let mut jitter = || {
         state ^= state << 13;
@@ -82,7 +82,7 @@ fn piece(line: &[(f32, f32)], w: f32, amount: f32, seed: u32) -> String {
     rough(&points, amount, seed)
 }
 
-fn blur(id: &str, by: f32) -> String {
+pub fn blur(id: &str, by: f32) -> String {
     format!("<filter id=\"{id}\" {ALL}><feGaussianBlur stdDeviation=\"{by}\"/></filter>")
 }
 
@@ -174,11 +174,25 @@ fn shadow() -> IconDoc {
 
 /// Clear Sky: the sign of the first game turned inside out, light for dark, as its makers did it, in colder and duller colours.
 fn sky() -> IconDoc {
-    let turned = format!("<filter id=\"inverse\" {ALL} color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0\"/><feColorMatrix type=\"saturate\" values=\"0.36\"/><feComponentTransfer><feFuncR type=\"gamma\" exponent=\"1.25\"/><feFuncG type=\"gamma\" exponent=\"1.25\"/><feFuncB type=\"gamma\" exponent=\"1.3\"/></feComponentTransfer></filter>");
+    // (the numbers are fitted to the original: its sectors against those of the first sign)
+    let turned = |rows: &str| format!("<filter id=\"inverse\" {ALL} color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"{rows} 0 0 0 1 0\"/></filter>");
+    let scene = turned("-0.783 -0.112 -0.095 0 1.059 -0.668 -0.239 -0.111 0 1.077 -0.482 -0.244 -0.145 0 1.032");
+    // (the town and the station are a dark brown there)
+    let town = turned("-0.8 -0.15 -0.12 0 1.05 -0.65 -0.22 -0.24 0 1.05 -0.45 -0.1 -0.49 0 1.02");
     // (the black rim of the first sign, which our dark plate stands for there, is the white ring here)
     let ring = linear("g", [250.0, 200.0, 900.0, 1050.0], &[(0.0, "#FFFFFF", 1.0), (0.55, "#DCE6EE", 1.0), (0.8, "#AEBBD0", 1.0), (1.0, "#6F7AA6", 1.0)]) + "<circle cx=\"600\" cy=\"600\" r=\"566\" fill=\"url(#g)\"/>";
     let mut layers = vec![("ring", ring)];
-    layers.extend(first_sign().into_iter().map(|(name, body)| (name, format!("{turned}<g filter=\"url(#inverse)\">{body}</g>"))));
+    for (name, body) in first_sign() {
+        let turn = if name == "town" { &town } else { &scene };
+        let mut turned = format!("{turn}<g filter=\"url(#inverse)\">{body}</g>");
+        if name == "fire" {
+            // the storm: darker on the left, a bright cloud on the right (in one picture with what it lies on: a layer of mist alone gets an edge)
+            let storm = blur("sb", 26.0) + &clip("sk", &blades(60.0, 118.0, 488.0)) + &format!("<g clip-path=\"url(#sk)\"><path d=\"{}\" fill=\"#12123A\" fill-opacity=\"0.5\"/><ellipse cx=\"290\" cy=\"576\" rx=\"170\" ry=\"16\" fill=\"#A9C4DC\" fill-opacity=\"0.8\" filter=\"url(#sb)\"/><g fill=\"#DCEAF0\" filter=\"url(#sb)\"><ellipse cx=\"930\" cy=\"400\" rx=\"120\" ry=\"42\" transform=\"rotate(52 930 400)\" fill-opacity=\"0.6\"/><ellipse cx=\"880\" cy=\"520\" rx=\"80\" ry=\"30\" fill-opacity=\"0.5\"/></g></g>", blade(180.0, 118.0, 488.0));
+            turned += &storm;
+        }
+        layers.push((name, turned));
+    }
+    layers.push(("hub", "<circle cx=\"600\" cy=\"600\" r=\"98\" fill=\"none\" stroke=\"#1D2148\" stroke-width=\"38\"/>".to_string()));
     sign("steam_icon_2427420", layers, 0.414)
 }
 
