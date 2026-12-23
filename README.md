@@ -449,3 +449,8 @@ machine (Intel UHD, 1600 x 900, a Files window moved over 40 desktop icons) the 
 [GPL 3.0 or later](LICENSE), except the toolkit: `chebrium/` (and its Qt style, `qtstyle/`) is under
 [MPL 2.0](chebrium/LICENSE). What lives in `vendor/` and the icon sets keeps its own licence.
 
+## Logos and trademarks
+
+Every logo, game character and program name in the icons belongs to its owner. We have not asked the owners for approval, and an
+icon being here does not mean that its owner supports this project. The licence above covers our code, not those logos and
+pictures; see [LOGOS.md](shell/examples/LOGOS.md). If you own one of them and do not want its icon here, please open an issue in this repository.
