@@ -150,13 +150,27 @@ fn files() -> Vec<Vec<IconDoc>> {
         ("third", slab(212.0, 354.0, 260.0, 118.0, 46.0, &["#93E2A5", "#37AE63"]) + &dot(276.0, 413.0, 23.0, "#FFFFFF") + &bar(318.0, 401.0, 84.0, 24.0, "#FFFFFFDD"), lit(0.6, 0.45)),
     ]);
 
-    // a resource: a cube, a gem
-    let cube = thing("tres-cube", vec![
-        ("left", grad(false, 150.0, 470.0, &["#4C9CD6", "#2A6CA3"]) + &fill("M66 164 L256 256 V462 L66 370 Z", "url(#g)"), lit(0.4, 0.45)),
-        ("right", grad(false, 150.0, 470.0, &["#357FB9", "#1D5180"]) + &fill("M446 164 L256 256 V462 L446 370 Z", "url(#g)"), lit(0.4, 0.45)),
-        ("top", grad(false, 64.0, 256.0, &["#A9DAFA", "#74BDEE"]) + &fill("M256 70 L446 164 L256 256 L66 164 Z", "url(#g)"), lit(0.6, 0.0)),
-        ("eyes", "<g transform=\"matrix(1 0.484 0 1 66 164)\">".to_string() + &dot(98.0, 98.0, 47.0, "#FFFFFF") + &dot(104.0, 100.0, 28.0, INK) + "</g><g transform=\"matrix(1 -0.484 0 1 256 256)\">" + &dot(92.0, 98.0, 47.0, "#FFFFFF") + &dot(86.0, 100.0, 28.0, INK) + "</g>", flat()),
-    ]);
+    // a resource: a cube with the robot on one side and what the file is written in on the other: text or bits
+    let box_of = |name: &str, [top, left, right]: [[&str; 2]; 3], ink: &str, said: String| {
+        let robot = Robot { cx: 95.0, cy: 102.0, w: 156.0 };
+        let on_left = |body: String| format!("<g transform=\"matrix(1 0.484 0 1 66 164)\">{body}</g>");
+        thing(name, vec![
+            ("left", grad(false, 150.0, 470.0, &left) + &fill("M66 164 L256 256 V462 L66 370 Z", "url(#g)"), lit(0.4, 0.45)),
+            ("right", grad(false, 150.0, 470.0, &right) + &fill("M446 164 L256 256 V462 L446 370 Z", "url(#g)"), lit(0.4, 0.45)),
+            ("top", grad(false, 64.0, 256.0, &top) + &fill("M256 70 L446 164 L256 256 L66 164 Z", "url(#g)"), lit(0.6, 0.0)),
+            ("robot", on_left(robot.put(&format!("<path d=\"{SKULL}\" fill=\"#FFFFFF\"/>"))), lit(0.2, 0.25)),
+            ("face", on_left(robot.eyes(ink, "#FFFFFF") + &robot.mouth(ink)), flat()),
+            ("said", format!("<g transform=\"matrix(1 -0.484 0 1 256 256)\">{said}</g>"), lit(0.2, 0.25)),
+        ])
+    };
+    let braces = line("M78 38 Q54 38 54 62 V84 Q54 103 34 103 Q54 103 54 122 V144 Q54 168 78 168 M112 38 Q136 38 136 62 V84 Q136 103 156 103 Q136 103 136 122 V144 Q136 168 112 168", 19.0, "#FFFFFF");
+    let digit = |i: usize, row: usize, one: bool| {
+        let (x, y) = (24.0 + i as f32 * 52.0, 28.0 + row as f32 * 84.0);
+        if one { format!("M{} {} L{} {y} V{}", x + 6.0, y + 12.0, x + 21.0, y + 66.0) } else { format!("M{0} {1} a16 16 0 0 1 32 0 v34 a16 16 0 0 1 -32 0 Z", x + 3.0, y + 16.0) }
+    };
+    let bits: String = (0..6).map(|k| digit(k % 3, k / 3, k % 2 == 1)).collect();
+    let cube = box_of("tres-cube", [["#A9DAFA", "#74BDEE"], ["#4C9CD6", "#2A6CA3"], ["#357FB9", "#1D5180"]], "#2F78B4", braces);
+    let bit_cube = box_of("res-cube", [["#8FA3C4", "#647BA3"], ["#4A5F88", "#2B3A5C"], ["#354769", "#1B2640"]], "#33456B", line(&bits, 15.0, "#7CF0B4"));
     let gem = thing("tres-gem", vec![
         ("gem", grad(false, 70.0, 460.0, &["#7FE3D4", "#1F9C9A"]) + &fill("M148 78 H364 L468 204 L256 456 L44 204 Z", "url(#g)"), lit(0.6, 0.45)),
         ("crown", "<path d=\"M148 78 L176 204 H44 Z\" fill=\"#C8F8EF\" fill-opacity=\"0.75\"/><path d=\"M364 78 L336 204 H468 Z\" fill=\"#0E6F72\" fill-opacity=\"0.35\"/><path d=\"M148 78 H364 L336 204 H176 Z\" fill=\"#FFFFFF\" fill-opacity=\"0.35\"/>".into(), flat()),
@@ -176,7 +190,7 @@ fn files() -> Vec<Vec<IconDoc>> {
         ("net", line(&net, 9.0, "#7FD0FF"), flat()),
         ("half", format!("<defs><clipPath id=\"h\"><rect x=\"0\" y=\"0\" width=\"256\" height=\"512\"/></clipPath></defs><g clip-path=\"url(#h)\">{ball}{shade}</g>"), lit(0.3, 0.0)),
     ]);
-    vec![vec![project, on_page, robot_page, cog, clapper, tree], vec![cube, gem, sphere, half]]
+    vec![vec![project, on_page, robot_page, cog, clapper, tree], vec![cube, gem, sphere, half, bit_cube]]
 }
 
 /// The pictures of the files, under the names Files asks for.
@@ -189,6 +203,7 @@ pub fn chosen_files() -> Vec<IconDoc> {
         (0, 4, "application-x-godot-scene"),
         (0, 5, "application-x-godot-binary-scene"),
         (1, 0, "application-x-godot-resource"),
+        (1, 4, "application-x-godot-binary-resource"),
         (1, 3, "application-x-godot-shader"),
     ]
     .map(|(row, i, name)| IconDoc { name: name.into(), ..rows[row][i].clone() })

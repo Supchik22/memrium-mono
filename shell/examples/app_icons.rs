@@ -79,17 +79,6 @@ fn wedge(cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> String {
     format!("M{cx} {cy} L{:.1} {:.1} A{r} {r} 0 {} 1 {:.1} {:.1} Z", p0.0, p0.1, (a1 - a0 > 180.0) as u8, p1.0, p1.1)
 }
 
-/// The three blades of the radiation sign.
-fn trefoil(cx: f32, cy: f32, big: f32, small: f32) -> String {
-    let mut d = String::new();
-    for centre in [-90.0f32, 30.0, 150.0] {
-        let (a0, a1) = (centre - 30.0, centre + 30.0);
-        let (o0, o1, i0, i1) = (pt(cx, cy, big, a0), pt(cx, cy, big, a1), pt(cx, cy, small, a0), pt(cx, cy, small, a1));
-        d += &format!("M{:.1} {:.1} L{:.1} {:.1} A{big} {big} 0 0 1 {:.1} {:.1} L{:.1} {:.1} A{small} {small} 0 0 0 {:.1} {:.1} Z ", i0.0, i0.1, o0.0, o0.1, o1.0, o1.1, i1.0, i1.1, i0.0, i0.1);
-    }
-    d
-}
-
 /// A gear with a hole (even-odd).
 fn gear(cx: f32, cy: f32, outer: f32, inner: f32, hole: f32, teeth: u32) -> String {
     let mut pts = Vec::new();
@@ -181,18 +170,9 @@ fn sober() -> IconDoc {
     d
 }
 
-fn stalker(name: &str, top: &str, bottom: &str, blades: &str, ring: bool, dark: &[(&str, &str, f32)]) -> IconDoc {
-    let mut d = new_doc(name, top, bottom);
-    if ring {
-        add(&mut d, "ring", "<circle cx=\"256\" cy=\"256\" r=\"200\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"18\"/>", glass(0.6, 0.3), 0.7, 1.0, [0.0, 0.0]);
-    }
-    add(&mut d, "blades", &format!("<path d=\"{}\" fill=\"{blades}\" stroke=\"{blades}\" stroke-width=\"14\" stroke-linejoin=\"round\"/>", trefoil(256.0, 256.0, if ring { 160.0 } else { 186.0 }, if ring { 58.0 } else { 66.0 })), glass(0.8, 0.2), 0.97, 1.0, [0.0, 0.0]);
-    add(&mut d, "dot", &format!("<circle cx=\"256\" cy=\"256\" r=\"{}\" fill=\"{blades}\"/>", if ring { 34 } else { 40 }), glass(0.8, 0.15), 0.97, 1.0, [0.0, 0.0]);
-    darken(&mut d, dark);
-    d
-}
-
 /// S.T.A.L.K.E.R. 2, drawn by the user (Desktop/stalker2.svg): a yellow-to-orange sun with the dark walls and the "2".
+/// (kept, not saved any more: the icon now is the one of stalker_icons.rs)
+#[allow(dead_code)]
 fn stalker2() -> IconDoc {
     let mut d = new_doc("steam_icon_1643320", "#2A2218", "#050505");
     let still = Glass { enabled: true, specular: 0.15, bevel: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow_amount: 0.15, ..Glass::default() };
@@ -334,9 +314,7 @@ fn main() {
         krita(),
         protonup(),
         // sober() stays the user's own older icon (restored from backup)
-        stalker2(),
-        stalker("steam_icon_2427430", "#A89D6E", "#2E2B18", "#FFFFFF", false, &[("blades", "#E8D55A", 1.0), ("dot", "#E8D55A", 1.0)]),
-        stalker("steam_icon_2427410", "#4A4D49", "#0D0E0D", "#FFD21F", false, &[]),
+        // the three S.T.A.L.K.E.R. games: stalker_icons.rs
         scrap(),
         brotato(),
         cs2(),

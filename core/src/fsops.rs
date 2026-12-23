@@ -273,7 +273,8 @@ pub fn icon_names(e: &Entry) -> Vec<&'static str> {
         "gd" => vec!["application-x-gdscript", "text-x-script"],
         "tscn" => vec!["application-x-godot-scene"],
         "scn" => vec!["application-x-godot-binary-scene", "application-x-godot-scene"],
-        "tres" | "res" => vec!["application-x-godot-resource"],
+        "tres" => vec!["application-x-godot-resource"],
+        "res" => vec!["application-x-godot-binary-resource", "application-x-godot-resource"],
         "gdshader" | "gdshaderinc" => vec!["application-x-godot-shader"],
         "gdextension" | "import" => vec!["application-x-godot-config", "text-x-ini"],
         "css" => vec!["text-css"],
@@ -2097,6 +2098,8 @@ mod tests {
         assert_eq!(first("project.godot"), "application-x-godot-project");
         assert_eq!(first("player.gd"), "application-x-gdscript");
         assert_eq!(first("main.tscn"), "application-x-godot-scene");
+        assert_eq!(first("mesh.res"), "application-x-godot-binary-resource");
+        assert_eq!(first("mesh.tres"), "application-x-godot-resource");
         assert_eq!(first("export_presets.cfg"), "application-x-godot-config");
         assert_eq!(first("icon.svg.import"), "application-x-godot-config");
         assert_eq!(kind_of("player.gd", false), Kind::Code);
@@ -2141,6 +2144,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Held by the tests that move the data folder: the variable is one for the whole program, and tests run side by side.
+    static DATA_HOME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_thing_on_another_disk_goes_to_that_disks_own_trash() {
         // /dev/shm is a disk of its own (RAM), not the one the scratch home is on
@@ -2152,6 +2158,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("memrium-trash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let _alone = DATA_HOME.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         let work = other.join(format!("memrium-trash-{}", std::process::id()));
         std::fs::create_dir_all(work.join("album")).unwrap();
@@ -2185,6 +2192,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // (the list of tagged files goes to a scratch data folder)
+        let _alone = DATA_HOME.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("XDG_DATA_HOME", dir.join("data"));
         let f = dir.join("note.txt");
         std::fs::write(&f, "x").unwrap();
