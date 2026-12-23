@@ -5,17 +5,17 @@
 use memrium_de::icondoc::{Appearance, Background, Glass, IconContext, IconDoc, Kind, Layer, Node, Props, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
 
-type Part = (&'static str, String, Props);
+pub type Part = (&'static str, String, Props);
 
-fn lit(specular: f32, shadow: f32) -> Props {
+pub fn lit(specular: f32, shadow: f32) -> Props {
     Props { glass: Glass { enabled: true, specular, bevel: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow_amount: shadow, ..Glass::default() }, ..Props::default() }
 }
 
-fn flat() -> Props {
+pub fn flat() -> Props {
     Props::default()
 }
 
-fn thing(name: &str, parts: Vec<Part>) -> IconDoc {
+pub fn thing(name: &str, parts: Vec<Part>) -> IconDoc {
     let mut d = IconDoc::new(name);
     d.context = IconContext::MimeType;
     d.margin = 0.0;
@@ -30,30 +30,30 @@ fn thing(name: &str, parts: Vec<Part>) -> IconDoc {
 }
 
 /// A gradient `g` through evenly spaced colours, downwards or across, in the coordinates of the canvas.
-fn grad(across: bool, from: f32, to: f32, colours: &[&str]) -> String {
+pub fn grad(across: bool, from: f32, to: f32, colours: &[&str]) -> String {
     let stops: String = colours.iter().enumerate().map(|(i, c)| format!("<stop offset=\"{}\" stop-color=\"{c}\"/>", i as f32 / (colours.len() - 1) as f32)).collect();
     let line = if across { format!("x1=\"{from}\" y1=\"0\" x2=\"{to}\" y2=\"0\"") } else { format!("x1=\"0\" y1=\"{from}\" x2=\"0\" y2=\"{to}\"") };
     format!("<defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" {line}>{stops}</linearGradient></defs>")
 }
 
 /// A rounded box painted downwards through `colours`.
-fn slab(x: f32, y: f32, w: f32, h: f32, r: f32, colours: &[&str]) -> String {
+pub fn slab(x: f32, y: f32, w: f32, h: f32, r: f32, colours: &[&str]) -> String {
     format!("{}<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{r}\" fill=\"url(#g)\"/>", grad(false, y, y + h, colours))
 }
 
-fn bar(x: f32, y: f32, w: f32, h: f32, colour: &str) -> String {
+pub fn bar(x: f32, y: f32, w: f32, h: f32, colour: &str) -> String {
     format!("<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{}\" fill=\"{colour}\"/>", h.min(w) / 2.0)
 }
 
-fn dot(x: f32, y: f32, r: f32, colour: &str) -> String {
+pub fn dot(x: f32, y: f32, r: f32, colour: &str) -> String {
     format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" fill=\"{colour}\"/>")
 }
 
-fn line(path: &str, width: f32, paint: &str) -> String {
+pub fn line(path: &str, width: f32, paint: &str) -> String {
     format!("<path d=\"{path}\" fill=\"none\" stroke=\"{paint}\" stroke-width=\"{width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>")
 }
 
-fn fill(path: &str, paint: &str) -> String {
+pub fn fill(path: &str, paint: &str) -> String {
     format!("<path d=\"{path}\" fill=\"{paint}\" stroke=\"{paint}\" stroke-width=\"12\" stroke-linejoin=\"round\"/>")
 }
 
@@ -114,15 +114,7 @@ fn shells() -> Vec<IconDoc> {
         ("lights", dot(92.0, 115.0, 17.0, "#FF5F57") + &dot(144.0, 115.0, 17.0, "#FEBC2E") + &dot(196.0, 115.0, 17.0, "#28C840"), flat()),
         ("prompt", prompt(112.0, 212.0, 136.0, 38.0, "#5FE37A"), lit(0.2, 0.2)),
     ]);
-    let tube = thing("sh-tube", vec![
-        ("foot", slab(132.0, 380.0, 248.0, 84.0, 30.0, &["#A89E88", "#7F7662"]), lit(0.4, 0.4)),
-        ("case", slab(40.0, 44.0, 432.0, 372.0, 72.0, &["#F6EFDF", "#CFC4AC"]), lit(0.6, 0.4)),
-        ("rim", slab(80.0, 84.0, 352.0, 262.0, 56.0, &["#8F8570", "#D8CEB8"]), flat()),
-        ("screen", slab(92.0, 96.0, 328.0, 238.0, 48.0, &["#12382A", "#06170F"]), flat()),
-        ("prompt", prompt(152.0, 158.0, 112.0, 32.0, "#6BFF9A"), lit(0.0, 0.0)),
-        ("glare", "<path d=\"M116 176 V148 Q116 118 148 118 H352 Q240 124 116 176 Z\" fill=\"#FFFFFF\" fill-opacity=\"0.22\"/>".into(), flat()),
-        ("lamp", dot(396.0, 382.0, 13.0, "#4ADE80") + &bar(116.0, 372.0, 88.0, 18.0, "#A89E88"), flat()),
-    ]);
+    let tube = monitor("sh-tube", ["#12382A", "#06170F"], vec![("prompt", prompt(152.0, 158.0, 112.0, 32.0, "#6BFF9A"), lit(0.0, 0.0))]);
     let key = thing("sh-key", vec![
         ("skirt", slab(44.0, 52.0, 424.0, 416.0, 84.0, &["#4E9E33", "#24601A"]), lit(0.5, 0.45)),
         ("top", slab(84.0, 64.0, 344.0, 328.0, 68.0, &["#93DE6B", "#5DBB3C"]), lit(0.5, 0.15)),
@@ -148,6 +140,36 @@ fn shells() -> Vec<IconDoc> {
         ("ribs", line(&ribs, 13.0, "#D9604C"), Props { opacity: 0.6, ..flat() }),
     ]);
     vec![window, tube, key, sea]
+}
+
+/// The old monitor of the shells: what is on its screen tells which one.
+fn monitor(name: &str, screen: [&str; 2], picture: Vec<Part>) -> IconDoc {
+    let mut parts = vec![
+        ("foot", slab(132.0, 380.0, 248.0, 84.0, 30.0, &["#A89E88", "#7F7662"]), lit(0.4, 0.4)),
+        ("case", slab(40.0, 44.0, 432.0, 372.0, 72.0, &["#F6EFDF", "#CFC4AC"]), lit(0.6, 0.4)),
+        ("rim", slab(80.0, 84.0, 352.0, 262.0, 56.0, &["#8F8570", "#D8CEB8"]), flat()),
+        ("screen", slab(92.0, 96.0, 328.0, 238.0, 48.0, &screen), flat()),
+    ];
+    parts.extend(picture);
+    parts.push(("glare", "<path d=\"M116 176 V148 Q116 118 148 118 H352 Q240 124 116 176 Z\" fill=\"#FFFFFF\" fill-opacity=\"0.22\"/>".into(), flat()));
+    parts.push(("lamp", dot(396.0, 382.0, 13.0, "#4ADE80") + &bar(116.0, 372.0, 88.0, 18.0, "#A89E88"), flat()));
+    thing(name, parts)
+}
+
+/// A screen for each shell: sh and its `>`, bash and its `$`, zsh and its `%`, and a fish.
+pub fn monitors() -> Vec<IconDoc> {
+    let cursor = |colour: &str| line("M300 270 H362", 32.0, colour);
+    let bash = line("M238 178 C222 158 158 160 160 192 C162 226 240 206 240 242 C240 276 172 276 154 252 M199 142 V290", 25.0, "#FFC24D") + &cursor("#FFC24D");
+    let zsh = line("M250 160 L158 272", 25.0, "#7CC8FF") + "<g fill=\"none\" stroke=\"#7CC8FF\" stroke-width=\"21\"><circle cx=\"168\" cy=\"174\" r=\"24\"/><circle cx=\"240\" cy=\"258\" r=\"24\"/></g>" + &cursor("#7CC8FF");
+    let water = "<path d=\"M92 286 Q133 266 174 286 T256 286 T338 286 T420 286 V286 A48 48 0 0 1 372 334 H140 A48 48 0 0 1 92 286 Z\" fill=\"#0A5B78\"/>".to_string() + &dot(372.0, 178.0, 13.0, "#BDF3FF99") + &dot(392.0, 142.0, 9.0, "#BDF3FF99") + &dot(384.0, 220.0, 8.0, "#BDF3FF99");
+    let fins = fill("M196 214 L128 162 Q142 214 128 266 Z", "#F2731D") + &fill("M222 162 Q262 124 300 158 Z", "#F2731D") + &fill("M236 262 Q258 292 290 268 Z", "#F2731D");
+    let body = grad(false, 146.0, 282.0, &["#FFC46B", "#FF8A2B"]) + "<path d=\"M176 214 C206 134 318 130 352 214 C318 298 206 294 176 214 Z\" fill=\"url(#g)\"/><path d=\"M250 156 Q276 214 250 272\" fill=\"none\" stroke=\"#FFF1DC\" stroke-width=\"18\" stroke-linecap=\"round\"/>";
+    vec![
+        monitor("sh", ["#12382A", "#06170F"], vec![("prompt", prompt(152.0, 158.0, 112.0, 32.0, "#6BFF9A"), lit(0.0, 0.0))]),
+        monitor("bash", ["#40301A", "#1B1207"], vec![("prompt", bash, flat())]),
+        monitor("zsh", ["#1B3560", "#0A1730"], vec![("prompt", zsh, flat())]),
+        monitor("fish", ["#1D8FB0", "#0B4A68"], vec![("water", water, flat()), ("fins", fins, flat()), ("fish", body, lit(0.4, 0.3)), ("eye", dot(312.0, 200.0, 15.0, "#FFFFFF") + &dot(316.0, 200.0, 8.0, EYE), flat())]),
+    ]
 }
 
 const EYE: &str = "#17212E";
@@ -262,7 +284,10 @@ pub fn chosen() -> Vec<IconDoc> {
     let pick = |row: Vec<IconDoc>, i: usize, name: &str| IconDoc { name: name.into(), ..row[i].clone() };
     vec![
         pick(logs(), 1, "text-x-log"),
-        pick(shells(), 1, "application-x-shellscript"),
+        pick(monitors(), 0, "application-x-shellscript"),
+        pick(monitors(), 1, "application-x-bashscript"),
+        pick(monitors(), 2, "application-x-zshscript"),
+        pick(monitors(), 3, "application-x-fishscript"),
         pick(pythons(), 0, "text-x-python"),
         pick(pythons(), 0, "text-x-python3"),
         pick(envs(), 0, "text-x-env"),
