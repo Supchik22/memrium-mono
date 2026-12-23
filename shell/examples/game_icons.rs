@@ -8,11 +8,13 @@ use memrium_de::iconrender::{load_tune, Renderer};
 pub mod stalker_icons;
 use stalker_icons::{blur, clouds, rough};
 
-/// How a layer is made: a raised piece, or paint with no glass of its own.
+/// How a layer is made: a raised piece, paint with no glass of its own (the renderer dresses it lightly), or the bare picture (pixels must stay square).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Made {
     Piece,
     Paint,
+    #[allow(dead_code)]
+    Bare,
 }
 
 /// An icon of `layers` (the insides of SVGs of 512) on a plate that goes from one colour to the other.
@@ -28,6 +30,7 @@ pub fn icon(name: &str, plate: [&str; 2], layers: Vec<(&str, String, Made)>) -> 
     for (layer, body, made) in layers {
         let glass = match made {
             Made::Piece => Glass { enabled: true, specular: 0.4, shadow_amount: 0.45, ..Glass::default() },
+            Made::Bare => Glass { enabled: true, specular: 0.0, bevel: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow_amount: 0.0, ..Glass::default() },
             Made::Paint => Glass { enabled: false, ..Glass::default() },
         };
         let props = Props { glass, ..Props::default() };
@@ -51,16 +54,16 @@ pub fn down(id: &str, y: [f32; 2], colours: &[&str]) -> String {
     format!("<linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"{}\" x2=\"0\" y2=\"{}\">{stops}</linearGradient>", y[0], y[1])
 }
 
-fn disc(x: f32, y: f32, r: f32, paint: &str) -> String {
+pub fn disc(x: f32, y: f32, r: f32, paint: &str) -> String {
     format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" fill=\"{paint}\"/>")
 }
 
-fn ring(r: f32, width: f32, paint: &str) -> String {
+pub fn ring(r: f32, width: f32, paint: &str) -> String {
     format!("<circle cx=\"256\" cy=\"256\" r=\"{r}\" fill=\"none\" stroke=\"{paint}\" stroke-width=\"{width}\"/>")
 }
 
 /// The lambda of Half-Life, drawn on the 32 squares of the first game's icon: its middle at (x, y), a square `s` wide, made `bolder` all round.
-fn lambda(x: f32, y: f32, s: f32, bolder: f32, paint: &str) -> String {
+pub fn lambda(x: f32, y: f32, s: f32, bolder: f32, paint: &str) -> String {
     let points = [(12.1, 5.3), (15.9, 5.3), (22.5, 20.2), (24.4, 19.4), (25.3, 21.6), (21.2, 23.4), (16.5, 12.8), (11.3, 23.1), (8.1, 23.1), (15.2, 9.8), (14.3, 7.8), (12.1, 7.8)];
     let points: String = points.iter().map(|(a, b)| format!("{:.1},{:.1} ", x + (a - 16.0) * s, y + (b - 16.0) * s)).collect();
     format!("<polygon points=\"{points}\" fill=\"{paint}\" stroke=\"{paint}\" stroke-width=\"{bolder}\"/>")
@@ -84,7 +87,7 @@ fn drop(big: [f32; 3], small: [f32; 3]) -> String {
 }
 
 /// A smooth closed line through `points`.
-fn smooth(points: &[(f32, f32)]) -> String {
+pub fn smooth(points: &[(f32, f32)]) -> String {
     let n = points.len();
     let mut d = format!("M{} {} ", points[0].0, points[0].1);
     for i in 0..n {
