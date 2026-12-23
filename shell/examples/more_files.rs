@@ -585,6 +585,160 @@ fn again() -> Vec<IconDoc> {
     ]
 }
 
+/// The record of Endorphin's icon (our player) at `size` of the canvas, moved by `at`, between what lies under it and over it.
+fn record(name: &str, under: Vec<Part>, size: f32, at: [f32; 2], over: Vec<Part>) -> IconDoc {
+    let mut d = thing(name, under);
+    let top = thing("", over);
+    let program = bare("", "memrium-endorphin", 1.0).nodes.into_iter().map(|mut n| {
+        let mut p = n.props().default;
+        p.scale *= size;
+        p.offset = [p.offset[0] * size + at[0], p.offset[1] * size + at[1]];
+        *n.props_mut() = Variants::new(p);
+        n
+    });
+    for mut n in program.chain(top.nodes).collect::<Vec<_>>() {
+        n.id = d.next_id;
+        d.next_id += 1;
+        d.nodes.push(n);
+    }
+    d
+}
+
+fn moved(x: f32, y: f32, scale: f32, body: &str) -> String {
+    format!("<g transform=\"translate({x} {y}) scale({scale}) translate(-256 -256)\">{body}</g>")
+}
+
+/// A disc of silver, 440 wide in the middle of the canvas.
+fn silver() -> String {
+    let wedge = |a: f32, c: &str| {
+        let (p, q) = ((a - 13.0).to_radians(), (a + 13.0).to_radians());
+        format!("<path d=\"M256 256 L{} {} A220 220 0 0 1 {} {} Z\" fill=\"{c}\" fill-opacity=\"0.55\"/>", 256.0 + p.cos() * 220.0, 256.0 + p.sin() * 220.0, 256.0 + q.cos() * 220.0, 256.0 + q.sin() * 220.0)
+    };
+    let shine: String = [(218.0, "#7CE0FF"), (240.0, "#8FA5FF"), (262.0, "#C79BFF"), (284.0, "#FF9AC8"), (38.0, "#FFB37C"), (60.0, "#FFE07A"), (82.0, "#8BF0B0"), (104.0, "#7CC8FF")].iter().map(|(a, c)| wedge(*a, c)).collect();
+    grad(false, 36.0, 476.0, &["#F8FAFC", "#AEB8C6"]) + &dot(256.0, 256.0, 220.0, "url(#g)") + &shine + &dot(256.0, 256.0, 70.0, "#E3E8EF") + &ring(256.0, 256.0, 70.0, 5.0, "#94A0B0") + &dot(256.0, 256.0, 28.0, "#5A6678")
+}
+
+/// The ball of OpenSCAD with its three holes, 424 wide in the middle of the canvas.
+fn holed() -> String {
+    "<defs><radialGradient id=\"b\" cx=\"0.38\" cy=\"0.3\" r=\"0.8\"><stop offset=\"0\" stop-color=\"#6FA9EE\"/><stop offset=\"0.6\" stop-color=\"#1F4F95\"/><stop offset=\"1\" stop-color=\"#0B2347\"/></radialGradient></defs><circle cx=\"256\" cy=\"256\" r=\"212\" fill=\"url(#b)\"/>".to_string()
+        + "<ellipse cx=\"256\" cy=\"96\" rx=\"104\" ry=\"42\" fill=\"#C4CADB\"/><ellipse cx=\"118\" cy=\"336\" rx=\"52\" ry=\"88\" transform=\"rotate(32 118 336)\" fill=\"#E9ECF6\"/><ellipse cx=\"394\" cy=\"336\" rx=\"52\" ry=\"88\" transform=\"rotate(-32 394 336)\" fill=\"#E9ECF6\"/>"
+}
+
+/// GIMP's Wilber by its makers' outline, `w` wide with the middle at (x, y): the whites of the eyes, then the fur.
+fn wilber(x: f32, y: f32, w: f32, fur: [&str; 2]) -> Vec<Part> {
+    let place = |body: &str| format!("<g transform=\"translate({} {}) scale({})\">{body}</g>", x - w / 2.0, y - w / 2.0, w / 24.0);
+    vec![
+        ("whites", place("<circle cx=\"6.86\" cy=\"8.88\" r=\"2.05\" fill=\"#FFFFFF\"/><circle cx=\"13.05\" cy=\"8.65\" r=\"3.1\" fill=\"#FFFFFF\"/>"), flat()),
+        ("fur", grad(false, 1.0, 23.0, &fur) + &place(&format!("<path d=\"{}\" fill=\"url(#g)\"/>", outline("gimp"))), lit(0.5, 0.4)),
+    ]
+}
+
+/// The third round: songs (with the record of Endorphin), discs, OpenSCAD, GIMP.
+fn third() -> Vec<IconDoc> {
+    let wave = |x: f32, y: f32, w: f32, c: &str| -> String { [30.0, 64.0, 100.0, 52.0, 120.0, 78.0, 40.0, 90.0, 56.0, 28.0].iter().enumerate().map(|(i, h)| rect(x + i as f32 * w / 10.0, y - h / 2.0, w / 17.0, *h, w / 34.0, c)).collect() };
+    let sleeve = |c: &[&str]| vec![
+        ("sleeve", slab(24.0, 66.0, 340.0, 380.0, 28.0, c), lit(0.6, 0.5)),
+        ("print", dot(194.0, 312.0, 118.0, "#FFFFFF22") + &dot(194.0, 312.0, 78.0, "#FFFFFF33") + &dot(194.0, 312.0, 38.0, "#FFFFFF55") + &bar(64.0, 110.0, 180.0, 26.0, "#FFFFFFEE") + &bar(64.0, 152.0, 112.0, 18.0, "#FFFFFFAA"), flat()),
+    ];
+    let songs = vec![
+        record("audio 7", vec![], 1.05, [0.0, 0.0], vec![]),
+        record("audio 8", page("#FF8A9A", "#C22A58", "#FFD0D8"), 0.6, [0.0, 0.08], vec![]),
+        record("audio 9", page("#FFFFFF", "#DCE3EC", "#C2CCD8"), 0.6, [0.0, 0.08], vec![]),
+        record("audio 10", vec![], 0.84, [0.13, 0.0], sleeve(&["#FF9A6B", "#D92E62"])),
+        record("audio 11", vec![
+            ("page", slab(128.0, 32.0, 340.0, 448.0, 44.0, &["#FFFFFF", "#DCE3EC"]), lit(0.5, 0.45)),
+            ("body", wave(196.0, 100.0, 236.0, "#FF8FA8") + &[190.0, 234.0, 278.0, 322.0].iter().map(|y| bar(330.0, *y, 100.0, 20.0, "#F6B9C6")).collect::<String>() + &bar(180.0, 422.0, 220.0, 20.0, "#F6B9C6"), flat()),
+        ], 0.6, [-0.19, 0.03], vec![]),
+        record("audio 12", vec![("deck", slab(24.0, 60.0, 464.0, 392.0, 56.0, &["#FF8A9A", "#C22A58"]), lit(0.6, 0.45))], 0.72, [-0.07, 0.0], vec![
+            ("arm", ring(424.0, 122.0, 26.0, 16.0, "#FFFFFF") + &line("M424 148 V300 L352 356", 16.0, "#F1F4F8") + &line("M362 348 L338 366", 32.0, "#3A4150"), lit(0.6, 0.5)),
+            ("knob", dot(424.0, 398.0, 22.0, "#FFFFFF"), lit(0.5, 0.4)),
+        ]),
+    ];
+
+    let mut plain = page("#FFFFFF", "#DCE3EC", "#C2CCD8");
+    plain.push(("disc", moved(256.0, 304.0, 0.62, &silver()), lit(0.6, 0.45)));
+    let discs = vec![
+        thing("iso 7", plain),
+        thing("iso 8", vec![
+            ("page", slab(128.0, 32.0, 340.0, 448.0, 44.0, &["#FFFFFF", "#DCE3EC"]), lit(0.5, 0.45)),
+            ("body", [88.0, 132.0].iter().map(|y| bar(180.0, *y, 236.0, 20.0, "#C3C8F5")).collect::<String>() + &[190.0, 234.0, 278.0, 322.0].iter().map(|y| bar(330.0, *y, 100.0, 20.0, "#C3C8F5")).collect::<String>() + &bar(180.0, 422.0, 200.0, 20.0, "#C3C8F5"), flat()),
+            ("tile", slab(28.0, 146.0, 252.0, 252.0, 56.0, &["#8A95FF", "#4A44C8"]), lit(0.6, 0.5)),
+            ("disc", moved(154.0, 272.0, 0.43, &silver()), lit(0.5, 0.4)),
+        ]),
+        thing("iso 9", vec![
+            ("disc", moved(256.0, 176.0, 0.68, &silver()), lit(0.6, 0.45)),
+            ("box", slab(48.0, 226.0, 416.0, 248.0, 36.0, &["#F0B878", "#B9702E"]), lit(0.6, 0.45)),
+            ("tape", rect(222.0, 226.0, 68.0, 96.0, 0.0, "#FFE3B8"), flat()),
+            ("down", line("M256 352 V432 M218 398 L256 436 L294 398", 24.0, "#FFFFFF"), lit(0.2, 0.2)),
+        ]),
+        thing("iso 10", vec![
+            ("disk", grad(false, 40.0, 472.0, &["#5A78E8", "#2A3FA0"]) + "<path d=\"M84 40 H388 L472 124 V428 Q472 472 428 472 H84 Q40 472 40 428 V84 Q40 40 84 40 Z\" fill=\"url(#g)\"/>", lit(0.6, 0.45)),
+            ("shutter", slab(140.0, 40.0, 220.0, 142.0, 14.0, &["#F4F6F9", "#A3AEBC"]) + &rect(286.0, 66.0, 44.0, 90.0, 8.0, "#3A4252"), lit(0.4, 0.35)),
+            ("label", slab(96.0, 236.0, 320.0, 236.0, 20.0, &["#FFFFFF", "#E4E9F0"]) + &rect(96.0, 236.0, 320.0, 44.0, 14.0, "#FF7A8A") + &bar(130.0, 320.0, 250.0, 18.0, "#B9C3D0") + &bar(130.0, 366.0, 250.0, 18.0, "#B9C3D0") + &bar(130.0, 412.0, 160.0, 18.0, "#B9C3D0"), lit(0.2, 0.2)),
+        ]),
+        thing("iso 11", vec![
+            ("base", slab(44.0, 404.0, 424.0, 72.0, 34.0, &["#4A5262", "#1B2028"]), lit(0.6, 0.45)),
+            ("stack", (0..5).rev().map(|i| { let y = 200.0 + i as f32 * 42.0; let c = ["#E9EEF5", "#C8B4FF", "#9CD4FF", "#A6EBC2", "#FFD59A"][i]; format!("<path d=\"M72 {y} V{0} A184 62 0 0 0 440 {0} V{y} Z\" fill=\"#8D99AA\"/><ellipse cx=\"256\" cy=\"{y}\" rx=\"184\" ry=\"62\" fill=\"{c}\"/>", y + 14.0) }).collect(), lit(0.4, 0.4)),
+            ("shine", "<path d=\"M256 200 L110 162 A184 62 0 0 1 200 141 Z M256 200 L402 238 A184 62 0 0 1 312 259 Z\" fill=\"#8FA5FF\" fill-opacity=\"0.55\"/><ellipse cx=\"256\" cy=\"200\" rx=\"52\" ry=\"18\" fill=\"#AEB8C6\"/>".into(), flat()),
+            ("spindle", slab(238.0, 74.0, 36.0, 132.0, 18.0, &["#FFFFFF", "#98A4B4"]), lit(0.6, 0.4)),
+        ]),
+        thing("iso 12", vec![("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, &["#3A4252", "#14181F"]), lit(0.6, 0.45)), ("disc", moved(256.0, 256.0, 0.78, &silver()), lit(0.6, 0.45))]),
+    ];
+
+    let yellow = ["#FFE27A", "#F2B21C", "#C98A10"];
+    let mut clean = page("#FFFFFF", "#DCE3EC", "#C2CCD8");
+    clean.push(("ball", moved(256.0, 306.0, 0.62, &holed()), lit(0.5, 0.45)));
+    let mut plan = page("#3F7FD6", "#173F86", "#A9CCF7");
+    plan.push(("grid", line("M128 190 H384 M128 262 H384 M128 334 H384 M128 406 H384 M184 150 V450 M256 150 V450 M328 150 V450", 4.0, "#FFFFFF33"), flat()));
+    plan.push(("cube", line("M256 190 L356 240 V356 L256 408 L156 356 V240 Z M156 240 L256 292 L356 240 M256 292 V408", 16.0, "#FFFFFF"), lit(0.3, 0.25)));
+    let mut night = page("#4A5262", "#1B2028", "#8D99AA");
+    night.push(("cube", cube(256.0, 262.0, 104.0, yellow), lit(0.5, 0.45)));
+    let teeth: String = (0..10).map(|i| format!("<rect x=\"222\" y=\"40\" width=\"68\" height=\"80\" rx=\"14\" transform=\"rotate({} 256 256)\" fill=\"url(#g)\"/>", i * 36)).collect();
+    let models = vec![
+        thing("scad 7", clean),
+        thing("scad 8", vec![
+            ("page", slab(128.0, 32.0, 340.0, 448.0, 44.0, &["#FFFFFF", "#DCE3EC"]), lit(0.5, 0.45)),
+            ("body", bar(180.0, 88.0, 90.0, 20.0, "#E8A81A") + &bar(284.0, 88.0, 130.0, 20.0, "#A9B8CC") + &bar(204.0, 126.0, 180.0, 20.0, "#8FB6E8") + &[(320.0, 190.0, 110.0, "#A9B8CC"), (320.0, 234.0, 80.0, "#E8A81A"), (320.0, 278.0, 116.0, "#8FB6E8"), (320.0, 322.0, 70.0, "#A9B8CC"), (180.0, 422.0, 150.0, "#A9B8CC")].iter().map(|(x, y, w, c)| bar(*x, *y, *w, 20.0, c)).collect::<String>(), flat()),
+            ("tile", slab(28.0, 146.0, 252.0, 252.0, 56.0, &["#FFD95A", "#E09A12"]), lit(0.6, 0.5)),
+            ("ball", moved(154.0, 272.0, 0.43, &holed()), lit(0.4, 0.4)),
+        ]),
+        thing("scad 9", plan),
+        thing("scad 10", night),
+        thing("scad 11", vec![
+            ("teeth", grad(false, 40.0, 470.0, &["#FFE27A", "#D9960F"]) + &teeth, lit(0.5, 0.45)),
+            ("wheel", grad(false, 90.0, 420.0, &["#FFE27A", "#E0A016"]) + "<path fill-rule=\"evenodd\" d=\"M256 88 A168 168 0 1 1 255.9 88 Z M256 176 A80 80 0 1 0 256.1 176 Z\" fill=\"url(#g)\"/>", lit(0.6, 0.2)),
+            ("ball", moved(256.0, 256.0, 0.34, &holed()), lit(0.5, 0.35)),
+        ]),
+        thing("scad 12", vec![("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, &["#FFD95A", "#E09A12"]), lit(0.6, 0.45)), ("ball", moved(256.0, 256.0, 0.78, &holed()), lit(0.5, 0.45))]),
+    ];
+
+    let fur = ["#A08E74", "#54472F"];
+    let with = |mut under: Vec<Part>, x: f32, y: f32, w: f32, fur: [&str; 2]| { under.extend(wilber(x, y, w, fur)); under };
+    let picture = |x: f32, y: f32, w: f32, h: f32| rect(x, y, w, h, 18.0, "#9CD4FF") + &dot(x + w * 0.74, y + h * 0.28, h * 0.12, "#FFE07A") + &fill(&format!("M{x} {} L{} {} L{} {} L{} {} L{} {} V{} H{x} Z", y + h * 0.8, x + w * 0.3, y + h * 0.42, x + w * 0.52, y + h * 0.7, x + w * 0.7, y + h * 0.52, x + w, y + h * 0.82, y + h), "#45B877");
+    let sheet = |x: f32, y: f32, c: &[&str]| slab(x, y, 330.0, 330.0, 48.0, c);
+    let gimps = vec![
+        thing("xcf 8", with(page("#FFFFFF", "#DCE3EC", "#C2CCD8"), 256.0, 306.0, 300.0, fur)),
+        thing("xcf 9", with(vec![
+            ("page", slab(128.0, 32.0, 340.0, 448.0, 44.0, &["#FFFFFF", "#DCE3EC"]), lit(0.5, 0.45)),
+            ("body", picture(172.0, 72.0, 252.0, 360.0), flat()),
+            ("tile", slab(28.0, 146.0, 252.0, 252.0, 56.0, &["#FFF6E3", "#E8CF9F"]), lit(0.6, 0.5)),
+        ], 154.0, 272.0, 210.0, fur)),
+        thing("xcf 10", with(page("#5E5342", "#2A241A", "#A3957D"), 256.0, 306.0, 300.0, ["#F3E3C4", "#C4A672"])),
+        thing("xcf 11", with(vec![("tile", slab(36.0, 36.0, 440.0, 440.0, 100.0, &["#FFF6E3", "#E8CF9F"]), lit(0.6, 0.45))], 256.0, 256.0, 370.0, fur)),
+        thing("xcf 12", with(vec![
+            ("low", sheet(36.0, 36.0, &["#FF9AB4", "#E0466E"]), lit(0.6, 0.45)),
+            ("middle", sheet(91.0, 91.0, &["#8FD0FF", "#2F86E8"]), lit(0.6, 0.45)),
+            ("top", sheet(146.0, 146.0, &["#FFFFFF", "#DCE3EC"]), lit(0.6, 0.45)),
+        ], 311.0, 311.0, 270.0, fur)),
+        thing("xcf 13", with(vec![
+            ("easel", line("M150 480 L206 340 M362 480 L306 340 M256 40 V90", 26.0, "#B5743A"), lit(0.4, 0.4)),
+            ("canvas", slab(40.0, 72.0, 432.0, 316.0, 24.0, &["#D99A5A", "#9C5F28"]) + &rect(64.0, 96.0, 384.0, 268.0, 10.0, "#FFFDF7"), lit(0.5, 0.45)),
+            ("ledge", slab(96.0, 380.0, 320.0, 30.0, 15.0, &["#D99A5A", "#9C5F28"]), lit(0.4, 0.4)),
+        ], 256.0, 232.0, 262.0, fur)),
+    ];
+    [songs, discs, models, gimps].concat()
+}
+
 fn main() {
     let folder = std::env::args().nth(1).expect("more_files <folder>");
     let mut r = Renderer::new();
@@ -594,7 +748,7 @@ fn main() {
     first.extend(printing());
     let mut second = rows(code());
     second.extend(rows(languages()));
-    for (name, rows) in [("music-3d", rows(first)), ("code", second), ("rest", rows(rest())), ("again", again().chunks(4).map(<[IconDoc]>::to_vec).collect())] {
+    for (name, rows) in [("music-3d", rows(first)), ("code", second), ("rest", rows(rest())), ("third", rows(third())), ("again", again().chunks(4).map(<[IconDoc]>::to_vec).collect())] {
         sheet(&mut r, &rows, &format!("{folder}/{name}.png"));
         for (j, row) in rows.iter().enumerate() {
             for (i, d) in row.iter().enumerate() {
