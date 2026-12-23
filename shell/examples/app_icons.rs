@@ -216,28 +216,6 @@ fn brotato() -> IconDoc {
     d
 }
 
-/// Counter-Strike 2 (Steam 730): the game's own icon (the .ico from the Desktop) as vectors: a navy tile, the yellow half
-/// and the white soldier (traced from the picture with potrace; flat colours trace cleanly), in the shape of a plate.
-fn cs2() -> IconDoc {
-    let mut d = new_doc("steam_icon_730", "#283A7E", "#283A7E");
-    d.background.default.shape = Shape::None;
-    let none = Glass { enabled: true, specular: 0.0, bevel: 0.0, blur: 0.0, refraction: 0.0, translucency: 0.0, shadow_amount: 0.0, ..Glass::default() };
-    let shadow = Glass { shadow_amount: 0.3, ..none };
-    let parts = [
-        ("navy tile", include_str!("assets/cs2/navy.svg"), shadow),
-        ("yellow half", include_str!("assets/cs2/yellow.svg"), none),
-        ("soldier", include_str!("assets/cs2/soldier.svg"), none),
-    ];
-    for (name, svg_text, g) in parts {
-        let id = d.next_id;
-        d.next_id += 1;
-        let props = Props { glass: g, ..Props::default() };
-        d.nodes.push(Node { id, name: name.into(), kind: Kind::Layer(Layer { svg: (svg_text.to_string()).into(), props: Variants::new(props) }) });
-    }
-    plain_tinted(&mut d);
-    d
-}
-
 /// Mindustry (Steam 1127400): the game's own icon (Steam's .ico) as vectors, traced with potrace from flat colours
 /// (`examples/assets/mindustry/`): the grey tile, the orange rays, the bolts, the brown and beige facets, the white
 /// diamond and the dark frame, in the shape of a plate.
@@ -317,7 +295,7 @@ fn main() {
         // the three S.T.A.L.K.E.R. games: stalker_icons.rs
         scrap(),
         brotato(),
-        cs2(),
+        
         mindustry(),
         player(),
         stardew(),

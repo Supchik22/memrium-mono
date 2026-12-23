@@ -1,5 +1,5 @@
 //! Icons of games, close to the pictures Steam gives them: the Half-Life and Team Fortress families, Counter-Strike, Day of Defeat, Deadlock, LIMBO, CRUMB.
-//! `game_icons <out.png> [save]`: every look of each, and small sizes of the first. (S.T.A.L.K.E.R.: stalker_icons.rs; Counter-Strike 2: app_icons.rs.)
+//! `game_icons <out.png> [save]`: every look of each, and small sizes of the first. (S.T.A.L.K.E.R.: stalker_icons.rs.)
 use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconDoc, Kind, Layer, Node, Props, Shape, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
 
@@ -158,6 +158,13 @@ fn games() -> Vec<IconDoc> {
         ("far legs", place(leg(515.0, 228.0, 412.0) + &leg(442.0, 360.0, 392.0)), Piece),
         ("chip", place(chip.to_string()), Piece),
         ("legs", place((0..4).map(|i| { let (x, y) = (126.0 + i as f32 * 76.0, 256.0 + i as f32 * 21.0); shoulder(x, y) + &leg(x + 24.0, y + 40.0, 478.0 + i as f32 * 21.0) }).collect()), Piece),
+    ]));
+
+    // Counter-Strike 2: traced from the 512 px picture the game keeps (`game/csgo/resource/game-icon.bmp`); the yellow goes on a little under the soldier
+    let part = |text: &str| text[text.find("<g").unwrap()..text.find("</svg>").unwrap()].to_string();
+    list.push(icon("steam_icon_730", ["#2A3A80", "#2A3A80"], vec![
+        ("yellow half", part(include_str!("assets/cs2/yellow.svg")), Paint),
+        ("soldier", part(include_str!("assets/cs2/soldier.svg")), Paint),
     ]));
 
     // Counter-Strike and Counter-Strike: Source
