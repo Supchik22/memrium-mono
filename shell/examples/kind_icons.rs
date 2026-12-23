@@ -9,6 +9,9 @@ use memrium_de::iconrender::{load_tune, Renderer};
 #[path = "file_objects.rs"]
 #[allow(dead_code)]
 mod file_objects;
+#[path = "app_files.rs"]
+#[allow(dead_code)]
+mod app_files;
 #[path = "godot_icons.rs"]
 #[allow(dead_code)]
 mod godot_icons;
@@ -623,6 +626,7 @@ fn files() -> Vec<IconDoc> {
     }
     v.extend(file_objects::chosen());
     v.extend(godot_icons::chosen_files());
+    v.extend(app_files::chosen());
     // files of a program carry the program's own icon
     for (name, app) in [
         ("application-vnd.oasis.opendocument.text", "libreoffice-writer"),
@@ -631,8 +635,6 @@ fn files() -> Vec<IconDoc> {
         ("image-vnd.adobe.photoshop", "AdobePhotoshop"),
         ("application-illustrator", "AdobeIllustrator"),
         ("image-x-xcf", "gimp"),
-        ("application-x-krita", "krita"),
-        ("application-x-blender", "blender"),
         ("application-x-kdenlive", "kdenlive"),
     ] {
         v.push(app_page(name, app));

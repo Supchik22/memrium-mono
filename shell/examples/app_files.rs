@@ -1,6 +1,7 @@
 //! The files of office and drawing programs as things of their own, two ideas a type, to choose from: `app_files <sheet.png>`.
-//! The mascots (GIMP, Krita, Blender) are the pack's own pictures, read from Papirus when the sheet is drawn.
-use memrium_de::icondoc::IconDoc;
+//! GIMP's mascot is the pack's own picture, read from Papirus when the sheet is drawn; Krita's is our icon of the program without its
+//! plate; Blender's has the outline its makers gave it (`assets/logos`). `save` keeps the chosen ones (`chosen`) and Blender itself.
+use memrium_de::icondoc::{self, Appearance, Background, FillKind, Glass, IconContext, IconDoc, Kind, Node, Shape, Variants};
 use memrium_de::iconrender::{load_tune, Renderer};
 
 #[path = "file_objects.rs"]
@@ -15,6 +16,60 @@ fn mascot(name: &str, app: &str) -> IconDoc {
     let start = text.find("<svg").unwrap();
     let inner = &text[start + text[start..].find('>').unwrap() + 1..text.rfind("</svg>").unwrap()];
     thing(name, vec![("mascot", format!("<svg x=\"0\" y=\"0\" width=\"512\" height=\"512\" viewBox=\"2 2 60 60\">{inner}</svg>"), lit(0.5, 0.45))])
+}
+
+/// Blender's mark, `w` wide in the middle: the body, the white of the eye seen through it, the pupil.
+fn blender(w: f32) -> Vec<Part> {
+    let text = include_str!("../../assets/logos/blender.svg");
+    let d = text.split(" d=\"").nth(1).unwrap().split('"').next().unwrap();
+    let at = d.find("M7.35").expect("the mark is a pupil and a body");
+    let s = w / 24.0;
+    let put = |body: &str| format!("<g transform=\"translate({} {}) scale({s})\">{body}</g>", 256.0 - 12.0 * s, 256.0 - 11.8 * s);
+    vec![
+        ("white", put("<ellipse cx=\"15.7\" cy=\"13.1\" rx=\"5.7\" ry=\"5.5\" fill=\"#FFFFFF\"/>"), flat()),
+        ("body", grad(false, 2.0, 21.5, &["#FFA63D", "#EA7600"]) + &put(&format!("<path fill-rule=\"evenodd\" d=\"{}\" fill=\"url(#g)\"/>", &d[at..])), lit(0.6, 0.45)),
+        ("pupil", grad(false, 9.0, 17.0, &["#3F86CC", "#205083"]) + &put(&format!("<path d=\"{}Z\" fill=\"url(#g)\"/>", &d[..at])), lit(0.4, 0.25)),
+    ]
+}
+
+/// The program itself: its mark on white (on black in the dark look), as Godot's.
+fn blender_app() -> IconDoc {
+    let mut d = thing("steam_icon_365670", blender(420.0));
+    d.context = IconContext::App;
+    let glass = Glass { enabled: true, specular: 1.0, shadow_amount: 0.4, ..Glass::default() };
+    let plate = Background { shape: Shape::Squircle, fill: FillKind::Gradient, top: [0.992; 3], bottom: [0.894, 0.902, 0.894], glass };
+    d.background = Variants::new(plate);
+    d.background.set(Appearance::Dark, Background { top: [0.13, 0.14, 0.16], bottom: [0.03, 0.03, 0.04], ..plate }, &|_, d| *d);
+    d
+}
+
+/// Our icon of a program with its plate taken away and its picture a little larger, the same in every look.
+fn bare(name: &str, program: &str, larger: f32) -> IconDoc {
+    fn plain(n: &mut Node) {
+        let props = n.props().default;
+        *n.props_mut() = Variants::new(props);
+        if let Kind::Group(g) = &mut n.kind {
+            g.children.iter_mut().for_each(plain);
+        }
+    }
+    let mut d = icondoc::load(&icondoc::doc_path(program)).unwrap_or_else(|e| panic!("no icon of {program}: {e:?}"));
+    d.name = name.into();
+    d.context = IconContext::MimeType;
+    d.margin = 0.0;
+    d.background = Variants::new(Background::default());
+    for n in &mut d.nodes {
+        plain(n);
+        let mut props = n.props().default;
+        props.scale *= larger;
+        props.offset = props.offset.map(|v| v * larger);
+        *n.props_mut() = Variants::new(props);
+    }
+    d
+}
+
+/// The pictures that became the icons of their types.
+pub fn chosen() -> Vec<IconDoc> {
+    vec![bare("application-x-krita", "krita", 1.12), thing("application-x-blender", blender(500.0))]
 }
 
 /// A thing drawn upright about (0, 0), its point down, put at (x, y) and turned.
@@ -149,12 +204,17 @@ fn studio() -> Vec<IconDoc> {
         ("tracks", tracks.iter().map(|(x, y, w, c)| format!("<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"70\" rx=\"18\" fill=\"{c}\"/>")).collect(), lit(0.4, 0.2)),
         ("head", line("M256 96 V440", 20.0, "#FF4B4B") + &fill("M212 44 H300 V84 L256 124 L212 84 Z", "#FF4B4B"), lit(0.5, 0.45)),
     ]);
-    vec![mascot("kra-disc", "krita"), thing("kra-palette", palette), mascot("blend-mark", "blender"), cube, film, timeline]
+    vec![bare("kra-disc", "krita", 1.12), thing("kra-palette", palette), thing("blend-mark", blender(500.0)), cube, film, timeline]
 }
 
 fn main() {
     let out_path = std::env::args().nth(1).expect("app_files <sheet.png>");
     let mut r = Renderer::new();
     r.tune = load_tune();
-    sheet(&mut r, &[office(), drawing(), studio()], &out_path);
+    if std::env::args().nth(2).is_some_and(|a| a == "save") {
+        for d in chosen().iter().chain([&blender_app()]) {
+            println!("{}: {}", d.name, if icondoc::save_generated(d).unwrap() { "saved" } else { "edited since, not overwritten" });
+        }
+    }
+    sheet(&mut r, &[vec![blender_app()], office(), drawing(), studio()], &out_path);
 }
